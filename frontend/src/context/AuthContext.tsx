@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import type { User, AuthState } from "../types";
+import {
+  buildAuthRequestInit,
+  buildCsrfHeaders,
+  CSRF_COOKIE_NAME,
+  getCookie,
+} from "./csrfHeaders.js";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
@@ -15,29 +21,9 @@ interface AuthContextType extends AuthState {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-function getCookie(name: string): string | null {
-  const prefix = `${name}=`;
-  const entry = document.cookie
-    .split("; ")
-    .find((cookie) => cookie.startsWith(prefix));
-  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
-}
-
 async function ensureCsrfCookie(): Promise<void> {
-  if (getCookie("sentinel_csrf")) return;
+  if (getCookie(CSRF_COOKIE_NAME)) return;
   await fetch(`${API_BASE_URL}/api/health`, { credentials: "include" });
-}
-
-function csrfHeaders(options: RequestInit): Headers {
-  const headers = new Headers(options.headers || {});
-  const method = (options.method || "GET").toUpperCase();
-  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-    const csrf = getCookie("sentinel_csrf");
-    if (csrf) {
-      headers.set("X-CSRF-Token", csrf);
-    }
-  }
-  return headers;
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -70,12 +56,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string) => {
     try {
       await ensureCsrfCookie();
-      const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...csrfHeaders({ method: "POST" }) },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
-      });
+      // The request init is passed to fetch as a whole, so its Headers instance
+      // reaches fetch untouched. Spreading a Headers object into an object
+      // literal would silently drop X-CSRF-Token: Headers entries are not
+      // enumerable own properties. buildAuthRequestInit keeps Content-Type:
+      // application/json and X-CSRF-Token together in one place.
+      const res = await fetch(
+        `${API_BASE_URL}/api/auth/login`,
+        buildAuthRequestInit({ email, password }),
+      );
 
       const data = await res.json();
       if (!res.ok) {
@@ -93,12 +82,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const register = async (email: string, password: string) => {
     try {
       await ensureCsrfCookie();
-      const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...csrfHeaders({ method: "POST" }) },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
-      });
+      // The request init is passed to fetch as a whole, so its Headers instance
+      // reaches fetch untouched. Spreading a Headers object into an object
+      // literal would silently drop X-CSRF-Token: Headers entries are not
+      // enumerable own properties. buildAuthRequestInit keeps Content-Type:
+      // application/json and X-CSRF-Token together in one place.
+      const res = await fetch(
+        `${API_BASE_URL}/api/auth/register`,
+        buildAuthRequestInit({ email, password }),
+      );
 
       const data = await res.json();
       if (!res.ok) {
@@ -118,7 +110,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await fetch(`${API_BASE_URL}/api/auth/logout`, {
         method: "POST",
         credentials: "include",
-        headers: csrfHeaders({ method: "POST" }),
+        headers: buildCsrfHeaders({ method: "POST" }),
       });
     } finally {
       setUser(null);
@@ -129,7 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return fetch(url, {
       ...options,
       credentials: "include",
-      headers: csrfHeaders(options),
+      headers: buildCsrfHeaders(options),
     });
   };
 
