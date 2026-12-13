@@ -802,3 +802,282 @@ class TestRefererMatchingThroughAsgi:
         monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_HOST)
         response = _csrf_post(TestClient(app))
         _assert_not_origin_rejected(response)
+
+
+# ===========================================================================
+# Phase 1.3.1 — strict header cardinality and URL authority validation
+#
+# Two defects found in review of Phase 1.3:
+#   A. `request.headers.get("origin")` returns only the FIRST field value. A
+#      request carrying two Origin fields was silently judged on one of them and
+#      the other ignored.
+#   B. `urlsplit()` reports empty `query`/`fragment`/`port` for inputs that
+#      *contain* the delimiter, so `https://host?`, `https://host#` and
+#      `https://host:` were normalized into valid origins.
+#
+# Header tests send repeated fields as a list of tuples, which httpx transmits
+# as genuine repeated ASGI header entries (verified: `getlist()` sees both).
+# ===========================================================================
+
+_ORIGIN_A = "https://app.example.com"
+_ORIGIN_EVIL = "https://evil.example"
+
+
+def _post_raw_headers(client, header_pairs, cookies=None):
+    """POST with an explicit ordered header list, so duplicates survive."""
+    token = "csrf-token-value"
+    pairs = [
+        (PROXY_HEADER, SECRET),
+        ("x-csrf-token", token),
+        *header_pairs,
+    ]
+    return client.post(
+        "/api/auth/login",
+        json={"email": "a@b.test", "password": "x"},
+        headers=pairs,
+        cookies=cookies if cookies is not None else {CSRF_COOKIE: token},
+    )
+
+
+def _is_origin_rejection(response):
+    """True when the request was turned away by the origin/CSRF gate."""
+    if response.status_code != 403:
+        return False
+    return "csrf" in response.json().get("detail", "").lower()
+
+
+def _passed_origin_gate(response):
+    """Gate passed *and* the request reached auth (not a 5xx mask)."""
+    assert response.status_code < 500, response.text
+    return not _is_origin_rejection(response)
+
+
+class TestDuplicateOriginHeaders:
+    """More than one Origin field must reject, never silently pick one."""
+
+    def test_two_identical_origins_rejected(self, monkeypatch, proxied, isolated_db):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app), [("origin", _ORIGIN_A), ("origin", _ORIGIN_A)]
+        )
+        assert _is_origin_rejection(response), response.text
+
+    def test_valid_then_malicious_origin_rejected(self, monkeypatch, proxied, isolated_db):
+        """The defect: `get()` returns the valid first value and ignores the attack."""
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app), [("origin", _ORIGIN_A), ("origin", _ORIGIN_EVIL)]
+        )
+        assert _is_origin_rejection(response), response.text
+
+    def test_malicious_then_valid_origin_rejected(self, monkeypatch, proxied, isolated_db):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app), [("origin", _ORIGIN_EVIL), ("origin", _ORIGIN_A)]
+        )
+        assert _is_origin_rejection(response), response.text
+
+    def test_comma_combined_origin_values_rejected(self, monkeypatch, proxied, isolated_db):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app), [("origin", f"{_ORIGIN_A}, {_ORIGIN_EVIL}")]
+        )
+        assert _is_origin_rejection(response), response.text
+
+    def test_empty_origin_field_rejected(self, monkeypatch, proxied, isolated_db):
+        """An empty Origin is present-but-invalid, not absent."""
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(TestClient(app), [("origin", "")])
+        assert _is_origin_rejection(response), response.text
+
+    def test_empty_origin_does_not_fall_back_to_valid_referer(
+        self, monkeypatch, proxied, isolated_db
+    ):
+        """A present-but-empty Origin must not silently defer to the Referer."""
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app),
+            [("origin", ""), ("referer", f"{_ORIGIN_A}/history")],
+        )
+        assert _is_origin_rejection(response), response.text
+
+
+class TestDuplicateRefererHeaders:
+    """Referer is only consulted when Origin is absent, and must be unique."""
+
+    def test_two_identical_referers_rejected(self, monkeypatch, proxied, isolated_db):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app),
+            [("referer", f"{_ORIGIN_A}/a"), ("referer", f"{_ORIGIN_A}/a")],
+        )
+        assert _is_origin_rejection(response), response.text
+
+    def test_conflicting_referers_rejected(self, monkeypatch, proxied, isolated_db):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app),
+            [("referer", f"{_ORIGIN_A}/a"), ("referer", f"{_ORIGIN_EVIL}/a")],
+        )
+        assert _is_origin_rejection(response), response.text
+
+    def test_empty_referer_rejected(self, monkeypatch, proxied, isolated_db):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(TestClient(app), [("referer", "")])
+        assert _is_origin_rejection(response), response.text
+
+    def test_valid_single_origin_beats_conflicting_referer(
+        self, monkeypatch, proxied, isolated_db
+    ):
+        """Origin precedence is preserved: a bad Referer is irrelevant."""
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app),
+            [("origin", _ORIGIN_A), ("referer", f"{_ORIGIN_EVIL}/a")],
+        )
+        assert _passed_origin_gate(response), response.text
+
+    def test_no_origin_and_no_referer_keeps_existing_policy(
+        self, monkeypatch, proxied, isolated_db
+    ):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(TestClient(app), [])
+        assert _passed_origin_gate(response), response.text
+
+
+class TestEmptyUrlDelimitersConfiguredOrigin:
+    """Configured origin must reject present-but-empty delimiters."""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://app.example.com?",
+            "https://app.example.com#",
+            "https://app.example.com:",
+            "http://app.example.com:",
+            "https://[::1]:",
+            "https://app.example.com:?",
+            "https://app.example.com:#",
+        ],
+    )
+    def test_rejected(self, raw):
+        from app.config import normalize_frontend_origin
+
+        with pytest.raises(RuntimeError):
+            normalize_frontend_origin(raw)
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("https://app.example.com", "https://app.example.com"),
+            ("https://app.example.com/", "https://app.example.com"),
+            ("https://app.example.com:443", "https://app.example.com"),
+            ("http://app.example.com:80", "http://app.example.com"),
+            ("https://app.example.com:8443", "https://app.example.com:8443"),
+            ("https://[::1]", "https://[::1]"),
+            ("https://[::1]:443", "https://[::1]"),
+            ("https://[::1]:8443", "https://[::1]:8443"),
+            ("https://[2001:db8::1]", "https://[2001:db8::1]"),
+        ],
+    )
+    def test_still_accepts_supported_forms(self, raw, expected):
+        from app.config import normalize_frontend_origin
+
+        assert normalize_frontend_origin(raw) == expected
+
+
+class TestEmptyUrlDelimitersIncoming:
+    """Incoming Origin/Referer must reject present-but-empty delimiters."""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://app.example.com?",
+            "https://app.example.com#",
+            "https://app.example.com:",
+            "https://[::1]:",
+        ],
+    )
+    def test_origin_rejects_empty_delimiters(self, raw):
+        from app.main import _canonical_origin_header
+
+        assert _canonical_origin_header(raw) == ""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://app.example.com:/history",
+            "https://[::1]:/history",
+            "http://app.example.com:/x?y=1#z",
+        ],
+    )
+    def test_referer_rejects_empty_authority_port(self, raw):
+        from app.main import _canonical_referer_origin
+
+        assert _canonical_referer_origin(raw) == ""
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            # Legitimate full URLs keep working, including non-default ports.
+            ("https://app.example.com/", "https://app.example.com"),
+            ("https://app.example.com/a/b?c=1#d", "https://app.example.com"),
+            ("https://app.example.com:8443/scanner?source=history", "https://app.example.com:8443"),
+            ("https://app.example.com:443/x", "https://app.example.com"),
+            ("https://app.example.com/?", "https://app.example.com"),
+        ],
+    )
+    def test_referer_still_accepts_valid_urls(self, raw, expected):
+        from app.main import _canonical_referer_origin
+
+        assert _canonical_referer_origin(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://app.example.com?",
+            "https://app.example.com#",
+            "https://app.example.com:",
+        ],
+    )
+    def test_empty_delimiters_in_origin_rejected_through_asgi(
+        self, monkeypatch, proxied, isolated_db, raw
+    ):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(TestClient(app), [("origin", raw)])
+        assert _is_origin_rejection(response), response.text
+
+    def test_empty_port_in_referer_rejected_through_asgi(
+        self, monkeypatch, proxied, isolated_db
+    ):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_A)
+        response = _post_raw_headers(
+            TestClient(app), [("referer", "https://app.example.com:/history")]
+        )
+        assert _is_origin_rejection(response), response.text

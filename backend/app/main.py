@@ -27,7 +27,9 @@ from slowapi.errors import RateLimitExceeded
 
 from app.config import (
     DEFAULT_PORTS_BY_SCHEME,
+    authority_has_empty_port,
     canonical_origin,
+    has_query_or_fragment_delimiter,
     parse_allowed_origins,
     settings,
 )
@@ -373,15 +375,56 @@ def _origin_permitted(request: Request) -> bool:
     if not expected:
         return True
 
-    origin = request.headers.get("origin")
-    if origin is not None:
-        return _canonical_origin_header(origin) == expected
+    origin_values = request.headers.getlist("origin")
+    if origin_values:
+        canonical = _single_header_origin(origin_values)
+        return canonical is not None and canonical == expected
 
-    referer = request.headers.get("referer")
-    if referer:
-        return _canonical_referer_origin(referer) == expected
+    referer_values = request.headers.getlist("referer")
+    if referer_values:
+        canonical = _single_header_referer(referer_values)
+        return canonical is not None and canonical == expected
 
     return True
+
+
+def _single_header_value(values: list[str]) -> str | None:
+    """Return the sole value of a header field, or None if it is not unique.
+
+    `Headers.get()` returns only the FIRST occurrence, so a request carrying two
+    `Origin` fields was previously judged on one of them and the other silently
+    ignored — a classic request-smuggling style ambiguity between an application
+    and any intermediary that reads the last value.
+
+    Exactly one occurrence is required. Duplicates are rejected even when the
+    values are byte-identical, and a present-but-empty field is *present*, so it
+    is returned as "" (invalid) rather than treated as an absent header.
+
+    `getlist()` is the right primitive here: Starlette 1.10.0 keeps ASGI header
+    entries in order and `getlist()` returns every value whose lowercased name
+    matches, so repeated fields survive into this check.
+    """
+    if len(values) != 1:
+        return None
+    return values[0]
+
+
+def _single_header_origin(values: list[str]) -> str | None:
+    """Canonical origin of a unique Origin field, or None if unusable."""
+    value = _single_header_value(values)
+    if not value:
+        return None
+    canonical = _canonical_origin_header(value)
+    return canonical or None
+
+
+def _single_header_referer(values: list[str]) -> str | None:
+    """Canonical origin of a unique Referer field, or None if unusable."""
+    value = _single_header_value(values)
+    if not value:
+        return None
+    canonical = _canonical_referer_origin(value)
+    return canonical or None
 
 
 def _parse_and_canonicalize(url: str, *, require_bare_origin: bool) -> str:
@@ -418,7 +461,16 @@ def _parse_and_canonicalize(url: str, *, require_bare_origin: bool) -> str:
         return ""
     if not parsed.hostname or parsed.hostname != parsed.hostname.strip():
         return ""
+    # An explicitly empty port (`https://host:` / `https://[::1]:`) parses as
+    # `port=None`, so it must be caught from the authority text.
+    if authority_has_empty_port(parsed.netloc):
+        return ""
     if require_bare_origin and (parsed.path or parsed.query or parsed.fragment):
+        return ""
+    # A serialized Origin has no query or fragment at all, so even an empty
+    # delimiter makes the value invalid. Referer is a full URL, where `?` and
+    # `#` are legitimate, so this check applies only to Origin.
+    if require_bare_origin and has_query_or_fragment_delimiter(raw):
         return ""
 
     try:

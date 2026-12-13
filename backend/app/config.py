@@ -296,6 +296,30 @@ if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and not settings.SENTINEL_REQUIRE_PRO
 DEFAULT_PORTS_BY_SCHEME = {"http": 80, "https": 443}
 
 
+def authority_has_empty_port(netloc: str) -> bool:
+    """True when the authority ends with a bare `:` and no port.
+
+    `urlsplit()` reports `port=None` for both `https://host` and `https://host:`,
+    so the parsed fields cannot distinguish "absent" from "present but empty".
+    The authority text can: a trailing colon means the port delimiter was
+    supplied with nothing after it. Works unchanged for bracketed IPv6
+    (`[::1]:`) because the colon is outside the closing bracket.
+    """
+    return netloc.endswith(":")
+
+
+def has_query_or_fragment_delimiter(raw_value: str) -> bool:
+    """True when the input contains a `?` or `#` at all.
+
+    `parsed.query` and `parsed.fragment` are empty strings both when the
+    delimiter is absent and when it is present with an empty value, so
+    `https://host?` and `https://host` were indistinguishable. Since neither
+    character can legally appear in a scheme or a host, their mere presence
+    means a query or fragment was explicitly supplied.
+    """
+    return "?" in raw_value or "#" in raw_value
+
+
 def canonical_origin(
     scheme: str,
     hostname: str,
@@ -374,9 +398,16 @@ def normalize_frontend_origin(raw_value: str) -> str:
             "SENTINEL_FRONTEND_ORIGIN must not contain a path. "
             "Use a bare origin, e.g. https://app.example.com"
         )
-    if parsed.query or parsed.fragment:
+    if has_query_or_fragment_delimiter(value):
+        # Catches an explicitly empty delimiter such as `https://host?`, which
+        # leaves `parsed.query` empty and would otherwise pass.
         raise RuntimeError(
             "SENTINEL_FRONTEND_ORIGIN must not contain a query string or fragment."
+        )
+    if authority_has_empty_port(parsed.netloc):
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN has an empty port. Remove the trailing "
+            "colon, e.g. https://app.example.com"
         )
 
     try:
