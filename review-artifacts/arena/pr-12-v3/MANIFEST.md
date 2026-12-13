@@ -95,8 +95,12 @@ value is present.
 ```
 branch  audit-artifacts/arena-pr12-remediation-v3-20261213
 base    68804b02499678e1f924008a30420250a5dcfdd9
-commit  (published; see final receipt / branch head)
+commit  8d60494e41cef9b5a183abc9a72b684fbb66d26e   (branch head)
 ```
+
+Commit `539f9bcd22180b55b3655965bf6b93ee516c59e7` is the initial publication of the four
+files; `8d60494e41cef9b5a183abc9a72b684fbb66d26e` is the branch head that records this
+exact SHA inside this file. Both commits touch only `review-artifacts/arena/pr-12-v3/`.
 
 Verify with:
 
