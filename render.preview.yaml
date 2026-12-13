@@ -1,0 +1,174 @@
+# SENTINEL AI — Render Blueprint (ISOLATED STAGING backend)
+#
+# This file defines ONLY staging resources. It is a separate Render Blueprint
+# instance from production `render.yaml`:
+#   * Create it as a NEW Blueprint in the Render dashboard and point that
+#     Blueprint instance at THIS file (`render.preview.yaml`). Do not change
+#     the production Blueprint's file path.
+#   * Every resource name below is staging-specific and must never reuse a
+#     production service/database name.
+#   * Production `render.yaml` is unchanged by the existence of this file.
+#
+# Isolation contract (do not weaken):
+#   - DATABASE_URL comes exclusively from the dedicated staging database
+#     defined at the bottom of this file (`fromDatabase`). It must never be
+#     repointed at the production database by hand.
+#   - `ENVIRONMENT=staging` makes the application fail closed at startup if
+#     DATABASE_URL is missing, blank, SQLite, or malformed
+#     (backend/app/config.py: staging allows no SQLite fallback; only
+#     development/test may fall back). Alembic resolves the same DATABASE_URL
+#     (backend/alembic/env.py), so migrations run by preDeployCommand target
+#     this staging database only — provided the operator does not override
+#     DATABASE_URL in the dashboard.
+#   - No production credentials, databases, user data, or secrets are used.
+#     Values marked `sync: false` are supplied by the operator in the Render
+#     dashboard at Blueprint sync time and are never committed.
+#
+# Deploy behaviour:
+#   - `autoDeployTrigger: 'off'` — pushing code NEVER deploys this service.
+#     Deploys are manual in the Render dashboard only.
+#   - Blueprint Auto Sync is a SEPARATE dashboard setting (Blueprint Settings
+#     page), not a field in this file. It must be set to No before the initial
+#     sync: by default Render automatically applies Blueprint changes on
+#     every push to the Blueprint's linked branch. With Auto Sync = No, a
+#     Blueprint-file change is applied only when the operator clicks Manual
+#     sync. `autoDeployTrigger: 'off'` does NOT substitute for this — it
+#     governs service code deploys, not Blueprint (infrastructure) syncs.
+#     See docs/preview-deployment.md §5.
+#   - Top-level `previews.generation: 'off'` — no Render preview environments
+#     are generated from this Blueprint. (Pull-request service previews for
+#     this service are likewise not enabled: the service-level `previews`
+#     block is deliberately omitted, which Render treats as disabled.)
+#   - `numInstances: 1` — a single instance. This is what makes the in-memory
+#     rate-limit storage below safe: limits are per-process, and there is
+#     exactly one process. Do not raise the instance count without first
+#     switching RATE_LIMIT_STORAGE_URI to a shared Redis store.
+#
+# Branch note (read before first sync) — two DIFFERENT branches, do not
+# conflate them (Render Blueprint specification, `branch` field):
+#   * Blueprint SOURCE branch: the branch of the repository from which Render
+#     reads THIS Blueprint file when the Blueprint instance is created/linked
+#     in the dashboard. Every Blueprint sync re-reads the file from that
+#     linked branch. It is chosen in the dashboard at Blueprint creation; it
+#     is not set anywhere in this YAML.
+#   * Service DEPLOYMENT branch: the `branch:` field on the service below —
+#     the branch of the linked repository whose code the SERVICE deploys.
+#     Per current Render documentation, if this field is omitted it
+#     defaults to the repository's default branch. The explicit pin below
+#     is therefore MANDATORY, not cosmetic: without it this service would
+#     deploy the repository default branch (commonly `main`) regardless
+#     of which branch this Blueprint file was synced from.
+#   The service branch is therefore PINNED explicitly below to
+#   `feat/phase-2-1-preview-infrastructure`, so the deployed code cannot
+#   silently drift to `main` (or anywhere else) if the Blueprint source
+#   branch is ever changed or re-linked.
+#   The proxy-auth backend code currently exists only on that branch (not
+#   yet on `main`); deploying `main` today would run a backend without
+#   proxy-auth support. After that branch chain merges to `main`, update
+#   BOTH branches deliberately (Blueprint source branch in the dashboard
+#   AND this `branch:` pin, in the same reviewed change) and re-verify —
+#   never by editing one and assuming the other followed. (The documented
+#   caveat against pinning `branch:` applies to preview environments, which
+#   would all use the pinned branch instead of the PR branch; this Blueprint
+#   disables previews — `previews.generation: 'off'` below and no
+#   service-level previews block — so that caveat does not apply here.)
+#
+# Cost (verified against render.com/pricing on 2026-12-14; re-confirm on the
+# Blueprint sync review screen before approving):
+#   - Web service plan `0.5c-512mb`: $7/month. This is the cheapest PAID web
+#     plan; a paid plan is required for preDeployCommand to run Alembic.
+#   - Postgres plan `0.1c-256mb`: $6/month. Deliberately NOT the `free` plan:
+#     free Postgres databases expire 30 days after creation.
+#   - Postgres storage is billed additionally at the published $0.30/GB/month
+#     rate for provisioned expandable storage (5 GB below = up to $1.50/month
+#     if fully billed), plus any Render pipeline minutes beyond the
+#     workspace's included allotment.
+#   Verified compute subtotal: $13/month before storage/pipeline overage.
+
+previews:
+  generation: 'off'
+
+services:
+  - type: web
+    name: ai-phishing-detector-backend-staging
+    runtime: python
+    region: oregon
+    plan: 0.5c-512mb
+    numInstances: 1
+    # Service deployment branch, pinned (see "Branch note" above). This is
+    # NOT the Blueprint source branch Render reads this file from; the two
+    # are changed independently and deliberately.
+    branch: feat/phase-2-1-preview-infrastructure
+    autoDeployTrigger: 'off'
+    buildCommand: "cd backend && pip install -r requirements.txt"
+    preDeployCommand: "cd backend && alembic upgrade head"
+    startCommand: "cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: ENVIRONMENT
+        value: "staging"
+      # Dedicated staging database only — wired by reference, never a literal
+      # connection string and never the production database.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ai-phishing-detector-db-staging
+          property: connectionString
+      # Exact stable Vercel Preview branch origin (scheme + host only, no
+      # path/query/trailing slash), e.g. the Git branch URL shown in the
+      # Vercel dashboard for the staging branch. Single entry only: no
+      # wildcard, no localhost, no production origin. Must be identical to
+      # SENTINEL_FRONTEND_ORIGIN below. See docs/preview-deployment.md.
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # In-memory rate limiting. Verified against backend/app/config.py:
+      # Redis is required only when ENVIRONMENT=production; staging accepts
+      # `memory://`, and the single-instance setting above keeps limits
+      # coherent. No Redis instance is provisioned for staging.
+      - key: RATE_LIMIT_STORAGE_URI
+        value: "memory://"
+      # Same-origin proxy authentication is mandatory on staging so the
+      # public Render hostname rejects direct (unproxied) requests.
+      - key: SENTINEL_REQUIRE_PROXY_AUTH
+        value: "true"
+      # Staging-only shared secret. Generate with `openssl rand -hex 32`
+      # (64 printable-ASCII chars, no spaces; the app rejects <32 chars at
+      # startup). Enter the SAME value as the Preview-scoped
+      # SENTINEL_PROXY_SHARED_SECRET in the Vercel staging project. It must
+      # be distinct from any production secret and must never be committed.
+      - key: SENTINEL_PROXY_SHARED_SECRET
+        sync: false
+      # Exact stable Preview branch origin the browser sends as Origin.
+      # Bare origin only (no path/query/fragment/credentials); a single
+      # trailing slash is normalized away by the app, but supply it bare.
+      - key: SENTINEL_FRONTEND_ORIGIN
+        sync: false
+      # Forwarded client-IP headers stay untrusted until a Preview deployment
+      # proves how Vercel populates them for an external rewrite.
+      - key: SENTINEL_TRUST_PROXY_CLIENT_IP
+        value: "false"
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      # Deliberately differs from production (`none`): behind the same-origin
+      # Vercel proxy the API cookies are first-party to the staging origin,
+      # so `lax` is sufficient and more restrictive. See
+      # docs/preview-deployment.md (cookie verification step).
+      - key: AUTH_COOKIE_SAMESITE
+        value: "lax"
+
+# Dedicated staging PostgreSQL. Referenced by DATABASE_URL above; preDeploy
+# migrations and the running app both reach only this database.
+databases:
+  - name: ai-phishing-detector-db-staging
+    # Current paid plan identifier (render.com/pricing, verified 2026-12-14).
+    # NOT `free` — free Postgres expires 30 days after creation.
+    plan: 0.1c-256mb
+    region: oregon
+    # Smallest practical size (must be 1 or a multiple of 5) to keep the
+    # $0.30/GB/month storage line item minimal for throwaway staging data.
+    diskSizeGB: 5
+    # No public-network access: the staging service reaches this database
+    # over Render's private network (same region). Only add an operator CIDR
+    # here in the dashboard if external access is deliberately required.
+    ipAllowList: []
