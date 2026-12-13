@@ -132,14 +132,68 @@ export const NON_PUBLIC_IPV4_RANGES = Object.freeze([
   { cidr: "240.0.0.0/4", code: "reserved", label: "reserved, including limited broadcast" },
 ]);
 
+/**
+ * Globally reachable special-purpose allocations, checked BEFORE the denial
+ * tables below.
+ *
+ * IANA marks several more-specific allocations `Globally Reachable = True` even
+ * though a broader parent prefix covering them is not globally reachable. Those
+ * parents are `192.0.0.0/24`, `192.88.99.0/24` and `2001::/23` (the latter is
+ * explicitly "non-globally-reachable unless allowed by a more specific
+ * allocation"). Listing the exceptions first is what keeps a parent denial from
+ * swallowing an allocation that the registry says is reachable.
+ *
+ * Source: IANA IPv4 Special-Purpose Address Registry (updated 2026-12-08),
+ *         IANA IPv6 Special-Purpose Address Registry (updated 2025-10-09).
+ */
+export const GLOBALLY_REACHABLE_IPV4_EXCEPTIONS = Object.freeze([
+  { cidr: "192.0.0.9/32", label: "Port Control Protocol Anycast" },
+  { cidr: "192.0.0.10/32", label: "Traversal Using Relays around NAT Anycast" },
+  { cidr: "192.88.99.2/32", label: "6a44-relay anycast address" },
+  { cidr: "192.31.196.0/24", label: "AS112-v4" },
+  { cidr: "192.52.193.0/24", label: "AMT" },
+  { cidr: "192.175.48.0/24", label: "Direct Delegation AS112 Service" },
+]);
+
+/** @see GLOBALLY_REACHABLE_IPV4_EXCEPTIONS */
+export const GLOBALLY_REACHABLE_IPV6_EXCEPTIONS = Object.freeze([
+  { cidr: "64:ff9b::/96", label: "IPv4-IPv6 translation, well-known prefix (NAT64)" },
+  { cidr: "2001:1::1/128", label: "Port Control Protocol Anycast" },
+  { cidr: "2001:1::2/128", label: "Traversal Using Relays around NAT Anycast" },
+  { cidr: "2001:1::3/128", label: "DNS-SD Service Registration Protocol Anycast" },
+  { cidr: "2001:3::/32", label: "AMT" },
+  { cidr: "2001:4:112::/48", label: "AS112-v6" },
+  { cidr: "2001:20::/28", label: "ORCHIDv2" },
+  { cidr: "2001:30::/28", label: "Drone Remote ID Protocol Entity Tags (DETs) prefix" },
+  { cidr: "2620:4f:8000::/48", label: "Direct Delegation AS112 Service" },
+]);
+
 /** IPv6 ranges that are never globally reachable. */
 export const NON_PUBLIC_IPV6_RANGES = Object.freeze([
   { cidr: "::/128", code: "reserved", label: "unspecified address" },
   { cidr: "::1/128", code: "loopback", label: "loopback" },
   { cidr: "64:ff9b:1::/48", code: "private", label: "IPv4/IPv6 translation, local-use" },
   { cidr: "100::/64", code: "reserved", label: "discard-only" },
+  { cidr: "100:0:0:1::/64", code: "reserved", label: "dummy IPv6 prefix (RFC 9780)" },
+  // More-specific entries inside 2001::/23 come first so the diagnosis is precise.
+  { cidr: "2001:2::/48", code: "benchmarking", label: "benchmarking" },
+  { cidr: "2001:10::/28", code: "reserved", label: "deprecated (previously ORCHID)" },
+  {
+    cidr: "2001::/32",
+    code: "reserved",
+    label: "TEREDO, a transition mechanism with no globally reachable unicast semantics",
+  },
+  {
+    cidr: "2001::/23",
+    code: "reserved",
+    label: "IETF protocol assignments (globally reachable only via a more specific allocation)",
+  },
   { cidr: "2001:db8::/32", code: "documentation", label: "documentation" },
-  { cidr: "2002::/16", code: "reserved", label: "6to4 (deprecated; embeds an IPv4 address)" },
+  {
+    cidr: "2002::/16",
+    code: "reserved",
+    label: "6to4, a deprecated transition mechanism (embeds an IPv4 address)",
+  },
   { cidr: "3fff::/20", code: "documentation", label: "documentation" },
   { cidr: "5f00::/16", code: "reserved", label: "SRv6 SIDs" },
   { cidr: "fc00::/7", code: "private", label: "unique-local (ULA)" },
@@ -147,8 +201,16 @@ export const NON_PUBLIC_IPV6_RANGES = Object.freeze([
   { cidr: "ff00::/8", code: "multicast", label: "multicast" },
 ]);
 
-/** `::/8` is reserved by IANA apart from `::` and `::1`, both listed above. */
+/** `::/8` is reserved by IANA apart from the entries listed above. */
 const IPV6_RESERVED_PREFIX = "::/8";
+
+/**
+ * IPv6 global unicast is allocated from `2000::/3`. Anything outside it is not
+ * global unicast, whatever the special-purpose registry says, so this acts as a
+ * catch-all for reserved space the registry does not spell out (e.g. `4000::/3`,
+ * `8000::/1`).
+ */
+const IPV6_GLOBAL_UNICAST_PREFIX = "2000::/3";
 
 /** IPv4-mapped IPv6 addresses: `::ffff:0:0/96`. */
 const IPV4_MAPPED_PREFIX = "::ffff:0:0/96";
@@ -249,6 +311,27 @@ function matchesCidr(hostValue, range) {
 }
 
 /**
+ * Classify an IPv4 value. Shared by the IPv4 path and by IPv4-mapped IPv6.
+ *
+ * @param {number} value 32-bit unsigned IPv4 value.
+ * @param {4 | 6} version Version to report on the result.
+ * @param {string} labelPrefix Prefix for the human-readable label.
+ */
+function classifyIpv4Value(value, version, labelPrefix) {
+  for (const range of GLOBALLY_REACHABLE_IPV4_EXCEPTIONS) {
+    if (matchesCidr(value, parseIpv4Cidr(range.cidr))) {
+      return { version, code: "public", label: `${labelPrefix}globally reachable (${range.label})` };
+    }
+  }
+  for (const range of NON_PUBLIC_IPV4_RANGES) {
+    if (matchesCidr(value, parseIpv4Cidr(range.cidr))) {
+      return { version, code: range.code, label: `${labelPrefix}${range.label} IPv4` };
+    }
+  }
+  return { version, code: "public", label: `${labelPrefix}globally routable IPv4 address` };
+}
+
+/**
  * Classify an IP literal.
  *
  * Returns `null` when `host` is not an IP literal at all (a DNS name), and an
@@ -258,15 +341,10 @@ function matchesCidr(hostValue, range) {
  * @param {string} host Canonical hostname, without brackets.
  */
 export function classifyIpLiteral(host) {
-  const ipv4 = parseIpv4(host);
-  if (ipv4) {
-    const value = ipv4ToInt(ipv4);
-    for (const range of NON_PUBLIC_IPV4_RANGES) {
-      if (matchesCidr(value, parseIpv4Cidr(range.cidr))) {
-        return { version: 4, code: range.code, label: range.label };
-      }
-    }
-    return { version: 4, code: "public", label: "globally routable" };
+  const octets = parseIpv4(host);
+  if (octets) {
+    const value = ipv4ToInt(octets);
+    return classifyIpv4Value(value, 4, "");
   }
 
   const groups = parseIpv6(host);
@@ -284,21 +362,22 @@ export function classifyIpLiteral(host) {
       Number((value >> 8n) & 0xffn),
       Number(value & 0xffn),
     ];
-    const embeddedValue = ipv4ToInt(embedded);
-    for (const range of NON_PUBLIC_IPV4_RANGES) {
-      if (matchesCidr(embeddedValue, parseIpv4Cidr(range.cidr))) {
-        return {
+    const suffix = "IPv4-mapped address embedding ";
+    const inner = classifyIpv4Value(ipv4ToInt(embedded), 6, suffix);
+    return inner.code === "public"
+      ? {
           version: 6,
-          code: range.code,
-          label: `IPv4-mapped address embedding ${range.label} IPv4`,
-        };
-      }
+          code: "public",
+          label: `${suffix}a globally routable IPv4 address`,
+        }
+      : inner;
+  }
+
+  // More-specific globally reachable allocations win over broader denials.
+  for (const range of GLOBALLY_REACHABLE_IPV6_EXCEPTIONS) {
+    if (matchesCidr(value, parseIpv6Cidr(range.cidr))) {
+      return { version: 6, code: "public", label: `globally reachable (${range.label})` };
     }
-    return {
-      version: 6,
-      code: "public",
-      label: "IPv4-mapped address embedding a globally routable IPv4 address",
-    };
   }
 
   for (const range of NON_PUBLIC_IPV6_RANGES) {
@@ -309,6 +388,11 @@ export function classifyIpLiteral(host) {
 
   if (matchesCidr(value, parseIpv6Cidr(IPV6_RESERVED_PREFIX))) {
     return { version: 6, code: "reserved", label: "reserved by IANA" };
+  }
+
+  // Not global unicast: `2000::/3` is the only block allocated for it.
+  if (!matchesCidr(value, parseIpv6Cidr(IPV6_GLOBAL_UNICAST_PREFIX))) {
+    return { version: 6, code: "reserved", label: "outside IPv6 global-unicast space (2000::/3)" };
   }
 
   return { version: 6, code: "public", label: "globally routable" };

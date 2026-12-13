@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  GLOBALLY_REACHABLE_IPV4_EXCEPTIONS,
+  GLOBALLY_REACHABLE_IPV6_EXCEPTIONS,
   apiBaseUrlGuard,
   classifyIpLiteral,
   isDeploymentBuild,
@@ -287,4 +289,144 @@ test("0.0.0.0 keeps its established loopback diagnosis", () => {
   const deployed = validateApiBaseUrl("https://0.0.0.0", { deployment: true });
   assert.equal(deployed.level, "error");
   assert.equal(deployed.code, "loopback");
+});
+
+// ---------------------------------------------------------------------------
+// IPv6 global-unicast policy
+//
+// IANA IPv6 Special-Purpose Address Registry, updated 2025-10-09.
+// `2001::/23` is `Globally Reachable = False` with the footnote "Unless allowed
+// by a more specific allocation", so its globally reachable more-specifics are
+// modelled as explicit exceptions rather than by rejecting the parent outright.
+// ---------------------------------------------------------------------------
+
+const NON_GLOBALLY_REACHABLE_IPV6 = [
+  // The three addresses this remediation was raised for.
+  ["https://[2001:2::1]", "benchmarking", "2001:2::/48 benchmarking"],
+  ["https://[100:0:0:1::1]", "reserved", "100:0:0:1::/64 dummy prefix"],
+  ["https://[4000::1]", "reserved", "outside 2000::/3"],
+  ["https://[8000::1]", "reserved", "outside 2000::/3"],
+  // Rest of the 2000::/3 reserved and transition space.
+  ["https://[2001:10::1]", "reserved", "2001:10::/28 deprecated ORCHID"],
+  ["https://[2001::1]", "reserved", "2001::/32 TEREDO"],
+  ["https://[2001:0:5ef5::1]", "reserved", "2001::/23 parent range"],
+  ["https://[2001:1:2:3::1]", "reserved", "2001::/23 parent range"],
+  ["https://[2001:2:1::1]", "reserved", "2001::/23 parent range"],
+  ["https://[2001:db8::1]", "documentation", "documentation"],
+  ["https://[3fff::1]", "documentation", "documentation"],
+  ["https://[2002::1]", "reserved", "6to4"],
+  ["https://[5f00::1]", "reserved", "SRv6 SIDs"],
+  // Outside 2000::/3 entirely.
+  ["https://[100::1]", "reserved", "discard-only"],
+  ["https://[64:ff9b:1::1]", "private", "local-use translation"],
+  ["https://[fe80::1]", "link-local", "link-local"],
+  ["https://[fc00::1]", "private", "unique-local"],
+  ["https://[ff02::1]", "multicast", "multicast"],
+  ["https://[::1]", "loopback", "loopback"],
+  ["https://[::]", "reserved", "unspecified"],
+  ["https://[::ffff:10.0.0.5]", "private", "IPv4-mapped RFC1918"],
+];
+
+test("every non-globally-reachable IPv6 literal fails a deployment build", () => {
+  for (const [value, expectedCode, why] of NON_GLOBALLY_REACHABLE_IPV6) {
+    const res = validateApiBaseUrl(value, { deployment: true });
+    assert.equal(res.level, "error", `${value} (${why}) must fail a deployment build`);
+    assert.equal(res.code, expectedCode, `${value} (${why})`);
+  }
+});
+
+test("the specific addresses reported as accepted are now rejected", () => {
+  // Regression guard for the original report: these returned `ok` before.
+  for (const value of ["https://[2001:2::1]", "https://[100:0:0:1::1]", "https://[4000::1]"]) {
+    const res = validateApiBaseUrl(value, { deployment: true });
+    assert.equal(res.level, "error", `${value} must not be accepted`);
+  }
+});
+
+test("globally reachable more-specific exceptions of 2001::/23 are allowed", () => {
+  // IANA: 2001::/23 is non-globally-reachable "unless allowed by a more
+  // specific allocation"; each of these is individually marked True.
+  const allowed = [
+    "https://[2001:1::1]",
+    "https://[2001:1::2]",
+    "https://[2001:1::3]",
+    "https://[2001:3::1]",
+    "https://[2001:4:112::1]",
+    "https://[2001:20::1]",
+    "https://[2001:30::1]",
+  ];
+  for (const value of allowed) {
+    const res = validateApiBaseUrl(value, { deployment: true });
+    assert.equal(res.level, "ok", `${value} must be allowed as a documented exception`);
+  }
+});
+
+test("every registered globally reachable exception is actually allowed", () => {
+  // Data-driven so the tables cannot drift from the tests. The network address
+  // of each exception lies inside its own block, so it must classify public.
+  for (const range of GLOBALLY_REACHABLE_IPV6_EXCEPTIONS) {
+    const address = range.cidr.split("/")[0];
+    const cls = classifyIpLiteral(address);
+    assert.ok(cls, `${range.cidr} network address ${address} must parse as IPv6`);
+    assert.equal(cls.code, "public", `${range.cidr} (${range.label}) must be allowed`);
+    assert.equal(
+      validateApiBaseUrl(`https://[${address}]`, { deployment: true }).level,
+      "ok",
+      `${range.cidr} (${range.label}) must pass deployment validation`,
+    );
+  }
+  for (const range of GLOBALLY_REACHABLE_IPV4_EXCEPTIONS) {
+    const address = range.cidr.split("/")[0];
+    const cls = classifyIpLiteral(address);
+    assert.ok(cls, `${range.cidr} must parse as IPv4`);
+    assert.equal(cls.code, "public", `${range.cidr} (${range.label}) must be allowed`);
+    assert.equal(
+      validateApiBaseUrl(`https://${address}`, { deployment: true }).level,
+      "ok",
+      `${range.cidr} (${range.label}) must pass deployment validation`,
+    );
+  }
+});
+
+test("a parent denial does not swallow an IPv4 more-specific exception", () => {
+  // These sit inside 192.0.0.0/24 and 192.88.99.0/24, which are denied as
+  // parents, but IANA marks these individual entries globally reachable.
+  for (const value of [
+    "https://192.0.0.9",
+    "https://192.0.0.10",
+    "https://192.88.99.2",
+    "https://192.31.196.1",
+    "https://192.52.193.1",
+    "https://192.175.48.1",
+  ]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: true }).level, "ok", value);
+  }
+  // Their non-exception neighbours stay rejected.
+  for (const value of ["https://192.0.0.1", "https://192.88.99.1", "https://192.0.2.1"]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: true }).level, "error", value);
+  }
+});
+
+test("NAT64 well-known prefix is allowed, local-use translation is not", () => {
+  assert.equal(validateApiBaseUrl("https://[64:ff9b::808:808]", { deployment: true }).level, "ok");
+  assert.equal(validateApiBaseUrl("https://[64:ff9b:1::1]", { deployment: true }).level, "error");
+});
+
+test("valid public IPv6 literals are still accepted", () => {
+  for (const value of [
+    "https://[2606:4700:4700::1111]",
+    "https://[2001:4860:4860::8888]",
+    "https://[2a00:1450:4001::200e]",
+    "https://[::ffff:8.8.8.8]",
+  ]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: true }).level, "ok", value);
+  }
+});
+
+test("IPv6 reserved space is rejected locally too, not just in deployment", () => {
+  // None of these can ever serve a real backend, so there is no local-dev
+  // convenience to preserve for them.
+  for (const value of ["http://[2001:2::1]", "http://[4000::1]", "http://[100:0:0:1::1]"]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: false }).level, "error", value);
+  }
 });

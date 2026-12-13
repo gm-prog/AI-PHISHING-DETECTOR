@@ -9,6 +9,8 @@ export interface ApiBaseUrlValidation {
 export declare const PLACEHOLDER_MARKERS: readonly string[];
 export declare const RESERVED_TLDS: readonly string[];
 export declare const LOOPBACK_HOSTNAMES: readonly string[];
+export declare const GLOBALLY_REACHABLE_IPV4_EXCEPTIONS: readonly { cidr: string; label: string }[];
+export declare const GLOBALLY_REACHABLE_IPV6_EXCEPTIONS: readonly { cidr: string; label: string }[];
 export declare const NON_PUBLIC_IPV4_RANGES: readonly { cidr: string; code: string; label: string }[];
 export declare const NON_PUBLIC_IPV6_RANGES: readonly { cidr: string; code: string; label: string }[];
 export declare function classifyIpLiteral(

@@ -437,6 +437,70 @@ instead of an error.
 An unset variable in a non-deployment build emits a prominent warning stating
 that the artifact is **not deployable**.
 
+#### IP-literal policy
+
+A literal address is accepted only when the IANA registries mark it globally
+reachable. Classification uses Node built-ins against the
+[IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry) and
+[IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry)
+special-purpose registries (IPv4 updated 2026-12-08, IPv6 updated 2025-10-09),
+so validation is deterministic and offline — **no DNS lookups** are performed
+and the check is unaffected by resolver state.
+
+Loopback keeps its own `loopback` diagnosis (`localhost`, subdomains of
+`.localhost`, `127.0.0.0/8`, `::1`, and `0.0.0.0`, which has historically been
+grouped with loopback). Every other literal is classified as follows.
+
+**IPv6.** Global unicast is allocated only from `2000::/3`, so a literal outside
+that block is rejected as reserved regardless of its special-purpose status.
+Within `2000::/3` the denied ranges are: `2001::/23` IETF protocol assignments,
+`2001::/32` TEREDO, `2001:2::/48` benchmarking, `2001:10::/28` deprecated
+ORCHID, `2001:db8::/32` and `3fff::/20` documentation, `2002::/16` 6to4,
+`5f00::/16` SRv6 SIDs. Outside it: `::/128` unspecified, `::1/128` loopback,
+`100::/64` discard-only, `100:0:0:1::/64` dummy prefix, `64:ff9b:1::/48`
+local-use translation, `fc00::/7` unique-local, `fe80::/10` link-local and
+`ff00::/8` multicast. `::/8` is reserved apart from the entries above.
+
+`2001::/23` is marked *not* globally reachable with the footnote "unless allowed
+by a more specific allocation". Rather than reject the parent outright, these
+individually-reachable more-specifics are modelled as explicit exceptions and
+allowed: `2001:1::1/128`, `2001:1::2/128`, `2001:1::3/128`, `2001:3::/32`
+(AMT), `2001:4:112::/48` (AS112-v6), `2001:20::/28` (ORCHIDv2) and
+`2001:30::/28` (Drone Remote ID). `64:ff9b::/96` (NAT64 well-known prefix) and
+`2620:4f:8000::/48` (Direct Delegation AS112) are likewise allowed.
+IPv4-mapped addresses (`::ffff:0:0/96`) are judged by the embedded IPv4 address,
+so `::ffff:10.0.0.5` is rejected and `::ffff:8.8.8.8` is accepted.
+
+**IPv4.** Denied: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10` (CGNAT),
+`127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`,
+`192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`,
+`198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4` and `240.0.0.0/4`
+(including limited broadcast). Because `192.0.0.0/24` and `192.88.99.0/24` are
+denied as parents, the registry's globally reachable more-specifics are allowed
+explicitly: `192.0.0.9/32`, `192.0.0.10/32`, `192.88.99.2/32`,
+`192.31.196.0/24`, `192.52.193.0/24` and `192.175.48.0/24`.
+
+**Deliberate conservative rejections.** Two transition allocations are not
+plainly `True` in the registry and are refused, because their reachability
+depends on an embedded IPv4 path rather than on unicast routing to the address:
+
+| Range | Registry status | Why refused |
+| --- | --- | --- |
+| `2001::/32` TEREDO | `N/A` — determined by RFC 4380 §5 | An IPv4-embedded transition mechanism, not a unicast endpoint serving an API |
+| `2002::/16` 6to4 | `N/A` — determined by RFC 3056 | Deprecated transition mechanism whose reachability depends on the embedded IPv4 path |
+
+No range is rejected solely because it sits under a non-reachable parent; every
+refusal above is either individually non-reachable in the registry or justified
+in this table.
+
+**Local development.** RFC1918 IPv4 origins (`10/8`, `172.16/12`, `192.168/16`)
+warn locally and fail a deployment build, so a developer can point at a LAN
+backend while a published bundle cannot ship a private origin. Every other
+non-public range fails in *both* modes, since none can serve a real backend even
+locally. The WHATWG URL parser canonicalises hex, octal, integer and shortened
+IPv4 forms (`2130706433`, `0x0a.0.0.5`, `10.1`) to dotted-quad before
+classification, so those forms cannot bypass the check.
+
 ```bash
 cd frontend
 npm test                 # includes scripts/validate-api-base-url.test.mjs
@@ -486,7 +550,7 @@ whether the live provider has the value set.
 
 | Name | Scope | Kind | Requirement | Read by | Fail-closed behavior |
 | --- | --- | --- | --- | --- | --- |
-| `VITE_API_BASE_URL` | Frontend build | Build-time, **public** | **Required for a deployable build** | `vite.config.ts`, `src/context/AuthContext.tsx`, `src/hooks/usePhishingScanner.ts`, `src/components/Header.tsx` | Build fails on placeholder/malformed; fails on missing/loopback/plain-http in a deployment build |
+| `VITE_API_BASE_URL` | Frontend build | Build-time, **public** | **Required for a deployable build** | `vite.config.ts`, `src/context/AuthContext.tsx`, `src/hooks/usePhishingScanner.ts`, `src/components/Header.tsx` | Build fails on placeholder/malformed/non-public IP literal; fails on missing/loopback/plain-http in a deployment build |
 | `ENVIRONMENT` | Backend runtime | Runtime | Required (`production`) | `app/config.py` | Unknown values raise at import |
 | `DATABASE_URL` | Backend runtime | Runtime, **secret** | Required in production | `app/config.py`, `app/db.py`, `alembic/env.py` | Import fails when missing/blank/SQLite/malformed/no host |
 | `ALLOWED_ORIGINS` | Backend runtime | Runtime | Required in production | `app/config.py`, `app/main.py` | Import fails when missing, empty, `*`, non-absolute, or loopback |
