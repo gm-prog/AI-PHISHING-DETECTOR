@@ -371,33 +371,51 @@ source and separately approve cost, credentials, retention and failure alerts.
 ## 10. Frontend build & API origin contract
 
 The frontend is a pure static Vite build. It has **no runtime configuration
-file**: the API origin is fixed when the bundle is compiled.
+file**. Under the current architecture (§10.5) the browser talks only to its
+own origin and `/api/*` is proxied server-side to the backend, so **no backend
+origin is compiled into the bundle at all**. The direct-origin
+(`VITE_API_BASE_URL`) mode described in earlier revisions applies only to
+pre-migration builds used for rollback (§11.2 rollback), never to a new
+deployment.
 
-### 10.1 How the API origin is resolved
+### 10.1 How the API origin is resolved (same-origin)
 
-`VITE_API_BASE_URL` is read by Vite and inlined as a string literal at build
-time. Six call sites resolve it independently and append concrete `/api/...`
-paths:
+Every call site uses a relative `API_PATHS` constant from
+`frontend/src/context/csrfHeaders.js` — there is no `VITE_API_BASE_URL` lookup
+and no loopback fallback in application code. In production the Vercel
+`/api/*` external rewrite forwards to `SENTINEL_API_ORIGIN` and injects the
+proxy secret as a server-side request-header transform (§10.5.2). In local
+development the Vite dev server proxies `/api` to `SENTINEL_DEV_API_ORIGIN`
+(default `http://127.0.0.1:8000`), read only by `vite.config.ts` and never
+exposed to the browser (§10.5.8). The legacy resolution (per-call-site
+`import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"`, with Vite's
+`.env.production` loading order) survives only inside already-built
+pre-migration artifacts; the table below lists the same call sites:
 
-| File | Line | Request |
-| --- | --- | --- |
-| `frontend/src/context/AuthContext.tsx` | 4 (constant) | `GET /api/health` (CSRF bootstrap), `GET /api/auth/me`, `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/logout` |
-| `frontend/src/hooks/usePhishingScanner.ts` | 33, 64, 103, 116 | `GET /api/history`, `POST /api/analyze`, `DELETE /api/history`, `DELETE /api/history/{id}` |
-| `frontend/src/components/Header.tsx` | 23 | `GET /api/health` (polled every 10 s) |
+| File | Request |
+| --- | --- |
+| `frontend/src/context/AuthContext.tsx` | `GET /api/health` (CSRF bootstrap), `GET /api/auth/me`, `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/logout` |
+| `frontend/src/hooks/usePhishingScanner.ts` | `GET /api/history`, `POST /api/analyze`, `DELETE /api/history`, `DELETE /api/history/{id}` |
+| `frontend/src/components/Header.tsx` | `GET /api/health` (polled every 10 s) |
 
-Each site is written as:
+Pre-migration builds wrote each site as:
 
 ```ts
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 ```
 
-Because `import.meta.env.VITE_API_BASE_URL` is **substituted with a literal
-string**, a configured value makes the `|| "http://127.0.0.1:8000"` fallback
-dead code. Whatever value is configured is what every request uses.
+That pattern no longer exists in application code.
 
-Vite loads `frontend/.env.production` for `vite build` (mode `production`), and
-real environment variables take precedence over `.env` files. Loading order for
-the browser value is therefore:
+In those legacy builds, because `import.meta.env.VITE_API_BASE_URL` was
+**substituted with a literal string**, a configured value made the
+`|| "http://127.0.0.1:8000"` fallback dead code: whatever value was configured
+is what every request used. No current code path reads the variable, and a
+deployment build that still sets it fails closed (§10.2).
+
+Legacy loading order (pre-migration builds only): Vite loaded
+`frontend/.env.production` for `vite build` (mode `production`), and real
+environment variables took precedence over `.env` files. Loading order for
+the browser value was therefore:
 
 1. a `VITE_API_BASE_URL` environment variable present in the build environment
    (e.g. the hosting provider's build variables) — **wins**;
@@ -405,39 +423,35 @@ the browser value is therefore:
 3. otherwise `undefined`, and the application falls back to
    `http://127.0.0.1:8000`.
 
-There is no same-origin/proxy mode: the frontend and backend are deployed on
-different origins and are joined only by this variable plus the backend's
-`ALLOWED_ORIGINS` CORS allowlist.
+The same-origin proxy mode (§10.5) is now the only deployment architecture in
+the code: the frontend and backend are joined by the Vercel `/api/*` rewrite
+plus the backend's proxy-auth and origin checks, not by a browser-visible
+backend origin or the CORS allowlist (CORS remains relevant only for
+direct-to-backend access and pre-migration rollback builds).
 
 ### 10.2 Placeholder protection (build-time fail-fast)
 
-`frontend/scripts/validate-api-base-url.mjs` is wired into
-`frontend/vite.config.ts` as the `sentinel:api-base-url-guard` plugin. It runs
-before the bundle is written.
+The build-time guard now enforces the same-origin invariant instead of
+validating a browser-visible backend origin. `frontend/vite.config.ts` registers
+`sameOriginOnly` from `frontend/scripts/validate-api-base-url.mjs`
+(`sentinel:same-origin-api-guard`) for every non-dev-server build. It **fails
+the build** if `VITE_API_BASE_URL` is set to any non-empty value in
+`process.env` — absolute or relative — because no current code path reads it and
+an absolute value would embed the backend hostname in the browser bundle.
+Remove the variable from the deployment environment; configure the backend
+origin server-side as `SENTINEL_API_ORIGIN` instead (§10.5.2).
 
-It **fails the build** when the configured value:
+Separately, importing `frontend/vercel.mjs` validates the server-side proxy
+configuration and throws — failing the Vercel build — if `SENTINEL_API_ORIGIN`
+or `SENTINEL_PROXY_SHARED_SECRET` is missing or invalid (§10.5.2).
 
-- still contains a placeholder marker (`your-render-backend-url`, `your-domain`,
-  `changeme`, `placeholder`, …);
-- points at a reserved host (`.example`, `.invalid`, `.test`, `example.com`);
-- is not an absolute `http(s)` URL, or embeds credentials;
-- contains a path, query, fragment, or explicit trailing slash (the client appends
-  `/api/...` itself, so a path can produce a duplicated prefix and a trailing
-  slash can create a double-slash request path).
+The legacy `apiBaseUrlGuard`/`validateApiBaseUrl` implementation and its
+IP-literal policy below are retained as the reference implementation for any
+future direct-origin (rollback) deployment and remain exercised by their unit
+tests, but they no longer gate the build: no Vite configuration registers
+`sentinel:api-base-url-guard`.
 
-It additionally fails when the build is known to be a **deployment build** and
-the value is missing, loopback (`localhost`, subdomains of `.localhost`,
-`127.0.0.0/8`, or `::1`), or plain `http`. Loopback detection also normalizes
-trailing DNS dots. An explicit trailing slash is rejected in every build mode.
-A build is treated as a deployment build when `VERCEL=1` (set by Vercel) or
-`SENTINEL_REQUIRE_API_BASE_URL=1` is present, so ordinary local and CI builds
-that intentionally use the loopback default still succeed with a warning
-instead of an error.
-
-An unset variable in a non-deployment build emits a prominent warning stating
-that the artifact is **not deployable**.
-
-#### IP-literal policy
+#### IP-literal policy (retained legacy validator — no longer gates the build)
 
 A literal address is accepted only when the IANA registries mark it globally
 reachable. Classification uses Node built-ins against the
@@ -542,37 +556,225 @@ npm run test:build-guard # guard unit tests only
 
 ### 10.3 Verifying the built bundle
 
-Never infer the compiled origin from `.env.production` alone — a provider build
-variable may override it. Check the artifact:
+Under the same-origin architecture the bundle must contain **no** backend origin
+at all: call sites use relative `/api/...` paths and the upstream is resolved
+server-side by the Vercel rewrite. Check the artifact:
 
 ```bash
 cd frontend
 npm run build
-# The resolved origin must be the real backend origin:
-grep -o "https://[a-z0-9.-]*" dist/assets/*.js | sort -u | head
-# These must print nothing:
+# These must print nothing — no backend hostname, loopback default, legacy
+# placeholder, or proxy-secret placeholder may reach the browser bundle:
+grep -o "onrender\.com" dist/assets/*.js
 grep -o "your-render-backend-url" dist/assets/*.js
 grep -o "127\.0\.0\.1:8000" dist/assets/*.js
+grep -o "SENTINEL_PROXY_SHARED_SECRET" dist/assets/*.js
+# Call sites must be relative same-origin paths:
+grep -o "/api/auth/me" dist/assets/*.js | head -1
 ```
 
-The production API origin must be confirmed from the *deployed* artifact or from
-the hosting provider's production build variables — not guessed from a filename
-or a similar-looking domain.
+Never infer the deployment shape from `.env.production` alone — a provider build
+variable may override it, and the build guard (§10.2) fails rather than shipping
+a bundle built with `VITE_API_BASE_URL` set. Confirm the backend origin from the
+hosting provider's server-side `SENTINEL_API_ORIGIN` setting — not from the
+bundle, which by design does not contain it.
 
-### 10.4 Cross-origin session cookies
+### 10.4 Session cookies (same-origin)
 
-The session, CSRF, and guest cookies are issued by the backend origin. When the
-frontend and backend are on different sites (for example a `*.vercel.app`
-frontend and a `*.onrender.com` backend), those cookies are **third-party**.
-They are configured `SameSite=None; Secure` for that reason (`render.yaml` sets
-`AUTH_COOKIE_SAMESITE=none` and `AUTH_COOKIE_SECURE=true`), and `AUTH_COOKIE_SECURE`
-must stay `true`: `backend/app/config.py` refuses to start when `SameSite=None`
-is combined with `Secure=false`.
+The session, CSRF, and guest cookies are issued by the backend but reach the
+browser through the Vercel `/api/*` rewrite, so against the frontend origin they
+are **first-party**: set `AUTH_COOKIE_SAMESITE=lax` and `AUTH_COOKIE_SECURE=true`
+for the same-origin deployment. `backend/app/config.py` only enforces
+`Secure` at import when `SameSite=None`, so for `lax` the operator must set
+`AUTH_COOKIE_SECURE=true` explicitly (§11.3) — do not rely on the startup check.
 
-Third-party cookie restrictions in some browsers can still drop these cookies and
-break authenticated flows. Serving both the frontend and the API from the same
-registrable domain (for example `app.example.com` + `api.example.com`) avoids the
-problem entirely. This is an infrastructure decision, not a code defect.
+The legacy cross-site arrangement — a `*.vercel.app` frontend calling a
+`*.onrender.com` backend directly, requiring `SameSite=None; Secure` because the
+cookies are third-party — applies only to pre-migration builds and the §11.2
+rollback path. Third-party cookie restrictions in some browsers can drop those
+cookies and break authenticated flows, which is precisely what the same-origin
+proxy (§10.5) removes.
+
+## 10.5 Same-origin API proxy (spike branch — NOT deployed)
+
+> **Status: code-only spike.** Nothing in this section has been deployed. The
+> live `Set-Cookie` propagation and browser-cookie behaviour through a Vercel
+> external rewrite remain **UNVERIFIED** until an authorized Preview deployment
+> is tested. See 10.5.7.
+
+### 10.5.1 Architecture
+
+The browser talks only to its own origin. Vercel proxies `/api/*` to Render
+server-side, so no backend hostname ever reaches JavaScript.
+
+```text
+Browser ──/api/*──> Vercel (same origin) ──authenticated rewrite──> Render ──> PostgreSQL
+```
+
+Consequences:
+
+| Property | Split-site (before) | Same-origin proxy (this spike) |
+| --- | --- | --- |
+| API cookie party | third-party | **first-party** |
+| `SameSite` | `none` (required) | **`lax`** |
+| CORS | required | not required |
+| `document.cookie` sees the CSRF token | **no** | **yes** |
+| Backend hostname in browser | yes | **never** |
+| SPA fallback vs API | n/a | rewrite order matters |
+
+### 10.5.2 Vercel configuration
+
+`frontend/vercel.json` is replaced by `frontend/vercel.mjs`, because two things
+need code: the CSP value and the request-header transform carrying the proxy
+secret. Vercel accepts only one configuration file.
+
+Two **server-side** variables are required. Neither is `VITE_*`, so neither can
+be inlined into the bundle:
+
+| Variable | Purpose |
+| --- | --- |
+| `SENTINEL_API_ORIGIN` | Backend origin the proxy forwards to |
+| `SENTINEL_PROXY_SHARED_SECRET` | Secret injected as `X-Sentinel-Proxy-Auth` |
+
+Importing `vercel.mjs` validates both and **throws** if either is missing or
+invalid, so a bad configuration fails the Vercel build rather than deploying a
+proxy pointed at the wrong place. Validation rejects non-HTTPS schemes,
+credentials, paths, queries, fragments, trailing slashes, placeholder text,
+reserved hostnames and non-public IP literals.
+
+Emitted route order is significant — Vercel applies the first match:
+
+1. Global security headers (the original five, plus the CSP), `continue: true`.
+2. `/api/*` no-store cache headers, `continue: true`.
+3. `handle: "filesystem"` — serve real built files before any terminal rewrite.
+4. `/api/:path*` → `SENTINEL_API_ORIGIN/api/:path*`, with a
+   `request.headers` transform setting `X-Sentinel-Proxy-Auth` to
+   `$SENTINEL_PROXY_SHARED_SECRET`. The transform uses `set`, so a
+   client-supplied copy of the header is **overwritten**, not appended.
+   Terminal: it does not continue.
+5. SPA fallback, anchored as `^((?!\/api(?:\/|$)).*)$` so `/api` and `/api/...`
+   never return the HTML shell. Terminal: it does not continue.
+
+A bare `/((?!api/).*)` fallback is **wrong** here: it is unanchored, so it
+matches the suffix of `/api/health` and would serve `index.html` for unmatched
+API requests. Tests assert the anchored shape.
+
+### 10.5.3 Client
+
+`frontend/src/context/csrfHeaders.js` centralises every API path and the
+double-submit header construction. All call sites use relative `/api/...` paths;
+`VITE_API_BASE_URL` is no longer read anywhere in `src/`.
+
+A deployment build **fails** if `VITE_API_BASE_URL` is set at all, via the
+`sameOriginOnly` Vite plugin. The PR #12 validator remains in place and its 40
+tests are unchanged; it is retained as the reference implementation for any
+future direct-origin deployment.
+
+### 10.5.4 Cache isolation
+
+Vercel began honouring upstream `cache-control` on external rewrites by default
+for projects created on or after 2026-04-06, so an API response can be stored on
+the CDN unless told otherwise. Three things are set:
+
+* `Cache-Control: private, no-store` on every API response — bare `/api` as
+  well as `/api/*` — including errors and short-circuit responses.
+* `CDN-Cache-Control` and `Vercel-CDN-Cache-Control: no-store`.
+* `x-vercel-enable-rewrite-caching: 0`, plus
+  `respectOriginCacheControl: false` on the rewrite itself.
+
+### 10.5.5 Backend proxy authentication
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `SENTINEL_REQUIRE_PROXY_AUTH` | `false` | Reject requests lacking the proxy secret |
+| `SENTINEL_PROXY_SHARED_SECRET` | — | Value compared with `hmac.compare_digest` |
+| `SENTINEL_FRONTEND_ORIGIN` | — | Canonical frontend origin that presented `Origin`/`Referer` headers on unsafe requests must match (see below) |
+
+Fail-closed rules enforced at import time: enabling proxy auth without a secret
+is a startup error, and a secret shorter than 32 characters is a startup error.
+
+**Production migration gate (fail-closed, procedural).** Proxy auth stays off
+by default so an existing, un-migrated production deployment keeps serving —
+making it a startup failure would break live deployments that have not yet set
+the secret. Instead the gate is procedural, and production is **not**
+proxy-authenticated until every step in §11.2 is complete, including verifying
+that direct requests to the backend hostname are rejected. As a tripwire, when
+`ENVIRONMENT=production` and `SENTINEL_REQUIRE_PROXY_AUTH` is disabled the
+backend logs `event=proxy_auth_not_enforced_in_production` at startup. Treat
+that warning as a release blocker: do not declare the production migration done
+while it appears.
+
+**`SENTINEL_FRONTEND_ORIGIN` semantics.** On unsafe methods the CSRF check
+requires the double-submit token; when an `Origin` (or fallback `Referer`)
+header is present it must canonicalize to `SENTINEL_FRONTEND_ORIGIN`. Absent
+headers are allowed for non-browser clients — the CSRF token is still required
+— so this variable is defence-in-depth, not a standalone authentication control.
+Do not describe it as an origin that is "required" on every unsafe request.
+
+`GET`/`HEAD` on `/api/health` and `/api/ready` are exempt by **exact path match**,
+because Render's health check reaches the service directly and cannot know the
+secret. Everything else requires the secret when enabled.
+
+The middleware order places `proxy_auth_guard` before the CSRF, auth-context and
+route handlers, so an unauthenticated direct request never reaches a route
+handler. Response headers are attached by `api_cache_control`, which wraps the
+whole chain and therefore covers the 403 the guard itself returns.
+
+**Observed behaviour:** FastAPI registers the health routes for `GET` only, so
+`HEAD /api/health` returns `405` rather than `200`. The exemption logic itself
+does accept `HEAD`; the 405 comes from the route declaration and is unchanged
+from `main`.
+
+### 10.5.6 Client IP and rate limiting — UNRESOLVED RISK
+
+`security_rate_limit_key()` and `security_daily_analysis_quota_key()` derive
+from `request.client.host`. Behind any proxy that is the proxy's address, so
+every visitor shares one bucket. `render.yaml` does not set
+`--forwarded-allow-ips`, and there is no `ProxyHeadersMiddleware`, so today
+`client.host` is Render's edge peer.
+
+`resolve_client_ip()` was added as a **default-off** hook:
+
+* Default (`SENTINEL_TRUST_PROXY_CLIENT_IP` unset): returns
+  `get_remote_address(request)` exactly as before. No behaviour change.
+* Enabled **and** the request passed proxy authentication: uses `x-real-ip`,
+  then `x-vercel-forwarded-for`, then `x-forwarded-for`.
+* Enabled without the proxy credential: forwarded headers are ignored, so a
+  direct caller cannot spoof them.
+* Malformed, multi-valued (`a, b`) and `host:port` forms are rejected, falling
+  back to the TCP peer.
+* Enabling it without `SENTINEL_REQUIRE_PROXY_AUTH` is a startup error.
+
+**Why it is off:** Vercel documents that it overwrites `x-forwarded-for` for
+Functions, but the overwrite semantics for an **external rewrite** to a
+third-party origin are not documented and could not be verified without a
+deployment. Whether the header arrives as a single value, whether the client's
+own copy is replaced, and whether Render's edge appends a hop are all unknown.
+Enabling this without that evidence would risk either collapsing every user into
+one bucket or trusting an attacker-controlled value. **This must be resolved by
+measurement in an authorized Preview, not by inference.**
+
+### 10.5.7 What still requires an authorized Preview
+
+These cannot be verified by local tests and are **not** claimed to pass:
+
+1. `Set-Cookie` from Render surviving the Vercel rewrite to the browser.
+2. `sentinel_csrf` being stored against the Vercel Preview host and readable by
+   `document.cookie`.
+3. `sentinel_session` / `sentinel_guest` being `HttpOnly` in the browser.
+4. Full register → login → `/auth/me` → history read/delete → logout flow.
+5. Cross-site unsafe request rejection end to end.
+6. Direct Render access rejection with proxy auth enabled.
+7. Actual `x-forwarded-for` / `x-real-ip` values arriving at Render, and whether
+   spoofed copies survive (10.5.6).
+8. Real cache behaviour of `/api/*` responses at the CDN.
+9. `405` vs `200` for `HEAD` health probes from Render's checker.
+
+### 10.5.8 Local development
+
+`vite.config.ts` proxies `/api` to `SENTINEL_DEV_API_ORIGIN`, defaulting to
+`http://127.0.0.1:8000`. The variable is read with a `SENTINEL_DEV_` prefix, so
+`loadEnv` does not expose it and it cannot reach `import.meta.env`.
 
 ## 11. Production configuration matrix & release checklist
 
@@ -583,13 +785,18 @@ whether the live provider has the value set.
 
 | Name | Scope | Kind | Requirement | Read by | Fail-closed behavior |
 | --- | --- | --- | --- | --- | --- |
-| `VITE_API_BASE_URL` | Frontend build | Build-time, **public** | **Required for a deployable build** | `vite.config.ts`, `src/context/AuthContext.tsx`, `src/hooks/usePhishingScanner.ts`, `src/components/Header.tsx` | Build fails on placeholder/malformed/non-public IP literal; fails on missing/loopback/plain-http in a deployment build |
+| `VITE_API_BASE_URL` | Frontend build | Build-time, **public** | **Must NOT be set** for a same-origin deployment build (legacy direct-origin variable; no code path reads it) | `frontend/vite.config.ts` (`sameOriginOnly` guard only) | Any non-empty value in `process.env` fails the deployment build |
+| `SENTINEL_API_ORIGIN` | Vercel configuration generation | Build-time, server-side (never inlined into the bundle; not a `VITE_*` variable) | **Required** for the `/api/*` proxy rewrite | `frontend/vercel.mjs` (`buildVercelConfig`, read once when the configuration is generated) | Missing/invalid throws during configuration generation and fails the Vercel build (fail-closed); the value appears only as the rewrite destination, consumed by Vercel's routing layer — it is not shipped to the browser |
+| `SENTINEL_PROXY_SHARED_SECRET` | Vercel deployment environment (server-side) + backend runtime | **Secret**, ≥32 chars printable ASCII; stays server-side at all times | **Required**, identical value on Vercel and backend | `frontend/vercel.mjs` (validated for presence/shape only at configuration generation; the emitted transform carries the `$SENTINEL_PROXY_SHARED_SECRET` placeholder, which Vercel resolves **at request time** from the deployment's server-side environment), `backend/app/main.py`, `backend/app/config.py` | Missing/short fails configuration generation; backend refuses proxy-auth enablement without a valid secret. The value itself is never emitted into the generated configuration JSON, the client bundle, or logs |
+| `SENTINEL_REQUIRE_PROXY_AUTH` | Backend runtime | Runtime | **Required `1` in production after migration (§11.2 gate)**; off only pre-migration/rollback | `backend/app/config.py`, `backend/app/main.py` | When on: requests without the secret get 403. When off in production: startup warning `event=proxy_auth_not_enforced_in_production` — a release blocker, not a startup failure |
+| `SENTINEL_FRONTEND_ORIGIN` | Backend runtime | Runtime | **Required in production** (exact canonical frontend origin) | `backend/app/config.py`, `backend/app/main.py` | Presented `Origin`/`Referer` on unsafe requests must match; absent headers allowed for non-browser clients (CSRF token still required) |
+| `SENTINEL_TRUST_PROXY_CLIENT_IP` | Backend runtime | Runtime | **Must remain unset/off** until Preview measurement (§10.5.6) | `backend/app/config.py`, `backend/app/main.py` | Enabling without `SENTINEL_REQUIRE_PROXY_AUTH` is a startup error; forwarded-IP trust stays default-off |
 | `ENVIRONMENT` | Backend runtime | Runtime | Required (`production`) | `app/config.py` | Unknown values raise at import |
 | `DATABASE_URL` | Backend runtime | Runtime, **secret** | Required in production | `app/config.py`, `app/db.py`, `alembic/env.py` | Import fails when missing/blank/SQLite/malformed/no host |
 | `ALLOWED_ORIGINS` | Backend runtime | Runtime | Required in production | `app/config.py`, `app/main.py` | Import fails when missing, empty, `*`, non-absolute, or loopback |
 | `RATE_LIMIT_STORAGE_URI` | Backend runtime | Runtime, **secret** (contains creds) | Required in production | `app/config.py`, `app/main.py` | Import fails unless `redis://` or `rediss://` |
 | `AUTH_COOKIE_SECURE` | Backend runtime | Runtime | **Required `true` in production**; not enforced at import | `app/config.py`, `app/main.py` | Only enforced when `AUTH_COOKIE_SAMESITE=none`; see 11.3 |
-| `AUTH_COOKIE_SAMESITE` | Backend runtime | Runtime | `none` for cross-site frontend/backend | `app/config.py`, `app/main.py` | Import fails for values outside `lax/strict/none`, and for `none` without `AUTH_COOKIE_SECURE` |
+| `AUTH_COOKIE_SAMESITE` | Backend runtime | Runtime | `lax` for the same-origin proxy (first-party cookies); `none`+`Secure` only for the legacy direct-origin rollback (§11.2 rollback) | `app/config.py`, `app/main.py` | Import fails for values outside `lax/strict/none`, and for `none` without `AUTH_COOKIE_SECURE` |
 | `AUTH_COOKIE_NAME` / `CSRF_COOKIE_NAME` / `GUEST_COOKIE_NAME` | Backend runtime | Runtime | Optional (defaults exist) | `app/config.py` | Defaults |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Backend runtime | Runtime | Optional (default `1440`) | `app/config.py` | Default |
 | `GEMINI_API_KEY` | Backend runtime | Runtime, **secret** | Optional — enables Gemini when a scan opts in | `app/config.py`, `app/services/llm_service.py` | Absent ⇒ local-only analysis |
@@ -604,57 +811,394 @@ whether the live provider has the value set.
 
 `render.yaml` declares `DATABASE_URL`, `ALLOWED_ORIGINS`,
 `RATE_LIMIT_STORAGE_URI`, and `VIRUSTOTAL_API_KEY` as `sync: false`, meaning the
-operator supplies them in the Render dashboard. It does **not** declare
-`GEMINI_API_KEY`, `GOOGLE_WEB_RISK_API_KEY`, `PHISHTANK_API_KEY`, or `MISP_*`;
-those must be added by the operator if the corresponding capability is wanted.
+operator supplies them in the Render dashboard. It does **not** declare the
+proxy variables (`SENTINEL_REQUIRE_PROXY_AUTH`, `SENTINEL_PROXY_SHARED_SECRET`,
+`SENTINEL_FRONTEND_ORIGIN`), `GEMINI_API_KEY`, `GOOGLE_WEB_RISK_API_KEY`,
+`PHISHTANK_API_KEY`, or `MISP_*`; those must be added by the operator if the
+corresponding capability is wanted. Note `render.yaml` still pins
+`AUTH_COOKIE_SAMESITE=none` for the legacy direct-origin topology — a
+same-origin production deployment must override it to `lax` (§11.2 — timing
+depends on the path: see Path A step 1 and Path B step 4);
+changing the blueprint is out of scope for the migration checklist.
 
-### 11.2 Ordered release checklist (for the authorised operator)
+### 11.2 Ordered release checklist — same-origin proxy migration (for the authorised operator)
 
 None of the steps below were performed by the repository change that introduced
-this section.
+this section. The correct order depends on whether a live frontend already
+exists, because the two sides are compatible in only one direction:
 
-1. **Backend first.** In the verified backend service (Render: the web service
-   built from `render.yaml`), set `ENVIRONMENT=production`, `DATABASE_URL`
-   (PostgreSQL), `ALLOWED_ORIGINS` (the exact frontend origin, scheme + host,
-   https, no wildcard, no loopback), `RATE_LIMIT_STORAGE_URI`
-   (`redis://`/`rediss://`), `AUTH_COOKIE_SECURE=true`, and
-   `AUTH_COOKIE_SAMESITE=none` for a cross-site frontend.
-2. **Confirm the backend's real public origin** from the provider — do not infer
-   it. Record `scheme://host`.
-3. **Deploy the backend** and verify
+- With `SENTINEL_REQUIRE_PROXY_AUTH` **off**, the backend ignores the
+  `X-Sentinel-Proxy-Auth` header entirely (`_proxy_auth_ok` returns true), so
+  the new proxy frontend works against an un-enforced backend — and the old
+  direct frontend keeps working too.
+- With proxy auth **on**, a request without the secret is rejected (403). The
+  old direct frontend sends no secret, so its users break until they load the
+  new proxy bundle.
+- `AUTH_COOKIE_SAMESITE=lax` is only safe once requests arrive first-party
+  through the proxy; flipping a live cross-site deployment to `lax` early
+  drops its third-party session cookies.
+
+**Path A — first deployment (no live frontend yet): backend first.** There are
+no users to break, so enforce on the backend before the frontend exists.
+
+1. **Backend environment.** In the verified backend service (Render: the web
+   service built from `render.yaml`), set `ENVIRONMENT=production`,
+   `DATABASE_URL` (PostgreSQL), `ALLOWED_ORIGINS` (the exact production
+   frontend origin, scheme + host, https, no wildcard, no loopback — retained
+   so a direct-origin rollback keeps working), `RATE_LIMIT_STORAGE_URI`
+   (`redis://`/`rediss://`), `AUTH_COOKIE_SECURE=true`,
+   `AUTH_COOKIE_SAMESITE=lax` (override the blueprint's legacy `none`),
+   `SENTINEL_PROXY_SHARED_SECRET` (≥32 printable-ASCII characters, generated
+   and stored as a secret), `SENTINEL_REQUIRE_PROXY_AUTH=1`, and
+   `SENTINEL_FRONTEND_ORIGIN=https://<production-frontend-origin>`. Leave
+   `SENTINEL_TRUST_PROXY_CLIENT_IP` unset (§10.5.6). Confirm the backend's real
+   public origin from the provider — do not infer it; record `scheme://host`.
+2. **Deploy the backend and verify health.**
    `GET {backend-origin}/api/health` returns 200 and
    `GET {backend-origin}/api/ready` returns 200 with
    `{"status":"ready","database":"available"}` (503 means the database is not
-   reachable).
-4. **Verify CORS** for the exact frontend origin with a preflight, expecting the
-   origin echoed in `access-control-allow-origin` and
-   `access-control-allow-credentials: true`; a disallowed origin must get no
-   `access-control-allow-origin` header.
-5. **Frontend.** In Vercel Project Settings → Environment Variables, set
-   `VITE_API_BASE_URL` for the Production environment to the origin from step 2
-   (scheme + host only, no path or trailing slash). This is a build-time Vite
-   variable for a static bundle. The repository's `vercel.json` intentionally
-   does not duplicate it; Project Settings is the authoritative source. Trigger
-   a fresh production build after changing it.
-6. **Rebuild and redeploy the frontend** (the value is baked in at build time; a
-   restart is not enough).
-7. **Verify the deployed bundle**: the artifact must contain the step-2 origin and
-   must not contain `your-render-backend-url` or `127.0.0.1:8000`.
-8. **Smoke test in a browser**: `/api/health` badge shows connected, registration
-   and login set the session cookie, and an authenticated history load works.
-   These exercise the cross-origin cookie path that command-line requests do not.
-9. **Rollback**: redeploy the previous frontend build and, if needed, the
-   previous backend version. Because the frontend origin is compile-time, a bad
-   `VITE_API_BASE_URL` is corrected only by rebuilding — reverting the variable
-   without a rebuild changes nothing.
+   reachable). These exact paths are exempt from proxy auth by design, because
+   the provider health check cannot present the secret. Confirm the startup
+   log no longer contains `event=proxy_auth_not_enforced_in_production`.
+3. **F2 gate — verify direct access is rejected before the frontend exists.**
+   Against the backend hostname directly: `GET /api/auth/me` without the secret
+   header → 403; with a wrong secret → 403; with
+   `X-Sentinel-Proxy-Auth: <secret>` → 401 (credential accepted, no session).
+   **Stop here if any of these differ.** Until this gate passes, production
+   must not be treated as proxy-authenticated.
+4. **Frontend environment and build.** In Vercel Project Settings →
+   Environment Variables (Production), set `SENTINEL_API_ORIGIN` (the step-1
+   backend origin, scheme + host only, no path or trailing slash — consumed by
+   `vercel.mjs` during configuration generation, §11.1) and
+   `SENTINEL_PROXY_SHARED_SECRET` (the identical secret; it stays server-side
+   and is resolved by Vercel at request time). Ensure `VITE_API_BASE_URL` is
+   **absent** — any non-empty value fails the deployment build (§10.2). Trigger
+   a fresh production build; `vercel.mjs` fails configuration generation if
+   either server-side variable is missing or invalid. Verify the bundle
+   (§10.3), then smoke-test in a browser through the frontend origin: health
+   badge connected, registration/login set first-party cookies, authenticated
+   history works, logout clears the session. Spot-check an `/api` response for
+   `Cache-Control: private, no-store`.
+
+**Path B — migrating an existing live frontend: frontend first, enforce last.**
+Reversing Path A's order against a live deployment would 403 every existing
+user. Instead, prepare credentials, deploy and prove the proxy frontend while
+the backend still ignores the secret, then enable enforcement.
+
+1. **Prepare credentials — do not enforce yet.** Generate the shared secret
+   (≥32 printable-ASCII characters). On the backend, set
+   `SENTINEL_PROXY_SHARED_SECRET` and
+   `SENTINEL_FRONTEND_ORIGIN=https://<production-frontend-origin>`, but leave
+   `SENTINEL_REQUIRE_PROXY_AUTH=0` (the
+   `event=proxy_auth_not_enforced_in_production` warning is expected during
+   this window) and leave `AUTH_COOKIE_SAMESITE=none` unchanged so the live
+   cross-site frontend keeps its third-party cookies. Confirm `ALLOWED_ORIGINS`
+   still lists the exact frontend origin. In the Vercel Production environment,
+   set `SENTINEL_API_ORIGIN` (the verified backend origin) and the identical
+   `SENTINEL_PROXY_SHARED_SECRET`, and ensure `VITE_API_BASE_URL` will be
+   absent from the new build. **Double-check the two secret values match**
+   (compare out-of-band; never log either value): while enforcement is off a
+   mismatch is indistinguishable from success, so it would only surface at
+   step 4 — plan step 4 for a low-traffic window with rollback ready.
+2. **Deploy and verify the proxy frontend.** Build and promote the new
+   frontend. Configuration generation fails closed if `SENTINEL_API_ORIGIN` or
+   the secret is missing/invalid. Verify the bundle (§10.3) and smoke-test in a
+   browser through the frontend origin (health, login/session persistence,
+   history, logout). Compatibility in this phase: the backend ignores the
+   injected secret header, so proxy clients work; already-open tabs running
+   the old bundle keep calling the backend directly and also work. **Risk:**
+   direct access to the backend hostname remains open throughout — this is the
+   pre-existing exposure, unchanged, not yet hardened — so keep this phase
+   short.
+3. **Re-verify the credential pairing before enabling.** Confirm the backend
+   and Vercel secret values are the intended, identical generation (for
+   example by comparing lengths/fingerprints out-of-band). There is no
+   earlier signal that proves the pairing, because step 2 ran with enforcement
+   off; a mismatch will present at step 4 as 403 on every proxied API call.
+4. **Enable backend proxy authentication and flip cookies together.** In one
+   backend redeploy set `SENTINEL_REQUIRE_PROXY_AUTH=1` and
+   `AUTH_COOKIE_SAMESITE=lax` (with `AUTH_COOKIE_SECURE=true` already set).
+   `lax` is safe only now that the proxy frontend is live. **Do not promise
+   zero downtime:** the redeploy restarts the backend, and users still running
+   a cached pre-migration bundle will get 403s on direct calls until they
+   reload and pick up the proxy bundle. Then run the F2 gate from Path A step
+   3 (direct no/wrong secret → 403, correct secret → 401, health exempt,
+   startup warning gone) and repeat the browser smoke test. If every proxied
+   call 403s, treat it as a secret mismatch and roll back immediately (below).
+
+**Rollback — both paths, backend first.** (a) Set
+`SENTINEL_REQUIRE_PROXY_AUTH=0` on the backend and redeploy/restart it: a
+pre-migration frontend sends no proxy secret, so leaving auth enforced would
+403 every API call. This briefly re-opens direct access — expected during
+rollback, and the reason the window should be short. (If rolling back Path B
+before step 4, auth was never enabled: skip this step and only redeploy the
+previous frontend.) (b) In the same backend change, restore the cookie
+configuration the frontend being restored expects — `AUTH_COOKIE_SAMESITE=none`
+with `AUTH_COOKIE_SECURE=true` for a direct-origin frontend, `lax` for a proxy
+frontend — and confirm `ALLOWED_ORIGINS` still lists the exact frontend origin.
+(c) Redeploy the previous frontend artifact (Path B: the pre-migration build
+with its baked-in direct backend origin; Path A: the prior artifact, or take
+the new frontend out of service) and re-verify health, CORS where applicable,
+and browser login. Rebuilding an old frontend without its original
+`VITE_API_BASE_URL` value reproduces the legacy local-default failure — roll
+forward to the recorded artifact, not a fresh build, unless the original value
+is restored in that build environment.
 
 ### 11.3 Known configuration gaps (documented, not changed here)
 
 - **`AUTH_COOKIE_SECURE` is not enforced at startup for `AUTH_COOKIE_SAMESITE`
-  values other than `none`.** In production without the variable set, the
-  application starts with `AUTH_COOKIE_SECURE=False` and `AUTH_COOKIE_SAMESITE=lax`
-  and issues session cookies without the `Secure` flag. `render.yaml` sets the
-  safe values, so a blueprint-based deployment is correct; a hand-built
-  deployment that omits them is not. Enforcing this at import time would change
-  a startup contract that existing tests assert, so it is tracked as separate
-  work rather than bundled here.
+  values other than `none`.** This matters for the same-origin deployment,
+  which uses `lax`: in production without the variable set, the application
+  starts with `AUTH_COOKIE_SECURE=False` and `AUTH_COOKIE_SAMESITE=lax` and
+  issues session cookies without the `Secure` flag. The §11.2 checklist
+  therefore requires setting `AUTH_COOKIE_SECURE=true` explicitly — do not rely
+  on the startup check to catch its absence. (`render.yaml` sets `true`, but
+  also pins the legacy `AUTH_COOKIE_SAMESITE=none`.) Enforcing this at import
+  time would change a startup contract that existing tests assert, so it is
+  tracked as separate work rather than bundled here.
+- **Proxy auth is opt-in, with a procedural production gate.** With
+  `SENTINEL_REQUIRE_PROXY_AUTH` unset the backend accepts direct requests and
+  only logs `event=proxy_auth_not_enforced_in_production`; it deliberately does
+  not refuse to start, so un-migrated production deployments keep serving.
+  Production is proxy-authenticated only after the §11.2 F2 gate passes
+  (Path A step 3 / Path B step 4). See §10.5.5.
+
+### 10.6 Review remediation (phase 1.1)
+
+Two confirmed defects from independent review were corrected on branch
+`fix/phase-1-proxy-review-findings`. Nothing here was deployed or merged.
+
+#### 10.6.1 Vercel route table: continuation and filesystem phase
+
+In Vercel's `routes` format the **first matching entry terminates routing unless
+it sets `continue: true`**; the higher-level `headers` property instead applies
+every match by default. The spike's first configuration converted header rules
+into `routes` entries without `continue`, and omitted the implicit filesystem
+phase that `rewrites` performs automatically. Consequences, reproduced by
+`scripts/vercel-route-table.test.mjs` against the emitted table:
+
+| Request | Before | After |
+| --- | --- | --- |
+| `/` | stopped at the header rule (no CSP applied), page never served | CSP + 5 headers applied, then served `index.html` |
+| `/dashboard` | same | served `index.html` with headers |
+| `/assets/index-abc123.js` | rewritten to `index.html` — app would not boot | served the real asset |
+| `/api/health` | proxied, but the no-store header rule was never reached | proxied **and** no-store applied |
+| `/api/auth/login` | proxied, no no-store | proxied and no-store |
+| `/api/unknown` | proxied (correct), no no-store | proxied, no-store, never the shell |
+
+Emitted order (outermost concerns first, matching a request's traversal):
+
+1. `^/(.*)$` — CSP + existing security headers, `continue: true`
+2. `^\/api(?:\/(.*))?$` — `Cache-Control: private, no-store`,
+   `CDN-Cache-Control: no-store`, `Vercel-CDN-Cache-Control: no-store`,
+   `x-vercel-enable-rewrite-caching: 0`, `continue: true`
+3. `{ "handle": "filesystem" }`
+4. `^\/api(?:\/((?:[^\/]+?)(?:\/(?:[^\/]+?))*))?$` → `${SENTINEL_API_ORIGIN}/api/$1`,
+   with the `x-sentinel-proxy-auth` request transform (`op: "set"`), terminal
+   and `respectOriginCacheControl: false`
+5. `^((?!\/api(?:\/|$)).*)$` → `/index.html`, terminal
+
+`src` is a PCRE-style regex, and Vercel matches it case-insensitively when the
+configuration uses only `routes`, so `src` is written in escaped-regex form.
+
+`handle` is a deprecated-but-supported route property. It is required here
+because `rewrites` (which performs the filesystem check) cannot carry the
+request-header transform the proxy needs, and `routes` cannot be mixed with
+`rewrites`. `Router#route()` refuses a bare `{handle}` entry, so the entry is
+placed into the emitted table at the exact position it must occupy.
+
+#### 10.6.2 FastAPI middleware order
+
+`Starlette.add_middleware()` does `user_middleware.insert(0, ...)`, so the *last*
+registration is the *outermost* layer. The spike registered everything with
+`@app.middleware("http")`, which produced this order (outermost first):
+
+`RequestTelemetry → add_security_headers → CORS → csrf_protection →
+auth_context_middleware → request_size_guard → api_cache_control → proxy_auth_guard`
+
+`proxy_auth_guard` was therefore **innermost**: a direct, uncredentialed request
+reached database-backed session resolution and CSRF evaluation before being
+rejected, and the 403 it returned carried **no** `Cache-Control` headers.
+Corrected order (declared outermost-first in one place, `MIDDLEWARE_STACK`):
+
+`RequestTelemetry → add_security_headers → api_cache_control → proxy_auth_guard →
+CORS → csrf_protection → auth_context_middleware → request_size_guard`
+
+`api_cache_control` now sits outside every short-circuit (proxy auth, CORS
+preflight, CSRF, size limit) so their responses all carry the no-store contract,
+while remaining inside `add_security_headers` so the API values are applied last
+and cannot be overwritten. Measured effect on short-circuit responses:
+
+| Response | Before | After |
+| --- | --- | --- |
+| proxy-auth rejection | no cache headers | `private, no-store` + both CDN headers |
+| CSRF rejection | no cache headers | same |
+| request-size rejection | no cache headers | same |
+| handled 404 | covered | covered |
+
+Note: a genuinely *unhandled* exception is converted to a 500 by
+`ServerErrorMiddleware`, which sits outside the entire user middleware stack, so
+no user middleware can decorate that response. The deployment-level
+`x-vercel-enable-rewrite-caching: 0`, `respectOriginCacheControl: false` and the
+proxy's own no-store transform remain the backstop for that case.
+
+#### 10.6.3 Separate follow-up finding — IPv6 documentation range accepted
+
+`validateApiUpstreamOrigin()` restricts IPv6 hosts to global unicast
+(`2000::/3`), which correctly rejects loopback, link-local, unique-local and
+multicast. It does **not** exclude `2001:db8::/32`, the RFC 3849
+documentation range, so `https://[2001:db8::1]` is accepted as a valid upstream.
+Analogous IPv4 documentation ranges are already rejected via the IANA table.
+
+Impact is low: a documentation-range host does not resolve, so the failure is a
+build-configuration error rather than a security hole. Recorded as a **separate
+follow-up**, deliberately not fixed here to keep this remediation's scope to the
+two confirmed findings.
+
+### 10.7 Phase 1.2 — proxy edge cases and deployment contract
+
+Four independently reviewed findings. Local source verification only; nothing
+deployed or merged.
+
+#### 10.7.1 Proxy credential is now byte-compared
+
+`_proxy_auth_ok()` previously called `hmac.compare_digest(provided, expected)`
+on two `str` objects. ASGI decodes header values as **latin-1**, so a raw
+non-ASCII byte arrives as a `str` containing code points ≥ 0x80. Comparing two
+`str` objects in that case raises `TypeError` — not a mismatch — which surfaced
+as an HTTP 500. That let a caller distinguish "malformed header" from "wrong
+credential", and produced an error path that bypassed the normal rejection.
+
+Both sides are now encoded to bytes and compared with `hmac.compare_digest`,
+which accepts arbitrary byte strings and remains constant-time for equal-length
+inputs. A secret that cannot be encoded as ASCII, or a header that cannot be
+represented as bytes, returns `False` — indistinguishable from a mismatch.
+
+Startup validation now also requires `SENTINEL_PROXY_SHARED_SECRET` to be
+printable ASCII without whitespace, mirroring `validateProxySecret()` in the
+frontend. A header cannot carry non-ASCII bytes, so such a secret could never
+authenticate a real request; failing at startup turns a silent "everything is
+rejected" into an actionable error.
+
+#### 10.7.2 Build contract preserved
+
+The superseded `vercel.json` pinned `buildCommand`, `outputDirectory` and
+`framework`. The programmatic configuration initially omitted them, which would
+have handed build control back to the dashboard's Project Settings. They are now
+exported as `BUILD_CONTRACT` and merged into the emitted config:
+
+```js
+{ buildCommand: "npm run build", outputDirectory: "dist", framework: "vite" }
+```
+
+All three are top-level `VercelConfig` fields in `@vercel/config@0.16.0`
+(`buildCommand?: string | null`, `outputDirectory?: string | null`,
+`framework?: Framework`). `@vercel/config validate` reports them back, so the
+tooling accepts them rather than silently ignoring them.
+
+#### 10.7.3 `SENTINEL_FRONTEND_ORIGIN` configuration contract
+
+**Policy: normalize, do not reject.** Exactly one optional trailing slash is
+accepted and removed. Browsers never serialize a trailing slash in `Origin`, so
+an operator writing `https://app.example.com/` would otherwise configure a value
+that can never match and every unsafe request would fail the Origin check.
+
+Canonical form is always `scheme://host[:port]` with scheme and host lowercased.
+
+| Input | Result |
+| --- | --- |
+| `https://app.example.com` | `https://app.example.com` |
+| `https://app.example.com/` | `https://app.example.com` |
+| `https://App.Example.COM/` | `https://app.example.com` |
+| `https://app.example.com:8443` | `https://app.example.com:8443` |
+| `https://user:pw@app.example.com` | **startup error** (credentials) |
+| `https://app.example.com/path` | **startup error** (path) |
+| `https://app.example.com?q=1` | **startup error** (query) |
+| `https://app.example.com#f` | **startup error** (fragment) |
+| `ftp://app.example.com` | **startup error** (scheme) |
+| `app.example.com` | **startup error** (no scheme/host) |
+
+Incoming `Origin` and `Referer` values are reduced by the same rules
+(`_canonical_origin`) before an **exact** string comparison. Unparseable input
+yields `""`, which never matches, so malformed headers fail closed. The
+comparison is not loosened: both sides go through identical normalization.
+
+#### 10.7.4 Unhandled API 500 responses
+
+`Starlette.build_middleware_stack()` places `ServerErrorMiddleware` **outside**
+`user_middleware`, so an unhandled exception is converted to a 500 above every
+layer including `api_cache_control`. Measured before the fix: the served 500
+carried no `Cache-Control`, `CDN-Cache-Control` or `Vercel-CDN-Cache-Control`.
+
+The supported extension point is a 500/`Exception` handler: `ServerErrorMiddleware`
+calls it to build the response and **always re-raises** afterwards, so server-side
+logging and test-client propagation are unchanged. `_unhandled_exception_response`
+logs `event=unhandled_exception` with the path, method and exception *type* only
+(never the message or traceback), and returns a generic
+`{"detail": "Internal server error."}` with the no-store contract applied to
+`/api/*`.
+
+This closes the gap for the application boundary. It does **not** prove Vercel's
+CDN behaviour for external rewrites — see 10.7.5.
+
+#### 10.7.5 Still requiring Preview verification (unchanged)
+
+1. IPv6 documentation range `2001:db8::/32` is still accepted by
+   `validateApiUpstreamOrigin()`; recorded as a separate follow-up, not fixed.
+2. Real Vercel external-rewrite filesystem (`handle: "filesystem"`) and
+   header-transform behaviour.
+3. Upstream `Set-Cookie` propagation and the full browser auth flow.
+4. Forwarded client-IP trust — remains **disabled** until measured.
+
+A route-table simulation is not evidence of real CDN caching behaviour. The
+no-store contract must be observed on an authorized Preview before it can be
+claimed.
+
+#### 10.8 Phase 1.3 — canonical origin and default-port normalization
+
+Two residual defects from the Phase 1.2 review. Behaviour only; no frontend or
+schema change.
+
+**Default ports.** `normalize_frontend_origin()` previously preserved an
+explicit port verbatim, so `https://app.example.com:443` and
+`https://app.example.com` — the same origin — produced different strings. A
+browser never serializes a default port in `Origin`, so a configuration carrying
+one could never match and every unsafe request would be rejected.
+
+A port equal to the scheme default (`http` 80, `https` 443) is now dropped during
+canonicalization; non-default ports are always preserved.
+
+| Input | Canonical |
+| --- | --- |
+| `https://app.example.com` | `https://app.example.com` |
+| `https://app.example.com:443` | `https://app.example.com` |
+| `https://app.example.com/` | `https://app.example.com` |
+| `http://app.example.com:80` | `http://app.example.com` |
+| `https://app.example.com:8443` | `https://app.example.com:8443` |
+| `http://app.example.com:8080` | `http://app.example.com:8080` |
+
+Note `https://app.example.com:80` keeps its port: 80 is not the default for
+`https`. Malformed and out-of-range ports (`:abc`, `:99999`, `:-1`) are startup
+errors.
+
+**Origin versus Referer.** Both headers previously went through one helper that
+reduced any URL to an origin. They are now parsed by one shared routine with one
+difference in strictness:
+
+- `Origin` is a *serialized origin* — `scheme://host[:port]`, no path. A trailing
+  slash, any path, a query, a fragment, `null`, credentials, a malformed port, or
+  multiple comma/space-separated values all reject the request. Previously
+  `https://app.example.com/path` was silently accepted by reduction to its
+  origin; it is now rejected, because a real browser never sends it.
+- `Referer` is a full URL, so paths, queries and fragments are legitimate; only
+  the origin is extracted and compared.
+
+Shared rules: scheme and host lowercased, IPv6 brackets preserved, default ports
+normalized, credentials and unparseable values rejected. Matching remains exact
+string equality after canonicalization — no wildcards, suffix matching or
+relaxed host comparison. `Origin` is preferred when present, `Referer` is used
+only when it is absent, and the both-absent policy is unchanged (permitted, as a
+non-browser client cannot be carrying a victim's cookies).
+
+Both the configured value and every incoming header flow through the same
+`canonical_origin()` primitive, so the two sides cannot drift apart.

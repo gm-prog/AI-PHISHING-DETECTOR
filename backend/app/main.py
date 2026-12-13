@@ -1,4 +1,6 @@
 import uuid
+import hmac
+import ipaddress
 import hashlib
 import asyncio
 import secrets
@@ -8,10 +10,13 @@ import logging
 from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Depends, status, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text
 from app import telemetry
@@ -20,7 +25,14 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-from app.config import settings, parse_allowed_origins
+from app.config import (
+    DEFAULT_PORTS_BY_SCHEME,
+    authority_has_empty_port,
+    canonical_origin,
+    has_query_or_fragment_delimiter,
+    parse_allowed_origins,
+    settings,
+)
 from app.db import engine, Base, get_db, verify_schema_invariants
 from app.models.domain import User, ScanHistory
 from app.models.schemas import (
@@ -99,6 +111,90 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("sentinel.api")
 logger.addFilter(SensitiveLogFilter())
 
+
+def _proxy_auth_migration_pending() -> bool:
+    """Production migration gate state for same-origin proxy authentication.
+
+    Deliberately a warning, not a startup failure: production services that
+    have not yet migrated to the same-origin proxy architecture must keep
+    serving direct traffic, so refusing to start would break existing
+    deployments. The gate is procedural instead — a production rollout of
+    the proxy architecture is not complete until an operator has set
+    ``SENTINEL_REQUIRE_PROXY_AUTH=1`` (with the shared secret and
+    ``SENTINEL_FRONTEND_ORIGIN``) on the backend and verified that direct
+    requests to the backend hostname are rejected (docs/deployment.md
+    §11.2). Until then this returns True in production so the incomplete
+    migration is visible in logs rather than silent.
+    """
+    return (
+        settings.ENVIRONMENT == "production"
+        and not settings.SENTINEL_REQUIRE_PROXY_AUTH
+    )
+
+
+if _proxy_auth_migration_pending():
+    logger.warning(
+        "event=proxy_auth_not_enforced_in_production "
+        "detail=SENTINEL_REQUIRE_PROXY_AUTH is disabled; direct requests to this "
+        "backend hostname will be accepted. Complete the same-origin proxy "
+        "migration gate before treating production as proxy-authenticated."
+    )
+
+# ---- Client IP attribution -------------------------------------------------
+#
+# `get_remote_address()` returns `request.client.host`. With no trusted-proxy
+# configuration that is the TCP peer, which behind Vercel is Vercel's egress
+# address, not the visitor — every user would share one rate-limit bucket.
+#
+# Trusting a forwarding header is only safe if two things hold:
+#   1. the request provably arrived through the proxy (so a direct caller cannot
+#      forge the header), and
+#   2. the header's overwrite semantics are known.
+#
+# (1) is satisfied by the proxy shared secret. (2) is NOT yet proven for Vercel's
+# external rewrites, so this stays off unless explicitly enabled and is verified
+# in a Preview. Until then attribution remains an explicit open risk.
+
+def _parse_forwarded_ip(value: Optional[str]) -> Optional[str]:
+    """Parse a single forwarded hop, rejecting anything ambiguous.
+
+    Deliberately strict: exactly one address, no port, no zone, no list. A
+    malformed value yields None rather than a guess.
+    """
+    if not value:
+        return None
+    candidate = value.strip()
+    if not candidate or "," in candidate or ";" in candidate or " " in candidate:
+        return None
+    # Reject "1.2.3.4:5678" and "[::1]:5678" style values.
+    if candidate.startswith("["):
+        if not candidate.endswith("]"):
+            return None
+        candidate = candidate[1:-1]
+    elif candidate.count(":") == 1:
+        return None
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def resolve_client_ip(request: Request) -> str:
+    """Best available client IP for rate limiting.
+
+    Default: the TCP peer, exactly as before. When proxy IP trust is enabled AND
+    the request passed proxy authentication, Vercel's documented single-value
+    headers are used. `x-forwarded-for` is used only when it holds exactly one
+    valid address, because a chain would be ambiguous.
+    """
+    if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and _proxy_auth_ok(request):
+        for header in ("x-real-ip", "x-vercel-forwarded-for", "x-forwarded-for"):
+            parsed = _parse_forwarded_ip(request.headers.get(header))
+            if parsed:
+                return parsed
+    return get_remote_address(request)
+
+
 # Configure Rate Limiter (SlowAPI)
 def security_rate_limit_key(request: Request) -> str:
     """
@@ -106,7 +202,7 @@ def security_rate_limit_key(request: Request) -> str:
     Authenticated requests are isolated by their opaque server session plus source IP;
     anonymous requests remain IP-scoped so a new guest cookie cannot reset the limit.
     """
-    client_ip = get_remote_address(request)
+    client_ip = resolve_client_ip(request)
     session = request.cookies.get(settings.AUTH_COOKIE_NAME)
     if session:
         return "session:" + hashlib.sha256(
@@ -175,7 +271,7 @@ def security_daily_analysis_quota_key(request: Request) -> str:
                 detail="Could not validate credentials or session expired.",
             )
 
-    client_ip = get_remote_address(request)
+    client_ip = resolve_client_ip(request)
     return f"ip:{client_ip}"
 
 limiter = Limiter(
@@ -229,7 +325,270 @@ async def _read_limited_request_body(request: Request) -> bytes:
     request._body = body
     return body
 
-@app.middleware("http")
+# ---- Same-origin proxy authentication -------------------------------------
+#
+# When Vercel proxies /api/* to this service it injects a shared secret header
+# via a request-header transform. `set` semantics mean a client-supplied copy is
+# overwritten, so the header cannot be forged from the browser. Enabling
+# `SENTINEL_REQUIRE_PROXY_AUTH` makes the app accept requests only through that
+# proxy, so a direct call to the public Render hostname is refused.
+#
+# Only the health/readiness probes are exempt, because Render's own health check
+# reaches the service directly and cannot know the secret.
+
+PROXY_AUTH_HEADER = "x-sentinel-proxy-auth"
+
+# Paths Render's health check must reach without proxy credentials. Exact match
+# only: a prefix match would exempt /api/health/../auth/me style paths.
+DIRECT_HEALTH_EXEMPT_PATHS = frozenset({"/api/health", "/api/ready"})
+
+
+def _is_direct_health_exempt(request: Request) -> bool:
+    return (
+        request.method in {"GET", "HEAD"}
+        and request.url.path in DIRECT_HEALTH_EXEMPT_PATHS
+    )
+
+
+def _proxy_auth_ok(request: Request) -> bool:
+    """Constant-time check of the proxy shared secret.
+
+    The supplied header is attacker-controlled, so it is treated as opaque bytes:
+
+      * ASGI decodes header values as latin-1, so a raw non-ASCII byte arrives as
+        a `str` with code points >= 0x80. Comparing two `str` objects raises
+        `TypeError` (not a mismatch) when either side is non-ASCII, which would
+        surface as a 500 and let a caller distinguish "malformed" from "wrong".
+      * Both sides are therefore encoded to bytes and compared with
+        `hmac.compare_digest`, which handles arbitrary byte strings and stays
+        constant-time for equal-length inputs.
+
+    The expected side is additionally required to be printable ASCII (enforced
+    at startup in `config.py`, mirroring the frontend validator), so a
+    misconfigured secret fails the build rather than every request.
+    """
+    if not settings.SENTINEL_REQUIRE_PROXY_AUTH:
+        return True
+    expected = settings.SENTINEL_PROXY_SHARED_SECRET
+    # Defence in depth: config.py already refuses to start in this state.
+    if not expected:
+        return False
+    # Exactly one occurrence is required, matching the strict cardinality
+    # rule for Origin/Referer (`_single_header_value` below): `Headers.get()`
+    # silently returns only the first value, so a duplicated credential
+    # header would be judged on whichever copy happens to come first and
+    # the rest ignored — an ambiguity an intermediary could disagree with.
+    provided_values = request.headers.getlist(PROXY_AUTH_HEADER)
+    if len(provided_values) != 1:
+        return False
+    provided = provided_values[0]
+    if not provided:
+        return False
+
+    try:
+        expected_bytes = expected.encode("ascii")
+        provided_bytes = provided.encode("latin-1", "strict")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        # A secret that is not ASCII, or a header that cannot be represented as
+        # bytes, is a malformed credential — indistinguishable from a mismatch.
+        return False
+
+    return hmac.compare_digest(provided_bytes, expected_bytes)
+
+
+def _origin_permitted(request: Request) -> bool:
+    """Defence-in-depth Origin/Referer check for unsafe browser requests.
+
+    Sits alongside the double-submit token; it does not replace it. A request is
+    permitted when its Origin (or, absent that, the Referer's origin) equals the
+    configured frontend origin.
+
+    No header at all is permitted: browsers always send Origin on cross-site
+    unsafe requests, so a header-less request is a non-browser client that cannot
+    be carrying a victim's cookies. Rejecting those would break legitimate
+    server-to-server and test clients without adding protection.
+    """
+    expected = settings.SENTINEL_FRONTEND_ORIGIN
+    if not expected:
+        return True
+
+    origin_values = request.headers.getlist("origin")
+    if origin_values:
+        canonical = _single_header_origin(origin_values)
+        return canonical is not None and canonical == expected
+
+    referer_values = request.headers.getlist("referer")
+    if referer_values:
+        canonical = _single_header_referer(referer_values)
+        return canonical is not None and canonical == expected
+
+    return True
+
+
+def _single_header_value(values: list[str]) -> str | None:
+    """Return the sole value of a header field, or None if it is not unique.
+
+    `Headers.get()` returns only the FIRST occurrence, so a request carrying two
+    `Origin` fields was previously judged on one of them and the other silently
+    ignored — a classic request-smuggling style ambiguity between an application
+    and any intermediary that reads the last value.
+
+    Exactly one occurrence is required. Duplicates are rejected even when the
+    values are byte-identical, and a present-but-empty field is *present*, so it
+    is returned as "" (invalid) rather than treated as an absent header.
+
+    `getlist()` is the right primitive here: Starlette 1.10.0 keeps ASGI header
+    entries in order and `getlist()` returns every value whose lowercased name
+    matches, so repeated fields survive into this check.
+    """
+    if len(values) != 1:
+        return None
+    return values[0]
+
+
+def _single_header_origin(values: list[str]) -> str | None:
+    """Canonical origin of a unique Origin field, or None if unusable."""
+    value = _single_header_value(values)
+    if not value:
+        return None
+    canonical = _canonical_origin_header(value)
+    return canonical or None
+
+
+def _single_header_referer(values: list[str]) -> str | None:
+    """Canonical origin of a unique Referer field, or None if unusable."""
+    value = _single_header_value(values)
+    if not value:
+        return None
+    canonical = _canonical_referer_origin(value)
+    return canonical or None
+
+
+def _parse_and_canonicalize(url: str, *, require_bare_origin: bool) -> str:
+    """Parse a browser-supplied URL and return its canonical origin.
+
+    Shared by the Origin and Referer paths so the port, case and IPv6 rules
+    cannot drift apart. The two headers differ only in whether a non-empty path
+    is legitimate:
+
+      * `Origin` is a *serialized origin*. Per the HTML standard it is
+        `scheme "://" host [":" port]` with no path, query or fragment, and the
+        literal `null` for an opaque origin. A path (including a bare `/`) or a
+        trailing slash therefore means the value is not a real Origin header.
+      * `Referer` is an ordinary URL, so paths, queries and fragments are
+        legitimate; only its origin is extracted.
+
+    Returns "" for anything unusable, which never equals a configured origin, so
+    malformed input fails closed. Default ports are normalized away by
+    `canonical_origin`, matching how the configured origin was canonicalized.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return ""
+
+    if parsed.scheme.lower() not in DEFAULT_PORTS_BY_SCHEME:
+        return ""
+    # Credentials must never be accepted in either header.
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        return ""
+    if not parsed.hostname or parsed.hostname != parsed.hostname.strip():
+        return ""
+    # An explicitly empty port (`https://host:` / `https://[::1]:`) parses as
+    # `port=None`, so it must be caught from the authority text.
+    if authority_has_empty_port(parsed.netloc):
+        return ""
+    if require_bare_origin and (parsed.path or parsed.query or parsed.fragment):
+        return ""
+    # A serialized Origin has no query or fragment at all, so even an empty
+    # delimiter makes the value invalid. Referer is a full URL, where `?` and
+    # `#` are legitimate, so this check applies only to Origin.
+    if require_bare_origin and has_query_or_fragment_delimiter(raw):
+        return ""
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+
+    return canonical_origin(parsed.scheme, parsed.hostname, port)
+
+
+def _canonical_origin_header(value: str) -> str:
+    """Canonicalize a serialized `Origin` header; "" when malformed."""
+    return _parse_and_canonicalize(value, require_bare_origin=True)
+
+
+def _canonical_referer_origin(value: str) -> str:
+    """Extract the canonical origin of a `Referer` URL; "" when malformed."""
+    return _parse_and_canonicalize(value, require_bare_origin=False)
+
+
+def secret_safe_equal(left: str, right: str) -> bool:
+    """Constant-time string comparison that tolerates non-ASCII input."""
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+async def proxy_auth_guard(request: Request, call_next):
+    """Reject requests that did not arrive through the Vercel proxy.
+
+    This is the OUTERMOST application middleware (see the explicit stack near
+    the end of this module), so a direct request is rejected before any
+    database-backed session resolution, CSRF evaluation, rate-limit accounting
+    or route processing happens.
+    """
+    if _is_direct_health_exempt(request) or _proxy_auth_ok(request):
+        return await call_next(request)
+
+    # Deliberately terse and identical for missing/wrong values, so the response
+    # cannot be used to probe the secret. The secret itself is never logged.
+    # The no-store headers are applied by `api_cache_control`, which wraps this.
+    return JSONResponse(
+        status_code=status.HTTP_403_FORBIDDEN,
+        content={"detail": "Request did not originate from the application proxy."},
+    )
+
+
+def _is_api_path(path: str) -> bool:
+    """True for `/api` itself and everything under `/api/` (not `/apix`)."""
+    return path == "/api" or path.startswith("/api/")
+
+
+def _apply_api_cache_control(request: Request, response) -> None:
+    """Force a `private, no-store` contract on every `/api/*` response.
+
+    Handled errors are rendered by Starlette's `ExceptionMiddleware`, which sits
+    *inside* the user middleware stack, so their responses propagate back
+    through `call_next` on the normal path and are covered here. A genuinely
+    unhandled exception is converted to a 500 by `ServerErrorMiddleware`, which
+    sits *outside* the user stack; no user middleware can add headers to that
+    response, so the deployment-level `x-vercel-enable-rewrite-caching: 0` and
+    the proxy's own no-store transform remain the backstop for that case.
+    """
+    if _is_api_path(request.url.path):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["CDN-Cache-Control"] = "no-store"
+        response.headers["Vercel-CDN-Cache-Control"] = "no-store"
+
+
+async def api_cache_control(request: Request, call_next):
+    """Mark every /api/* response as unshareable.
+
+    Authenticated JSON must never be stored by a shared cache. This applies to
+    error responses too: a 401 or a 500 is just as user-specific as a 200, and
+    it applies to short-circuit responses produced by middleware *inside* this
+    one (proxy-auth rejection, CSRF rejection, request-size rejection), because
+    those return through `call_next` like any other response.
+    """
+    response = await call_next(request)
+    _apply_api_cache_control(request, response)
+    return response
+
+
 async def request_size_guard(request: Request, call_next):
     content_length = request.headers.get("content-length")
     if content_length:
@@ -302,7 +661,6 @@ def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(settings.AUTH_COOKIE_NAME, path="/")
     response.delete_cookie(settings.CSRF_COOKIE_NAME, path="/")
 
-@app.middleware("http")
 async def auth_context_middleware(request: Request, call_next):
     """
     Resolves session authentication once per request lifecycle, precomputing the stable
@@ -345,12 +703,22 @@ async def auth_context_middleware(request: Request, call_next):
 
     return await call_next(request)
 
-@app.middleware("http")
 async def csrf_protection(request: Request, call_next):
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        # Defence in depth, evaluated before the token so a cross-site attempt is
+        # rejected on origin alone. Neither check replaces the other.
+        if not _origin_permitted(request):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "CSRF validation failed."},
+            )
         cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME)
         header_token = request.headers.get("X-CSRF-Token")
-        if not cookie_token or not header_token or not secrets.compare_digest(cookie_token, header_token):
+        # Byte-safe comparison: both values are attacker-influencable
+        # latin-1-decoded strings, and `compare_digest` on non-ASCII `str`
+        # raises TypeError (a 500) instead of a mismatch. A malformed token
+        # must be indistinguishable from a wrong one: 403 either way.
+        if not cookie_token or not header_token or not secret_safe_equal(cookie_token, header_token):
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
                 content={"detail": "CSRF validation failed."},
@@ -368,18 +736,9 @@ async def csrf_protection(request: Request, call_next):
         )
     return response
 
-# Configure CORS
-allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-CSRF-Token"],
-)
+    app.add_middleware(_middleware.cls, *_middleware.args, **_middleware.kwargs)
 
 # Security Headers Middleware
-@app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1101,6 +1460,95 @@ def clear_history(
     db.commit()
     return {"status": "success", "message": "History cleared successfully."}
 
+
+# ---------------------------------------------------------------------------
+# Middleware stack — explicit, ordered, and declared in ONE place.
+#
+# Semantics that make this easy to get wrong:
+#   * `Starlette.add_middleware()` does `user_middleware.insert(0, ...)`, so the
+#     LAST call becomes the OUTERMOST layer. The previous layout used
+#     `@app.middleware("http")` decorators, which have the same insert-at-front
+#     behaviour but read top-to-bottom in source order; the result was that
+#     `proxy_auth_guard` ended up INNERMOST and therefore ran *after*
+#     database-backed session resolution.
+#   * Starlette wraps the list so that `user_middleware[0]` is outermost, i.e.
+#     requests traverse the list front-to-back.
+#
+# So this list is written in the order a request actually encounters it, and is
+# registered in reverse below. The single `app.add_middleware(Middleware(...))`
+# call keeps the stack atomic: a later `add_middleware` anywhere in this module
+# cannot silently displace it.
+#
+# Why this order:
+#   * `proxy_auth_guard` is outer enough that a direct, uncredentialed request is
+#     rejected before `auth_context_middleware` opens a database session, before
+#     CSRF is evaluated, and before any route handler runs.
+#   * `api_cache_control` sits outside every short-circuit (proxy auth, CORS
+#     preflight, CSRF, size limit) so their responses all carry `no-store`, but
+#     inside `add_security_headers` so the API no-store values are applied last
+#     and cannot be overwritten by the global header layer.
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Unhandled-exception contract.
+#
+# Starlette wraps the whole user middleware stack in `ServerErrorMiddleware`, so
+# an unhandled exception is turned into a 500 *outside* every layer above —
+# including `api_cache_control`. Without this handler that 500 carries no cache
+# directives, and Vercel's CDN could store it.
+#
+# A 500/Exception handler is the supported extension point: `ServerErrorMiddleware`
+# calls it to build the response, and then always re-raises so the server still
+# logs the error and test clients can still choose to see it. The response is
+# deliberately generic — no exception text, type or traceback — so nothing
+# internal is exposed.
+# ---------------------------------------------------------------------------
+SERVICE_UNAVAILABLE_DETAIL = "Internal server error."
+
+
+async def _unhandled_exception_response(request: Request, exc: Exception):
+    logger.error(
+        "event=unhandled_exception path=%s method=%s error_type=%s",
+        request.url.path,
+        request.method,
+        type(exc).__name__,
+    )
+    response = JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": SERVICE_UNAVAILABLE_DETAIL},
+    )
+    if _is_api_path(request.url.path):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["CDN-Cache-Control"] = "no-store"
+        response.headers["Vercel-CDN-Cache-Control"] = "no-store"
+    return response
+
+
+app.add_exception_handler(Exception, _unhandled_exception_response)
+
+
+allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
+
+# Outermost first — the order a request traverses.
+MIDDLEWARE_STACK = [
+    Middleware(BaseHTTPMiddleware, dispatch=add_security_headers),
+    Middleware(BaseHTTPMiddleware, dispatch=api_cache_control),
+    Middleware(BaseHTTPMiddleware, dispatch=proxy_auth_guard),
+    Middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    ),
+    Middleware(BaseHTTPMiddleware, dispatch=csrf_protection),
+    Middleware(BaseHTTPMiddleware, dispatch=auth_context_middleware),
+    Middleware(BaseHTTPMiddleware, dispatch=request_size_guard),
+]
+
+# `add_middleware` inserts at index 0, so register in reverse to preserve the
+# declared outermost-first order.
+for _middleware in reversed(MIDDLEWARE_STACK):
+    app.add_middleware(_middleware.cls, *_middleware.args, **_middleware.kwargs)
 
 app.add_middleware(telemetry.RequestTelemetry, routes=app.routes)
 

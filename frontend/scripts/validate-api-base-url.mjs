@@ -643,3 +643,61 @@ export function apiBaseUrlGuard(options = {}) {
     },
   };
 }
+
+/**
+ * Forbidden patterns for a browser-reachable absolute API origin.
+ *
+ * Under the same-origin proxy architecture the browser must never be told a
+ * backend hostname, so a *deployment* build that still embeds one is a
+ * misconfiguration. These patterns detect one without needing to parse the
+ * build output.
+ */
+const BROWSER_ABSOLUTE_API_PATTERNS = Object.freeze([
+  /^\s*https?:\/\//i,
+]);
+
+/**
+ * Vite plugin enforcing the same-origin API invariant on a deployment build.
+ *
+ * This replaces {@link apiBaseUrlGuard} for the proxied architecture. The old
+ * guard existed because `VITE_API_BASE_URL` had to be a public origin; now the
+ * variable must be absent, because `/api/*` is same-origin. The PR #12 validator
+ * is deliberately kept intact above — its IP-literal classifications are still
+ * exercised by this file's own tests and remain the reference implementation for
+ * any future direct-origin deployment — but it no longer gates the build.
+ *
+ * @param {{
+ *   env?: Record<string, string | undefined>,
+ *   isBuild?: boolean,
+ * }} [options]
+ */
+export function sameOriginOnly(options = {}) {
+  const env = options.env ?? {};
+  const isBuild = options.isBuild !== false;
+
+  return {
+    name: "sentinel:same-origin-api-guard",
+    apply: "build",
+    configResolved() {
+      if (!isBuild) return;
+
+      const legacy = env.VITE_API_BASE_URL;
+      if (typeof legacy === "string" && legacy.trim() !== "") {
+        const looksAbsolute = BROWSER_ABSOLUTE_API_PATTERNS.some((pattern) =>
+          pattern.test(legacy),
+        );
+        // A relative value such as "/api" is harmless but pointless: every call
+        // site already uses an API_PATHS constant.
+        throw new Error(
+          "VITE_API_BASE_URL must not be set for a deployment build. The browser reaches the " +
+            "API through its own origin at /api/*, which Vercel proxies to the backend. " +
+            (looksAbsolute
+              ? "The configured value is an absolute URL, so it would embed the backend " +
+                "hostname in the browser bundle. "
+              : "") +
+            "Configure the backend origin in Vercel as SENTINEL_API_ORIGIN instead.",
+        );
+      }
+    },
+  };
+}

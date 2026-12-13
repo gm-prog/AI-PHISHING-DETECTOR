@@ -37,3 +37,12 @@ export declare function apiBaseUrlGuard(options?: {
   apply: "build";
   buildStart(this: { error: (message: string) => never; warn: (message: string) => void }): void;
 };
+
+export declare function sameOriginOnly(options?: {
+  env?: Record<string, string | undefined>;
+  isBuild?: boolean;
+}): {
+  name: string;
+  apply: "build";
+  configResolved(): void;
+};

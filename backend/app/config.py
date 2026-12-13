@@ -176,6 +176,38 @@ class Settings:
     AUTH_COOKIE_SECURE: bool = os.getenv("AUTH_COOKIE_SECURE", "false").lower() == "true"
     AUTH_COOKIE_SAMESITE: str = os.getenv("AUTH_COOKIE_SAMESITE", "lax").lower()
 
+    # ---- Same-origin API proxy authentication -----------------------------
+    # The browser never talks to this service directly once the Vercel proxy is
+    # in front of it. `SENTINEL_REQUIRE_PROXY_AUTH=1` makes the app accept only
+    # requests that carry the shared secret Vercel injects server-side, so a
+    # direct call to the public Render hostname is refused. It is opt-in and is
+    # intended to be enabled ONLY on the isolated Preview backend.
+    # Accepts the same truthy spellings as the frontend build guard
+    # (`SENTINEL_REQUIRE_API_BASE_URL=1`), so operators do not have to remember a
+    # different convention per service.
+    SENTINEL_REQUIRE_PROXY_AUTH: bool = (
+        os.getenv("SENTINEL_REQUIRE_PROXY_AUTH", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    SENTINEL_PROXY_SHARED_SECRET: str = os.getenv("SENTINEL_PROXY_SHARED_SECRET", "")
+
+    # Exact frontend origin permitted on unsafe requests (defence in depth on top
+    # of the double-submit CSRF token). Empty disables the check.
+    SENTINEL_FRONTEND_ORIGIN: str = os.getenv("SENTINEL_FRONTEND_ORIGIN", "").strip()
+
+    # ---- Client IP attribution behind the proxy ---------------------------
+    # DISABLED by default and must remain disabled until an authorized Preview
+    # proves how Vercel populates the forwarding headers for an external rewrite
+    # (see docs/deployment.md). `request.client.host` is the only source used
+    # while this is off, which is the pre-existing behaviour for every route.
+    #
+    # When enabled, forwarded values are honoured ONLY on requests that already
+    # passed proxy authentication, so a direct caller cannot spoof them.
+    SENTINEL_TRUST_PROXY_CLIENT_IP: bool = (
+        os.getenv("SENTINEL_TRUST_PROXY_CLIENT_IP", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+
     # Comma-separated list of trusted Authentication-Results authserv-id hostnames/domains
     TRUSTED_AUTHSERV_IDS: str = os.getenv("TRUSTED_AUTHSERV_IDS", "")
 
@@ -226,3 +258,168 @@ if settings.AUTH_COOKIE_SAMESITE not in {"lax", "strict", "none"}:
 
 if settings.AUTH_COOKIE_SAMESITE == "none" and not settings.AUTH_COOKIE_SECURE:
     raise RuntimeError("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE is none")
+
+# Proxy authentication must fail closed: enabling it without a secret would make
+# every request indistinguishable from an unauthenticated one.
+if settings.SENTINEL_REQUIRE_PROXY_AUTH and not settings.SENTINEL_PROXY_SHARED_SECRET.strip():
+    raise RuntimeError(
+        "SENTINEL_PROXY_SHARED_SECRET must be set when SENTINEL_REQUIRE_PROXY_AUTH is enabled."
+    )
+
+if settings.SENTINEL_PROXY_SHARED_SECRET and len(settings.SENTINEL_PROXY_SHARED_SECRET) < 32:
+    raise RuntimeError("SENTINEL_PROXY_SHARED_SECRET must be at least 32 characters.")
+
+# Mirrors `validateProxySecret()` in frontend/scripts/api-upstream-origin.mjs.
+# The secret is transmitted in an HTTP header, which cannot carry non-ASCII or
+# control characters, so a secret outside printable ASCII can never authenticate
+# a real proxy request. Rejecting it at startup turns a silent "every request is
+# rejected" into an actionable build/rollout failure.
+if settings.SENTINEL_PROXY_SHARED_SECRET and not all(
+    "\x21" <= character <= "\x7e" for character in settings.SENTINEL_PROXY_SHARED_SECRET
+):
+    raise RuntimeError(
+        "SENTINEL_PROXY_SHARED_SECRET must be printable ASCII without spaces. "
+        "Generate one with `openssl rand -hex 32`."
+    )
+
+if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and not settings.SENTINEL_REQUIRE_PROXY_AUTH:
+    raise RuntimeError(
+        "SENTINEL_TRUST_PROXY_CLIENT_IP requires SENTINEL_REQUIRE_PROXY_AUTH, because "
+        "forwarded client IPs are only trustworthy on requests proven to come through the proxy."
+    )
+
+# Default ports are implied by the scheme and are never serialized by a browser
+# in an `Origin` header. An operator writing `https://app.example.com:443` means
+# exactly the same origin as `https://app.example.com`, so the explicit default
+# is dropped during canonicalization. Non-default ports are significant and are
+# always preserved.
+DEFAULT_PORTS_BY_SCHEME = {"http": 80, "https": 443}
+
+
+def authority_has_empty_port(netloc: str) -> bool:
+    """True when the authority ends with a bare `:` and no port.
+
+    `urlsplit()` reports `port=None` for both `https://host` and `https://host:`,
+    so the parsed fields cannot distinguish "absent" from "present but empty".
+    The authority text can: a trailing colon means the port delimiter was
+    supplied with nothing after it. Works unchanged for bracketed IPv6
+    (`[::1]:`) because the colon is outside the closing bracket.
+    """
+    return netloc.endswith(":")
+
+
+def has_query_or_fragment_delimiter(raw_value: str) -> bool:
+    """True when the input contains a `?` or `#` at all.
+
+    `parsed.query` and `parsed.fragment` are empty strings both when the
+    delimiter is absent and when it is present with an empty value, so
+    `https://host?` and `https://host` were indistinguishable. Since neither
+    character can legally appear in a scheme or a host, their mere presence
+    means a query or fragment was explicitly supplied.
+    """
+    return "?" in raw_value or "#" in raw_value
+
+
+def canonical_origin(
+    scheme: str,
+    hostname: str,
+    port: int | None,
+) -> str:
+    """Build the canonical `scheme://host[:port]` string.
+
+    Single source of truth for both the configured origin and every incoming
+    `Origin`/`Referer` value, so the two can never drift apart.
+
+    Rules:
+      * scheme and hostname are lowercased (both are case-insensitive);
+      * a port equal to the scheme's default is omitted;
+      * a non-default port is appended verbatim;
+      * IPv6 literals are re-wrapped in brackets, since `urlsplit().hostname`
+        strips them and an unbracketed literal is not a valid authority.
+    """
+    scheme = scheme.lower()
+    host = hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and port != DEFAULT_PORTS_BY_SCHEME.get(scheme):
+        host = f"{host}:{port}"
+    return f"{scheme}://{host}"
+
+
+def normalize_frontend_origin(raw_value: str) -> str:
+    """Return the canonical bare origin for `SENTINEL_FRONTEND_ORIGIN`.
+
+    Policy: accept exactly one optional trailing slash and normalize it away.
+
+    Browsers serialize `Origin` without a trailing slash, so an operator who sets
+    `https://app.example.com/` would otherwise configure a value that can never
+    match and every unsafe request would be rejected. Rejecting the slash
+    outright would be safe but hostile; normalizing it keeps the comparison
+    exact while accepting the obvious intent.
+
+    Everything else that is not a bare origin is a hard startup error:
+    credentials, any path other than "" or "/", query strings, fragments,
+    non-http(s) schemes, malformed or out-of-range ports, and unparseable
+    values. A port equal to the scheme default is normalized away so that
+    `https://app.example.com:443` and `https://app.example.com` are the same
+    configured origin.
+    """
+    value = (raw_value or "").strip()
+    if not value:
+        return ""
+
+    try:
+        parsed = urlsplit(value)
+    except ValueError as error:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN is not a parseable URL. "
+            "Use a bare http(s) origin, e.g. https://app.example.com"
+        ) from error
+
+    if parsed.scheme.lower() not in DEFAULT_PORTS_BY_SCHEME:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must use the http or https scheme, "
+            "e.g. https://app.example.com"
+        )
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must not contain embedded credentials."
+        )
+    if not parsed.hostname:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must include a hostname, e.g. https://app.example.com"
+        )
+    if parsed.hostname != parsed.hostname.strip():
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN hostname must not contain whitespace."
+        )
+    if parsed.path not in {"", "/"}:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must not contain a path. "
+            "Use a bare origin, e.g. https://app.example.com"
+        )
+    if has_query_or_fragment_delimiter(value):
+        # Catches an explicitly empty delimiter such as `https://host?`, which
+        # leaves `parsed.query` empty and would otherwise pass.
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must not contain a query string or fragment."
+        )
+    if authority_has_empty_port(parsed.netloc):
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN has an empty port. Remove the trailing "
+            "colon, e.g. https://app.example.com"
+        )
+
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN has a malformed or out-of-range port."
+        ) from error
+
+    return canonical_origin(parsed.scheme, parsed.hostname, port)
+
+
+settings.SENTINEL_FRONTEND_ORIGIN = normalize_frontend_origin(
+    settings.SENTINEL_FRONTEND_ORIGIN
+)
