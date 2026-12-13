@@ -367,3 +367,294 @@ Existing locks/semaphores are **in-process only**, not distributed locks. Any la
 operator-managed scheduling must avoid overlapping web/manual/job refreshes for a
 source and separately approve cost, credentials, retention and failure alerts.
 **No scheduler or Cron service is configured or provisioned in `render.yaml`.**
+
+## 10. Frontend build & API origin contract
+
+The frontend is a pure static Vite build. It has **no runtime configuration
+file**: the API origin is fixed when the bundle is compiled.
+
+### 10.1 How the API origin is resolved
+
+`VITE_API_BASE_URL` is read by Vite and inlined as a string literal at build
+time. Six call sites resolve it independently and append concrete `/api/...`
+paths:
+
+| File | Line | Request |
+| --- | --- | --- |
+| `frontend/src/context/AuthContext.tsx` | 4 (constant) | `GET /api/health` (CSRF bootstrap), `GET /api/auth/me`, `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/logout` |
+| `frontend/src/hooks/usePhishingScanner.ts` | 33, 64, 103, 116 | `GET /api/history`, `POST /api/analyze`, `DELETE /api/history`, `DELETE /api/history/{id}` |
+| `frontend/src/components/Header.tsx` | 23 | `GET /api/health` (polled every 10 s) |
+
+Each site is written as:
+
+```ts
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+```
+
+Because `import.meta.env.VITE_API_BASE_URL` is **substituted with a literal
+string**, a configured value makes the `|| "http://127.0.0.1:8000"` fallback
+dead code. Whatever value is configured is what every request uses.
+
+Vite loads `frontend/.env.production` for `vite build` (mode `production`), and
+real environment variables take precedence over `.env` files. Loading order for
+the browser value is therefore:
+
+1. a `VITE_API_BASE_URL` environment variable present in the build environment
+   (e.g. the hosting provider's build variables) — **wins**;
+2. otherwise a `VITE_API_BASE_URL` assignment in `frontend/.env.production`;
+3. otherwise `undefined`, and the application falls back to
+   `http://127.0.0.1:8000`.
+
+There is no same-origin/proxy mode: the frontend and backend are deployed on
+different origins and are joined only by this variable plus the backend's
+`ALLOWED_ORIGINS` CORS allowlist.
+
+### 10.2 Placeholder protection (build-time fail-fast)
+
+`frontend/scripts/validate-api-base-url.mjs` is wired into
+`frontend/vite.config.ts` as the `sentinel:api-base-url-guard` plugin. It runs
+before the bundle is written.
+
+It **fails the build** when the configured value:
+
+- still contains a placeholder marker (`your-render-backend-url`, `your-domain`,
+  `changeme`, `placeholder`, …);
+- points at a reserved host (`.example`, `.invalid`, `.test`, `example.com`);
+- is not an absolute `http(s)` URL, or embeds credentials;
+- contains a path, query, fragment, or explicit trailing slash (the client appends
+  `/api/...` itself, so a path can produce a duplicated prefix and a trailing
+  slash can create a double-slash request path).
+
+It additionally fails when the build is known to be a **deployment build** and
+the value is missing, loopback (`localhost`, subdomains of `.localhost`,
+`127.0.0.0/8`, or `::1`), or plain `http`. Loopback detection also normalizes
+trailing DNS dots. An explicit trailing slash is rejected in every build mode.
+A build is treated as a deployment build when `VERCEL=1` (set by Vercel) or
+`SENTINEL_REQUIRE_API_BASE_URL=1` is present, so ordinary local and CI builds
+that intentionally use the loopback default still succeed with a warning
+instead of an error.
+
+An unset variable in a non-deployment build emits a prominent warning stating
+that the artifact is **not deployable**.
+
+#### IP-literal policy
+
+A literal address is accepted only when the IANA registries mark it globally
+reachable. Classification uses Node built-ins against the
+[IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry) and
+[IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry)
+special-purpose registries (IPv4 updated 2026-12-08, IPv6 updated 2025-10-09),
+so validation is deterministic and offline — **no DNS lookups** are performed
+and the check is unaffected by resolver state.
+
+Loopback keeps its own `loopback` diagnosis (`localhost`, subdomains of
+`.localhost`, `127.0.0.0/8`, `::1`, and `0.0.0.0`, which has historically been
+grouped with loopback). Every other literal is classified as follows.
+
+**IPv6.** Global unicast is allocated only from `2000::/3`, so a literal outside
+that block is rejected as reserved regardless of its special-purpose status.
+Within `2000::/3` the denied ranges are: `2001::/23` IETF protocol assignments,
+`2001::/32` TEREDO, `2001:2::/48` benchmarking, `2001:10::/28` deprecated
+ORCHID, `2001:db8::/32` and `3fff::/20` documentation, `2002::/16` 6to4,
+`5f00::/16` SRv6 SIDs. Outside it: `::/128` unspecified, `::1/128` loopback,
+`100::/64` discard-only, `100:0:0:1::/64` dummy prefix, `64:ff9b:1::/48`
+local-use translation, `fc00::/7` unique-local, `fe80::/10` link-local and
+`ff00::/8` multicast. `::/8` is reserved apart from the entries above.
+
+`2001::/23` is marked *not* globally reachable with the footnote "unless allowed
+by a more specific allocation". Rather than reject the parent outright, these
+individually-reachable more-specifics are modelled as explicit exceptions and
+allowed: `2001:1::1/128`, `2001:1::2/128`, `2001:1::3/128`, `2001:3::/32`
+(AMT), `2001:4:112::/48` (AS112-v6), `2001:20::/28` (ORCHIDv2) and
+`2001:30::/28` (Drone Remote ID) and `2620:4f:8000::/48` (Direct Delegation
+AS112) are likewise allowed.
+
+The NAT64 well-known prefix `64:ff9b::/96` is **not** allowed as a whole. RFC
+6052 Section 3.1 (Standards Track, October 2010) says the Well-Known Prefix
+"MUST NOT be used to represent non-global IPv4 addresses" and that translators
+"MUST drop these packets", so the low 32 bits are extracted and judged by the
+same IPv4 policy used everywhere else:
+
+| Address | Embedded IPv4 | Result |
+| --- | --- | --- |
+| `64:ff9b::808:808` | `8.8.8.8` | accepted |
+| `64:ff9b::a00:5` | `10.0.0.5` | rejected (`private`) |
+| `64:ff9b::c000:201` | `192.0.2.1` | rejected (`documentation`) |
+| `64:ff9b::7f00:1` | `127.0.0.1` | rejected (`loopback`) |
+| `64:ff9b::6440:1` | `100.64.0.1` | rejected (`shared`) |
+
+The related `64:ff9b:1::/48` local-use translation prefix (RFC 8215) remains
+rejected outright as `private`.
+
+IPv4-mapped addresses (`::ffff:0:0/96`) are judged by the embedded IPv4 address
+on the same basis, so `::ffff:10.0.0.5` is rejected and `::ffff:8.8.8.8` is
+accepted.
+
+**IPv4.** Denied: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10` (CGNAT),
+`127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`,
+`192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`,
+`198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4` and `240.0.0.0/4`
+(including limited broadcast).
+
+`192.0.0.0/24` is denied as a parent, but it contains entries the registry marks
+globally reachable, so `192.0.0.9/32` (Port Control Protocol Anycast) and
+`192.0.0.10/32` (TURN Anycast) are allowed explicitly. Its other dedicated
+entries stay denied, including `192.0.0.8/32` (IPv4 dummy address) and
+`192.0.0.170/32`/`192.0.0.171/32` (NAT64/DNS64 Discovery).
+
+Critically, **`192.88.99.2/32` is *not* globally reachable** — the registry lists
+it as `Source True`, `Destination True`, `Forwardable True`, `Globally
+Reachable False` — so it is rejected along with the deprecated `192.88.99.0/24`
+parent. It must not be allowlisted.
+
+`192.31.196.0/24` (AS112-v4), `192.52.193.0/24` (AMT) and `192.175.48.0/24`
+(Direct Delegation AS112 Service) are also globally reachable. They are **not**
+subranges of `192.0.0.0/24` or `192.88.99.0/24`, so they are treated as
+standalone allocations rather than exceptions to those parents; they are listed
+explicitly in the allowlist for auditability.
+
+**Deliberate conservative rejections.** Two transition allocations are not
+plainly `True` in the registry and are refused, because their reachability
+depends on an embedded IPv4 path rather than on unicast routing to the address:
+
+| Range | Registry status | Why refused |
+| --- | --- | --- |
+| `2001::/32` TEREDO | `N/A` — determined by RFC 4380 §5 | An IPv4-embedded transition mechanism, not a unicast endpoint serving an API |
+| `2002::/16` 6to4 | `N/A` — determined by RFC 3056 | Deprecated transition mechanism whose reachability depends on the embedded IPv4 path |
+
+No range is rejected solely because it sits under a non-reachable parent; every
+refusal above is either individually non-reachable in the registry or justified
+in this table.
+
+**Local development.** RFC1918 IPv4 origins (`10/8`, `172.16/12`, `192.168/16`)
+warn locally and fail a deployment build, so a developer can point at a LAN
+backend while a published bundle cannot ship a private origin. Every other
+non-public range fails in *both* modes, since none can serve a real backend even
+locally. The WHATWG URL parser canonicalises hex, octal, integer and shortened
+IPv4 forms (`2130706433`, `0x0a.0.0.5`, `10.1`) to dotted-quad before
+classification, so those forms cannot bypass the check.
+
+```bash
+cd frontend
+npm test                 # includes scripts/validate-api-base-url.test.mjs
+npm run test:build-guard # guard unit tests only
+```
+
+### 10.3 Verifying the built bundle
+
+Never infer the compiled origin from `.env.production` alone — a provider build
+variable may override it. Check the artifact:
+
+```bash
+cd frontend
+npm run build
+# The resolved origin must be the real backend origin:
+grep -o "https://[a-z0-9.-]*" dist/assets/*.js | sort -u | head
+# These must print nothing:
+grep -o "your-render-backend-url" dist/assets/*.js
+grep -o "127\.0\.0\.1:8000" dist/assets/*.js
+```
+
+The production API origin must be confirmed from the *deployed* artifact or from
+the hosting provider's production build variables — not guessed from a filename
+or a similar-looking domain.
+
+### 10.4 Cross-origin session cookies
+
+The session, CSRF, and guest cookies are issued by the backend origin. When the
+frontend and backend are on different sites (for example a `*.vercel.app`
+frontend and a `*.onrender.com` backend), those cookies are **third-party**.
+They are configured `SameSite=None; Secure` for that reason (`render.yaml` sets
+`AUTH_COOKIE_SAMESITE=none` and `AUTH_COOKIE_SECURE=true`), and `AUTH_COOKIE_SECURE`
+must stay `true`: `backend/app/config.py` refuses to start when `SameSite=None`
+is combined with `Secure=false`.
+
+Third-party cookie restrictions in some browsers can still drop these cookies and
+break authenticated flows. Serving both the frontend and the API from the same
+registrable domain (for example `app.example.com` + `api.example.com`) avoids the
+problem entirely. This is an infrastructure decision, not a code defect.
+
+## 11. Production configuration matrix & release checklist
+
+### 11.1 Variable and configuration matrix
+
+Names only — no values. "Verified" describes how the *contract* was checked, not
+whether the live provider has the value set.
+
+| Name | Scope | Kind | Requirement | Read by | Fail-closed behavior |
+| --- | --- | --- | --- | --- | --- |
+| `VITE_API_BASE_URL` | Frontend build | Build-time, **public** | **Required for a deployable build** | `vite.config.ts`, `src/context/AuthContext.tsx`, `src/hooks/usePhishingScanner.ts`, `src/components/Header.tsx` | Build fails on placeholder/malformed/non-public IP literal; fails on missing/loopback/plain-http in a deployment build |
+| `ENVIRONMENT` | Backend runtime | Runtime | Required (`production`) | `app/config.py` | Unknown values raise at import |
+| `DATABASE_URL` | Backend runtime | Runtime, **secret** | Required in production | `app/config.py`, `app/db.py`, `alembic/env.py` | Import fails when missing/blank/SQLite/malformed/no host |
+| `ALLOWED_ORIGINS` | Backend runtime | Runtime | Required in production | `app/config.py`, `app/main.py` | Import fails when missing, empty, `*`, non-absolute, or loopback |
+| `RATE_LIMIT_STORAGE_URI` | Backend runtime | Runtime, **secret** (contains creds) | Required in production | `app/config.py`, `app/main.py` | Import fails unless `redis://` or `rediss://` |
+| `AUTH_COOKIE_SECURE` | Backend runtime | Runtime | **Required `true` in production**; not enforced at import | `app/config.py`, `app/main.py` | Only enforced when `AUTH_COOKIE_SAMESITE=none`; see 11.3 |
+| `AUTH_COOKIE_SAMESITE` | Backend runtime | Runtime | `none` for cross-site frontend/backend | `app/config.py`, `app/main.py` | Import fails for values outside `lax/strict/none`, and for `none` without `AUTH_COOKIE_SECURE` |
+| `AUTH_COOKIE_NAME` / `CSRF_COOKIE_NAME` / `GUEST_COOKIE_NAME` | Backend runtime | Runtime | Optional (defaults exist) | `app/config.py` | Defaults |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Backend runtime | Runtime | Optional (default `1440`) | `app/config.py` | Default |
+| `GEMINI_API_KEY` | Backend runtime | Runtime, **secret** | Optional — enables Gemini when a scan opts in | `app/config.py`, `app/services/llm_service.py` | Absent ⇒ local-only analysis |
+| `VIRUSTOTAL_API_KEY` | Backend runtime | Runtime, **secret** | Optional | `app/config.py` | Absent ⇒ provider skipped |
+| `GOOGLE_WEB_RISK_API_KEY` | Backend runtime | Runtime, **secret** | Optional | `app/config.py` | Absent ⇒ provider skipped |
+| `PHISHTANK_API_KEY` / `MISP_SERVER_URL` / `MISP_API_KEY` | Backend runtime | Runtime, **secret** | Optional | `app/config.py` | Absent ⇒ source reports `disabled` |
+| `TRUSTED_AUTHSERV_IDS` | Backend runtime | Runtime | Optional | `app/config.py` | Empty set |
+| `MAX_REQUEST_BODY_BYTES`, `MAX_EXTRACTED_URLS`, `LLM_MAX_INPUT_CHARS` | Backend runtime | Runtime | Optional | `app/config.py` | Defaults |
+| `THREAT_FEED_*` | Backend runtime / job | Runtime | Optional | `app/config.py` | Defaults |
+| `OTEL_*` | Backend runtime | Runtime | Optional | `app/telemetry.py` | Telemetry stays disabled unless configured |
+| `PORT` | Backend runtime | Injected by host | Provided by Render | `render.yaml` `startCommand` | — |
+
+`render.yaml` declares `DATABASE_URL`, `ALLOWED_ORIGINS`,
+`RATE_LIMIT_STORAGE_URI`, and `VIRUSTOTAL_API_KEY` as `sync: false`, meaning the
+operator supplies them in the Render dashboard. It does **not** declare
+`GEMINI_API_KEY`, `GOOGLE_WEB_RISK_API_KEY`, `PHISHTANK_API_KEY`, or `MISP_*`;
+those must be added by the operator if the corresponding capability is wanted.
+
+### 11.2 Ordered release checklist (for the authorised operator)
+
+None of the steps below were performed by the repository change that introduced
+this section.
+
+1. **Backend first.** In the verified backend service (Render: the web service
+   built from `render.yaml`), set `ENVIRONMENT=production`, `DATABASE_URL`
+   (PostgreSQL), `ALLOWED_ORIGINS` (the exact frontend origin, scheme + host,
+   https, no wildcard, no loopback), `RATE_LIMIT_STORAGE_URI`
+   (`redis://`/`rediss://`), `AUTH_COOKIE_SECURE=true`, and
+   `AUTH_COOKIE_SAMESITE=none` for a cross-site frontend.
+2. **Confirm the backend's real public origin** from the provider — do not infer
+   it. Record `scheme://host`.
+3. **Deploy the backend** and verify
+   `GET {backend-origin}/api/health` returns 200 and
+   `GET {backend-origin}/api/ready` returns 200 with
+   `{"status":"ready","database":"available"}` (503 means the database is not
+   reachable).
+4. **Verify CORS** for the exact frontend origin with a preflight, expecting the
+   origin echoed in `access-control-allow-origin` and
+   `access-control-allow-credentials: true`; a disallowed origin must get no
+   `access-control-allow-origin` header.
+5. **Frontend.** In Vercel Project Settings → Environment Variables, set
+   `VITE_API_BASE_URL` for the Production environment to the origin from step 2
+   (scheme + host only, no path or trailing slash). This is a build-time Vite
+   variable for a static bundle. The repository's `vercel.json` intentionally
+   does not duplicate it; Project Settings is the authoritative source. Trigger
+   a fresh production build after changing it.
+6. **Rebuild and redeploy the frontend** (the value is baked in at build time; a
+   restart is not enough).
+7. **Verify the deployed bundle**: the artifact must contain the step-2 origin and
+   must not contain `your-render-backend-url` or `127.0.0.1:8000`.
+8. **Smoke test in a browser**: `/api/health` badge shows connected, registration
+   and login set the session cookie, and an authenticated history load works.
+   These exercise the cross-origin cookie path that command-line requests do not.
+9. **Rollback**: redeploy the previous frontend build and, if needed, the
+   previous backend version. Because the frontend origin is compile-time, a bad
+   `VITE_API_BASE_URL` is corrected only by rebuilding — reverting the variable
+   without a rebuild changes nothing.
+
+### 11.3 Known configuration gaps (documented, not changed here)
+
+- **`AUTH_COOKIE_SECURE` is not enforced at startup for `AUTH_COOKIE_SAMESITE`
+  values other than `none`.** In production without the variable set, the
+  application starts with `AUTH_COOKIE_SECURE=False` and `AUTH_COOKIE_SAMESITE=lax`
+  and issues session cookies without the `Secure` flag. `render.yaml` sets the
+  safe values, so a blueprint-based deployment is correct; a hand-built
+  deployment that omits them is not. Enforcing this at import time would change
+  a startup contract that existing tests assert, so it is tracked as separate
+  work rather than bundled here.
