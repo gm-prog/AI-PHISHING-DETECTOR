@@ -466,19 +466,52 @@ by a more specific allocation". Rather than reject the parent outright, these
 individually-reachable more-specifics are modelled as explicit exceptions and
 allowed: `2001:1::1/128`, `2001:1::2/128`, `2001:1::3/128`, `2001:3::/32`
 (AMT), `2001:4:112::/48` (AS112-v6), `2001:20::/28` (ORCHIDv2) and
-`2001:30::/28` (Drone Remote ID). `64:ff9b::/96` (NAT64 well-known prefix) and
-`2620:4f:8000::/48` (Direct Delegation AS112) are likewise allowed.
-IPv4-mapped addresses (`::ffff:0:0/96`) are judged by the embedded IPv4 address,
-so `::ffff:10.0.0.5` is rejected and `::ffff:8.8.8.8` is accepted.
+`2001:30::/28` (Drone Remote ID) and `2620:4f:8000::/48` (Direct Delegation
+AS112) are likewise allowed.
+
+The NAT64 well-known prefix `64:ff9b::/96` is **not** allowed as a whole. RFC
+6052 Section 3.1 (Standards Track, October 2010) says the Well-Known Prefix
+"MUST NOT be used to represent non-global IPv4 addresses" and that translators
+"MUST drop these packets", so the low 32 bits are extracted and judged by the
+same IPv4 policy used everywhere else:
+
+| Address | Embedded IPv4 | Result |
+| --- | --- | --- |
+| `64:ff9b::808:808` | `8.8.8.8` | accepted |
+| `64:ff9b::a00:5` | `10.0.0.5` | rejected (`private`) |
+| `64:ff9b::c000:201` | `192.0.2.1` | rejected (`documentation`) |
+| `64:ff9b::7f00:1` | `127.0.0.1` | rejected (`loopback`) |
+| `64:ff9b::6440:1` | `100.64.0.1` | rejected (`shared`) |
+
+The related `64:ff9b:1::/48` local-use translation prefix (RFC 8215) remains
+rejected outright as `private`.
+
+IPv4-mapped addresses (`::ffff:0:0/96`) are judged by the embedded IPv4 address
+on the same basis, so `::ffff:10.0.0.5` is rejected and `::ffff:8.8.8.8` is
+accepted.
 
 **IPv4.** Denied: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10` (CGNAT),
 `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`,
 `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`,
 `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4` and `240.0.0.0/4`
-(including limited broadcast). Because `192.0.0.0/24` and `192.88.99.0/24` are
-denied as parents, the registry's globally reachable more-specifics are allowed
-explicitly: `192.0.0.9/32`, `192.0.0.10/32`, `192.88.99.2/32`,
-`192.31.196.0/24`, `192.52.193.0/24` and `192.175.48.0/24`.
+(including limited broadcast).
+
+`192.0.0.0/24` is denied as a parent, but it contains entries the registry marks
+globally reachable, so `192.0.0.9/32` (Port Control Protocol Anycast) and
+`192.0.0.10/32` (TURN Anycast) are allowed explicitly. Its other dedicated
+entries stay denied, including `192.0.0.8/32` (IPv4 dummy address) and
+`192.0.0.170/32`/`192.0.0.171/32` (NAT64/DNS64 Discovery).
+
+Critically, **`192.88.99.2/32` is *not* globally reachable** — the registry lists
+it as `Source True`, `Destination True`, `Forwardable True`, `Globally
+Reachable False` — so it is rejected along with the deprecated `192.88.99.0/24`
+parent. It must not be allowlisted.
+
+`192.31.196.0/24` (AS112-v4), `192.52.193.0/24` (AMT) and `192.175.48.0/24`
+(Direct Delegation AS112 Service) are also globally reachable. They are **not**
+subranges of `192.0.0.0/24` or `192.88.99.0/24`, so they are treated as
+standalone allocations rather than exceptions to those parents; they are listed
+explicitly in the allowlist for auditability.
 
 **Deliberate conservative rejections.** Two transition allocations are not
 plainly `True` in the registry and are refused, because their reachability

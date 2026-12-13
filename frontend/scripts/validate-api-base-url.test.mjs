@@ -388,30 +388,137 @@ test("every registered globally reachable exception is actually allowed", () => 
   }
 });
 
-test("a parent denial does not swallow an IPv4 more-specific exception", () => {
-  // These sit inside 192.0.0.0/24 and 192.88.99.0/24, which are denied as
-  // parents, but IANA marks these individual entries globally reachable.
+test("192.88.99.2 is rejected: IANA marks it Globally Reachable = FALSE", () => {
+  // Regression for a wrong allowlist entry. The registry row is
+  // `192.88.99.2/32 | 6a44-relay anycast address | Source True | Destination
+  // True | Forwardable True | Globally Reachable FALSE`, so it must never sit in
+  // the exceptions table. Asserted literally, not from the table under test.
+  const res = validateApiBaseUrl("https://192.88.99.2", { deployment: true });
+  assert.equal(res.level, "error");
+  assert.equal(res.code, "reserved");
+});
+
+test("the IPv4 allowlist contains exactly the registry-True entries", () => {
+  // Pinned literally so removing a legitimate exception fails loudly, and so a
+  // non-reachable entry cannot be re-added without editing this list.
+  assert.deepEqual(
+    GLOBALLY_REACHABLE_IPV4_EXCEPTIONS.map((range) => range.cidr),
+    [
+      "192.0.0.9/32",
+      "192.0.0.10/32",
+      "192.31.196.0/24",
+      "192.52.193.0/24",
+      "192.175.48.0/24",
+    ],
+  );
+  assert.ok(
+    !GLOBALLY_REACHABLE_IPV4_EXCEPTIONS.some((range) => range.cidr === "192.88.99.2/32"),
+    "192.88.99.2/32 is not globally reachable and must not be allowlisted",
+  );
+});
+
+test("each legitimate IPv4 exception is accepted in a deployment build", () => {
   for (const value of [
     "https://192.0.0.9",
     "https://192.0.0.10",
-    "https://192.88.99.2",
     "https://192.31.196.1",
     "https://192.52.193.1",
     "https://192.175.48.1",
   ]) {
-    assert.equal(validateApiBaseUrl(value, { deployment: true }).level, "ok", value);
+    const res = validateApiBaseUrl(value, { deployment: true });
+    assert.equal(res.level, "ok", `${value} must stay accepted`);
   }
-  // Their non-exception neighbours stay rejected.
-  for (const value of ["https://192.0.0.1", "https://192.88.99.1", "https://192.0.2.1"]) {
+});
+
+test("non-exception neighbours of the IPv4 exceptions stay rejected", () => {
+  for (const value of [
+    "https://192.0.0.8",
+    "https://192.0.0.170",
+    "https://192.0.0.171",
+    "https://192.88.99.1",
+    "https://192.88.99.2",
+    "https://192.0.2.1",
+  ]) {
     assert.equal(validateApiBaseUrl(value, { deployment: true }).level, "error", value);
   }
 });
 
-test("NAT64 well-known prefix is allowed, local-use translation is not", () => {
-  assert.equal(validateApiBaseUrl("https://[64:ff9b::808:808]", { deployment: true }).level, "ok");
-  assert.equal(validateApiBaseUrl("https://[64:ff9b:1::1]", { deployment: true }).level, "error");
+// ---------------------------------------------------------------------------
+// NAT64 well-known prefix (RFC 6052 Section 3.1)
+//
+// "The Well-Known Prefix MUST NOT be used to represent non-global IPv4
+// addresses... translators MUST NOT translate packets in which an address is
+// composed of the Well-Known Prefix and a non-global IPv4 address; they MUST
+// drop these packets." The low 32 bits carry the embedded IPv4 address.
+// ---------------------------------------------------------------------------
+
+test("NAT64 addresses are judged by their embedded IPv4 address", () => {
+  const cases = [
+    ["https://[64:ff9b::808:808]", "8.8.8.8", "ok"],
+    ["https://[64:ff9b::a00:5]", "10.0.0.5", "error"],
+    ["https://[64:ff9b::c000:201]", "192.0.2.1", "error"],
+    ["https://[64:ff9b::7f00:1]", "127.0.0.1", "error"],
+    ["https://[64:ff9b::6440:1]", "100.64.0.1", "error"],
+  ];
+  for (const [value, embedded, expected] of cases) {
+    const res = validateApiBaseUrl(value, { deployment: true });
+    assert.equal(res.level, expected, `${value} embeds ${embedded}`);
+  }
 });
 
+test("NAT64 rejection reports the embedded IPv4 reason, not a generic one", () => {
+  const codes = [
+    ["https://[64:ff9b::a00:5]", "private"],
+    ["https://[64:ff9b::c000:201]", "documentation"],
+    ["https://[64:ff9b::7f00:1]", "loopback"],
+    ["https://[64:ff9b::6440:1]", "shared"],
+    ["https://[64:ff9b::c0a8:101]", "private"],
+  ];
+  for (const [value, code] of codes) {
+    assert.equal(validateApiBaseUrl(value, { deployment: true }).code, code, value);
+  }
+});
+
+test("NAT64 addresses with non-public IPv4 fail locally too", () => {
+  // These can never be a working origin, so there is no local-dev exception.
+  for (const value of ["http://[64:ff9b::a00:5]", "http://[64:ff9b::7f00:1]"]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: false }).level, "error", value);
+  }
+});
+
+test("the local-use translation prefix is still rejected separately", () => {
+  // 64:ff9b:1::/48 is a different allocation (RFC 8215), not the NAT64 /96.
+  assert.equal(validateApiBaseUrl("https://[64:ff9b:1::8:8:8:8]", { deployment: true }).level, "error");
+});
+
+test("IPv4-mapped IPv6 behaviour is unchanged by the NAT64 change", () => {
+  for (const [value, expected] of [
+    ["https://[::ffff:8.8.8.8]", "ok"],
+    ["https://[::ffff:10.0.0.5]", "error"],
+    ["https://[::ffff:192.0.2.1]", "error"],
+  ]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: true }).level, expected, value);
+  }
+});
+
+test("valid public IPv6 literals are still accepted", () => {
+  for (const value of [
+    "https://[2606:4700:4700::1111]",
+    "https://[2001:4860:4860::8888]",
+    "https://[2a00:1450:4001::200e]",
+    "https://[::ffff:8.8.8.8]",
+  ]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: true }).level, "ok", value);
+  }
+});
+
+test("IPv6 reserved space is rejected locally too, not just in deployment", () => {
+  // None of these can ever serve a real backend, so there is no local-dev
+  // convenience to preserve for them.
+  for (const value of ["http://[2001:2::1]", "http://[4000::1]", "http://[100:0:0:1::1]"]) {
+    assert.equal(validateApiBaseUrl(value, { deployment: false }).level, "error", value);
+  }
+});
 test("valid public IPv6 literals are still accepted", () => {
   for (const value of [
     "https://[2606:4700:4700::1111]",

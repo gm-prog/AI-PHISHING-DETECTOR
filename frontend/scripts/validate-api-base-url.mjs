@@ -137,19 +137,30 @@ export const NON_PUBLIC_IPV4_RANGES = Object.freeze([
  * tables below.
  *
  * IANA marks several more-specific allocations `Globally Reachable = True` even
- * though a broader parent prefix covering them is not globally reachable. Those
- * parents are `192.0.0.0/24`, `192.88.99.0/24` and `2001::/23` (the latter is
- * explicitly "non-globally-reachable unless allowed by a more specific
- * allocation"). Listing the exceptions first is what keeps a parent denial from
- * swallowing an allocation that the registry says is reachable.
+ * though a broader parent prefix covering them is not globally reachable. The
+ * parent that matters for IPv6 is `2001::/23`, which is explicitly
+ * "non-globally-reachable unless allowed by a more specific allocation"; for
+ * IPv4 it is `192.0.0.0/24`, whose `192.0.0.8/32` and `192.0.0.170/32` are
+ * False while `192.0.0.9/32` and `192.0.0.10/32` are True. Listing the
+ * exceptions first is what keeps a parent denial from swallowing an allocation
+ * that the registry says is reachable.
+ *
+ * Note that `192.31.196.0/24`, `192.52.193.0/24` and `192.175.48.0/24` are not
+ * subranges of `192.0.0.0/24` or `192.88.99.0/24`; they are standalone
+ * allocations listed here for auditability. `192.88.99.2/32` is *not* globally
+ * reachable in the registry and is deliberately absent.
  *
  * Source: IANA IPv4 Special-Purpose Address Registry (updated 2026-12-08),
  *         IANA IPv6 Special-Purpose Address Registry (updated 2025-10-09).
  */
 export const GLOBALLY_REACHABLE_IPV4_EXCEPTIONS = Object.freeze([
+  // More-specific entries that sit inside a denied parent block:
+  // 192.0.0.0/24 is denied as a whole, but these two /32s are marked True.
   { cidr: "192.0.0.9/32", label: "Port Control Protocol Anycast" },
   { cidr: "192.0.0.10/32", label: "Traversal Using Relays around NAT Anycast" },
-  { cidr: "192.88.99.2/32", label: "6a44-relay anycast address" },
+  // Independent top-level allocations, not subranges of any denied parent.
+  // They would also fall through to `public`, but are listed explicitly so the
+  // policy is auditable against the registry rather than relying on a default.
   { cidr: "192.31.196.0/24", label: "AS112-v4" },
   { cidr: "192.52.193.0/24", label: "AMT" },
   { cidr: "192.175.48.0/24", label: "Direct Delegation AS112 Service" },
@@ -157,7 +168,6 @@ export const GLOBALLY_REACHABLE_IPV4_EXCEPTIONS = Object.freeze([
 
 /** @see GLOBALLY_REACHABLE_IPV4_EXCEPTIONS */
 export const GLOBALLY_REACHABLE_IPV6_EXCEPTIONS = Object.freeze([
-  { cidr: "64:ff9b::/96", label: "IPv4-IPv6 translation, well-known prefix (NAT64)" },
   { cidr: "2001:1::1/128", label: "Port Control Protocol Anycast" },
   { cidr: "2001:1::2/128", label: "Traversal Using Relays around NAT Anycast" },
   { cidr: "2001:1::3/128", label: "DNS-SD Service Registration Protocol Anycast" },
@@ -200,6 +210,9 @@ export const NON_PUBLIC_IPV6_RANGES = Object.freeze([
   { cidr: "fe80::/10", code: "link-local", label: "link-local" },
   { cidr: "ff00::/8", code: "multicast", label: "multicast" },
 ]);
+
+/** NAT64 well-known prefix (`64:ff9b::/96`); carries an IPv4 address in its low 32 bits. */
+const NAT64_WELL_KNOWN_PREFIX = "64:ff9b::/96";
 
 /** `::/8` is reserved by IANA apart from the entries listed above. */
 const IPV6_RESERVED_PREFIX = "::/8";
@@ -371,6 +384,30 @@ export function classifyIpLiteral(host) {
           label: `${suffix}a globally routable IPv4 address`,
         }
       : inner;
+  }
+
+  // NAT64 well-known prefix: RFC 6052 Section 3.1 states the Well-Known Prefix
+  // "MUST NOT be used to represent non-global IPv4 addresses", and that
+  // translators "MUST drop these packets". The last 32 bits carry the embedded
+  // IPv4 address, so judge it with the same IPv4 policy rather than allowing the
+  // whole /96. This is the published Standards Track RFC (October 2010).
+  if (matchesCidr(value, parseIpv6Cidr(NAT64_WELL_KNOWN_PREFIX))) {
+    const embedded = [
+      Number((value >> 24n) & 0xffn),
+      Number((value >> 16n) & 0xffn),
+      Number((value >> 8n) & 0xffn),
+      Number(value & 0xffn),
+    ];
+    const suffix = "NAT64 well-known-prefix address embedding ";
+    const inner = classifyIpv4Value(ipv4ToInt(embedded), 6, suffix);
+    if (inner.code !== "public") {
+      return {
+        version: 6,
+        code: inner.code,
+        label: `${inner.label}, which RFC 6052 Section 3.1 forbids the well-known prefix from representing`,
+      };
+    }
+    return inner;
   }
 
   // More-specific globally reachable allocations win over broader denials.
