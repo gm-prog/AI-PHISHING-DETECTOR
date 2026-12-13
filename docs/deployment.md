@@ -818,3 +818,95 @@ this section.
   deployment that omits them is not. Enforcing this at import time would change
   a startup contract that existing tests assert, so it is tracked as separate
   work rather than bundled here.
+
+### 10.6 Review remediation (phase 1.1)
+
+Two confirmed defects from independent review were corrected on branch
+`fix/phase-1-proxy-review-findings`. Nothing here was deployed or merged.
+
+#### 10.6.1 Vercel route table: continuation and filesystem phase
+
+In Vercel's `routes` format the **first matching entry terminates routing unless
+it sets `continue: true`**; the higher-level `headers` property instead applies
+every match by default. The spike's first configuration converted header rules
+into `routes` entries without `continue`, and omitted the implicit filesystem
+phase that `rewrites` performs automatically. Consequences, reproduced by
+`scripts/vercel-route-table.test.mjs` against the emitted table:
+
+| Request | Before | After |
+| --- | --- | --- |
+| `/` | stopped at the header rule (no CSP applied), page never served | CSP + 5 headers applied, then served `index.html` |
+| `/dashboard` | same | served `index.html` with headers |
+| `/assets/index-abc123.js` | rewritten to `index.html` — app would not boot | served the real asset |
+| `/api/health` | proxied, but the no-store header rule was never reached | proxied **and** no-store applied |
+| `/api/auth/login` | proxied, no no-store | proxied and no-store |
+| `/api/unknown` | proxied (correct), no no-store | proxied, no-store, never the shell |
+
+Emitted order (outermost concerns first, matching a request's traversal):
+
+1. `^/(.*)$` — CSP + existing security headers, `continue: true`
+2. `^\/api(?:\/(.*))?$` — `Cache-Control: private, no-store`,
+   `CDN-Cache-Control: no-store`, `Vercel-CDN-Cache-Control: no-store`,
+   `x-vercel-enable-rewrite-caching: 0`, `continue: true`
+3. `{ "handle": "filesystem" }`
+4. `^\/api(?:\/((?:[^\/]+?)(?:\/(?:[^\/]+?))*))?$` → `${SENTINEL_API_ORIGIN}/api/$1`,
+   with the `x-sentinel-proxy-auth` request transform (`op: "set"`), terminal
+   and `respectOriginCacheControl: false`
+5. `^((?!\/api(?:\/|$)).*)$` → `/index.html`, terminal
+
+`src` is a PCRE-style regex, and Vercel matches it case-insensitively when the
+configuration uses only `routes`, so `src` is written in escaped-regex form.
+
+`handle` is a deprecated-but-supported route property. It is required here
+because `rewrites` (which performs the filesystem check) cannot carry the
+request-header transform the proxy needs, and `routes` cannot be mixed with
+`rewrites`. `Router#route()` refuses a bare `{handle}` entry, so the entry is
+placed into the emitted table at the exact position it must occupy.
+
+#### 10.6.2 FastAPI middleware order
+
+`Starlette.add_middleware()` does `user_middleware.insert(0, ...)`, so the *last*
+registration is the *outermost* layer. The spike registered everything with
+`@app.middleware("http")`, which produced this order (outermost first):
+
+`RequestTelemetry → add_security_headers → CORS → csrf_protection →
+auth_context_middleware → request_size_guard → api_cache_control → proxy_auth_guard`
+
+`proxy_auth_guard` was therefore **innermost**: a direct, uncredentialed request
+reached database-backed session resolution and CSRF evaluation before being
+rejected, and the 403 it returned carried **no** `Cache-Control` headers.
+Corrected order (declared outermost-first in one place, `MIDDLEWARE_STACK`):
+
+`RequestTelemetry → add_security_headers → api_cache_control → proxy_auth_guard →
+CORS → csrf_protection → auth_context_middleware → request_size_guard`
+
+`api_cache_control` now sits outside every short-circuit (proxy auth, CORS
+preflight, CSRF, size limit) so their responses all carry the no-store contract,
+while remaining inside `add_security_headers` so the API values are applied last
+and cannot be overwritten. Measured effect on short-circuit responses:
+
+| Response | Before | After |
+| --- | --- | --- |
+| proxy-auth rejection | no cache headers | `private, no-store` + both CDN headers |
+| CSRF rejection | no cache headers | same |
+| request-size rejection | no cache headers | same |
+| handled 404 | covered | covered |
+
+Note: a genuinely *unhandled* exception is converted to a 500 by
+`ServerErrorMiddleware`, which sits outside the entire user middleware stack, so
+no user middleware can decorate that response. The deployment-level
+`x-vercel-enable-rewrite-caching: 0`, `respectOriginCacheControl: false` and the
+proxy's own no-store transform remain the backstop for that case.
+
+#### 10.6.3 Separate follow-up finding — IPv6 documentation range accepted
+
+`validateApiUpstreamOrigin()` restricts IPv6 hosts to global unicast
+(`2000::/3`), which correctly rejects loopback, link-local, unique-local and
+multicast. It does **not** exclude `2001:db8::/32`, the RFC 3849
+documentation range, so `https://[2001:db8::1]` is accepted as a valid upstream.
+Analogous IPv4 documentation ranges are already rejected via the IANA table.
+
+Impact is low: a documentation-range host does not resolve, so the failure is a
+build-configuration error rather than a security hole. Recorded as a **separate
+follow-up**, deliberately not fixed here to keep this remediation's scope to the
+two confirmed findings.

@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Depends, status, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text
 from app import telemetry
@@ -364,41 +366,57 @@ def secret_safe_equal(left: str, right: str) -> bool:
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
-@app.middleware("http")
 async def proxy_auth_guard(request: Request, call_next):
     """Reject requests that did not arrive through the Vercel proxy.
 
-    Registered before the CSRF and auth middleware so an unauthenticated direct
-    request never reaches route handlers, and so the ordering is visible: proxy
-    identity is established first.
+    This is the OUTERMOST application middleware (see the explicit stack near
+    the end of this module), so a direct request is rejected before any
+    database-backed session resolution, CSRF evaluation, rate-limit accounting
+    or route processing happens.
     """
     if _is_direct_health_exempt(request) or _proxy_auth_ok(request):
         return await call_next(request)
 
     # Deliberately terse and identical for missing/wrong values, so the response
     # cannot be used to probe the secret. The secret itself is never logged.
+    # The no-store headers are applied by `api_cache_control`, which wraps this.
     return JSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
         content={"detail": "Request did not originate from the application proxy."},
     )
 
 
-@app.middleware("http")
-async def api_cache_control(request: Request, call_next):
-    """Mark every /api/* response as unshareable.
+def _apply_api_cache_control(request: Request, response) -> None:
+    """Force a `private, no-store` contract on every `/api/*` response.
 
-    Authenticated JSON must never be stored by a shared cache. This applies to
-    error responses too: a 401 or a 500 is just as user-specific as a 200.
+    Handled errors are rendered by Starlette's `ExceptionMiddleware`, which sits
+    *inside* the user middleware stack, so their responses propagate back
+    through `call_next` on the normal path and are covered here. A genuinely
+    unhandled exception is converted to a 500 by `ServerErrorMiddleware`, which
+    sits *outside* the user stack; no user middleware can add headers to that
+    response, so the deployment-level `x-vercel-enable-rewrite-caching: 0` and
+    the proxy's own no-store transform remain the backstop for that case.
     """
-    response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["CDN-Cache-Control"] = "no-store"
         response.headers["Vercel-CDN-Cache-Control"] = "no-store"
+
+
+async def api_cache_control(request: Request, call_next):
+    """Mark every /api/* response as unshareable.
+
+    Authenticated JSON must never be stored by a shared cache. This applies to
+    error responses too: a 401 or a 500 is just as user-specific as a 200, and
+    it applies to short-circuit responses produced by middleware *inside* this
+    one (proxy-auth rejection, CSRF rejection, request-size rejection), because
+    those return through `call_next` like any other response.
+    """
+    response = await call_next(request)
+    _apply_api_cache_control(request, response)
     return response
 
 
-@app.middleware("http")
 async def request_size_guard(request: Request, call_next):
     content_length = request.headers.get("content-length")
     if content_length:
@@ -471,7 +489,6 @@ def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(settings.AUTH_COOKIE_NAME, path="/")
     response.delete_cookie(settings.CSRF_COOKIE_NAME, path="/")
 
-@app.middleware("http")
 async def auth_context_middleware(request: Request, call_next):
     """
     Resolves session authentication once per request lifecycle, precomputing the stable
@@ -514,7 +531,6 @@ async def auth_context_middleware(request: Request, call_next):
 
     return await call_next(request)
 
-@app.middleware("http")
 async def csrf_protection(request: Request, call_next):
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         # Defence in depth, evaluated before the token so a cross-site attempt is
@@ -544,18 +560,9 @@ async def csrf_protection(request: Request, call_next):
         )
     return response
 
-# Configure CORS
-allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-CSRF-Token"],
-)
+    app.add_middleware(_middleware.cls, *_middleware.args, **_middleware.kwargs)
 
 # Security Headers Middleware
-@app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1277,6 +1284,57 @@ def clear_history(
     db.commit()
     return {"status": "success", "message": "History cleared successfully."}
 
+
+# ---------------------------------------------------------------------------
+# Middleware stack — explicit, ordered, and declared in ONE place.
+#
+# Semantics that make this easy to get wrong:
+#   * `Starlette.add_middleware()` does `user_middleware.insert(0, ...)`, so the
+#     LAST call becomes the OUTERMOST layer. The previous layout used
+#     `@app.middleware("http")` decorators, which have the same insert-at-front
+#     behaviour but read top-to-bottom in source order; the result was that
+#     `proxy_auth_guard` ended up INNERMOST and therefore ran *after*
+#     database-backed session resolution.
+#   * Starlette wraps the list so that `user_middleware[0]` is outermost, i.e.
+#     requests traverse the list front-to-back.
+#
+# So this list is written in the order a request actually encounters it, and is
+# registered in reverse below. The single `app.add_middleware(Middleware(...))`
+# call keeps the stack atomic: a later `add_middleware` anywhere in this module
+# cannot silently displace it.
+#
+# Why this order:
+#   * `proxy_auth_guard` is outer enough that a direct, uncredentialed request is
+#     rejected before `auth_context_middleware` opens a database session, before
+#     CSRF is evaluated, and before any route handler runs.
+#   * `api_cache_control` sits outside every short-circuit (proxy auth, CORS
+#     preflight, CSRF, size limit) so their responses all carry `no-store`, but
+#     inside `add_security_headers` so the API no-store values are applied last
+#     and cannot be overwritten by the global header layer.
+# ---------------------------------------------------------------------------
+allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
+
+# Outermost first — the order a request traverses.
+MIDDLEWARE_STACK = [
+    Middleware(BaseHTTPMiddleware, dispatch=add_security_headers),
+    Middleware(BaseHTTPMiddleware, dispatch=api_cache_control),
+    Middleware(BaseHTTPMiddleware, dispatch=proxy_auth_guard),
+    Middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    ),
+    Middleware(BaseHTTPMiddleware, dispatch=csrf_protection),
+    Middleware(BaseHTTPMiddleware, dispatch=auth_context_middleware),
+    Middleware(BaseHTTPMiddleware, dispatch=request_size_guard),
+]
+
+# `add_middleware` inserts at index 0, so register in reverse to preserve the
+# declared outermost-first order.
+for _middleware in reversed(MIDDLEWARE_STACK):
+    app.add_middleware(_middleware.cls, *_middleware.args, **_middleware.kwargs)
 
 app.add_middleware(telemetry.RequestTelemetry, routes=app.routes)
 

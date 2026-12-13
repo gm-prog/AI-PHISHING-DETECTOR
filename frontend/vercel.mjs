@@ -99,6 +99,14 @@ const API_NO_STORE_HEADERS = [
 ];
 
 /**
+ * SPA fallback pattern.
+ *
+ * Anchored, and excluding `/api` and `/api/...`, so an unmatched API path can
+ * never be answered with the HTML shell.
+ */
+export const SPA_FALLBACK_SRC = "^((?!\\/api(?:\\/|$)).*)$";
+
+/**
  * Build the complete Vercel configuration.
  *
  * Exported for tests: they assert ordering, transform shape, secret handling and
@@ -120,10 +128,50 @@ export function buildVercelConfig(env = {}) {
   const { policy } = buildContentSecurityPolicy();
   const router = createRoutes();
 
-  // 1. API proxy. Registered FIRST so it wins over the SPA fallback: Vercel
-  //    applies the first matching route, so ordering is the priority mechanism.
-  //    `respectOriginCacheControl: false` is the programmatic equivalent of the
-  //    `x-vercel-enable-rewrite-caching: 0` header below; both are set.
+  // -------------------------------------------------------------------------
+  // Route table — order is the priority mechanism, and each rule's
+  // continuation behaviour is load-bearing:
+  //
+  //   * In `routes`, the FIRST matching entry ends routing unless it sets
+  //     `continue: true` (Vercel docs: "you use `continue: true` to prevent
+  //     stopping at the first match"). The previous layout registered the API
+  //     rewrite first, so it terminated routing before the header rules could
+  //     run, and the SPA fallback terminated `/` before its security headers
+  //     were ever reached.
+  //   * Response-header rules must therefore CONTINUE, otherwise they stop a
+  //     request at the header rule and the page is never served.
+  //   * The rewrite and the SPA fallback must NOT continue: each is terminal.
+  //
+  // Declared order (and why):
+  //   1. Security headers + CSP, all paths, `continue: true`.
+  //   2. API no-store headers, /api/*, `continue: true`. Registered after (1) so
+  //      these win for API responses; no key overlaps with (1).
+  //   3. `handle: "filesystem"` — serve real files (built JS/CSS, favicon)
+  //      before any fallback. Without it, the SPA fallback would rewrite
+  //      `/assets/index-abc123.js` to `index.html` and the app would not boot.
+  //   4. API proxy rewrite (terminal). Reached only for paths with no static
+  //      file, so `/api`, `/api/health`, `/api/unknown` all reach the backend
+  //      and an unknown API path returns the backend's error, never the shell.
+  //   5. SPA fallback (terminal), excluding /api.
+  // -------------------------------------------------------------------------
+
+  // 1. Security headers, including the CSP. `continue: true` is essential: this
+  //    rule must decorate the response without terminating routing.
+  registerResponseHeaders(
+    router,
+    "/(.*)",
+    [{ key: "Content-Security-Policy", value: policy }, ...EXISTING_SECURITY_HEADERS],
+    { continue: true },
+  );
+
+  // 2. API no-store contract. Also continues, so the request still reaches the
+  //    proxy rewrite below. These are response-header transforms, so they apply
+  //    to the rewritten response as well as to backend error responses.
+  registerResponseHeaders(router, "/api/(.*)", API_NO_STORE_HEADERS, { continue: true });
+
+  // 4. API proxy. Terminal. `respectOriginCacheControl: false` is the
+  //    programmatic equivalent of the `x-vercel-enable-rewrite-caching: 0`
+  //    header above; both are set.
   router.route(
     router.rewrite("/api/:path*", `${originOutcome.origin}/api/:path*`, {
       requestHeaders: {
@@ -136,7 +184,7 @@ export function buildVercelConfig(env = {}) {
     }),
   );
 
-  // 2. SPA fallback, excluding /api so an unmatched API path returns the
+  // 5. SPA fallback, excluding /api so an unmatched API path returns the
   //    backend's error rather than the HTML shell.
   //
   //    The source is a fully anchored regex on purpose. A bare lookahead such as
@@ -152,22 +200,36 @@ export function buildVercelConfig(env = {}) {
   //    path-to-regexp `source` (which Vercel compiles with its own anchoring and
   //    which did not reproduce these semantics when checked).
   router.route({
-    src: "^((?!\\/api(?:\\/|$)).*)$",
+    src: SPA_FALLBACK_SRC,
     dest: "/index.html",
   });
 
-  // 3. Security headers, including the CSP.
-  registerResponseHeaders(router, "/(.*)", [
-    { key: "Content-Security-Policy", value: policy },
-    ...EXISTING_SECURITY_HEADERS,
-  ]);
+  // 3. Filesystem handling. `Router#route()` refuses a bare `{handle}` entry
+  //    ("Route must define either `src` or `source`") and `getConfig()` offers
+  //    no way to add one, so it is placed into the emitted table at the exact
+  //    position it must occupy: after the header rules, before the rewrite.
+  return withFilesystemHandle(router.getConfig());
+}
 
-  // 4. API-specific no-store headers. Registered after the catch-all so that for
-  //    /api/* paths these are the later rule; both sets apply because they are
-  //    distinct header keys, and none of these four appears in the list above.
-  registerResponseHeaders(router, "/api/(.*)", API_NO_STORE_HEADERS);
-
-  return router.getConfig();
+/**
+ * Insert the filesystem routing phase into an emitted `routes` table.
+ *
+ * Position: immediately after the leading `continue: true` header rules and
+ * before the first terminal rewrite/fallback. That is what lets a built asset
+ * resolve to itself while an unmatched app route still falls through to
+ * `index.html`.
+ *
+ * @param {{ routes?: Array<Record<string, unknown>> }} config
+ */
+function withFilesystemHandle(config) {
+  const routes = Array.isArray(config.routes) ? [...config.routes] : [];
+  if (routes.some((route) => route && route.handle === "filesystem")) {
+    throw new Error("Refusing to build Vercel configuration: duplicate filesystem handle.");
+  }
+  const firstTerminal = routes.findIndex((route) => typeof route.dest === "string");
+  const insertAt = firstTerminal === -1 ? routes.length : firstTerminal;
+  routes.splice(insertAt, 0, { handle: "filesystem" });
+  return { ...config, routes };
 }
 
 /**
@@ -184,8 +246,9 @@ export function buildVercelConfig(env = {}) {
  * @param {import("@vercel/config/v1").Router} router
  * @param {string} source
  * @param {{ key: string, value: string }[]} headers
+ * @param {{ continue?: boolean }} [options]
  */
-function registerResponseHeaders(router, source, headers) {
+function registerResponseHeaders(router, source, headers, options = {}) {
   router.route({
     src: toRouteRegex(source),
     transforms: headers.map((header) => ({
@@ -194,6 +257,9 @@ function registerResponseHeaders(router, source, headers) {
       target: { key: header.key },
       args: header.value,
     })),
+    // Header rules must not terminate routing, or the request would stop here
+    // and the page/rewrite would never be reached.
+    ...(options.continue ? { continue: true } : {}),
   });
 }
 

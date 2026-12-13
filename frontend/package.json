@@ -8,10 +8,11 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test src/components/consentLifecycle.test.mjs src/context/csrfHeaders.test.mjs scripts/validate-api-base-url.test.mjs scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs",
+    "test": "node --test src/components/consentLifecycle.test.mjs src/context/csrfHeaders.test.mjs scripts/validate-api-base-url.test.mjs scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs scripts/vercel-route-table.test.mjs",
     "test:build-guard": "node --test scripts/validate-api-base-url.test.mjs",
     "test:proxy": "node --test scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs",
-    "test:csrf": "node --test src/context/csrfHeaders.test.mjs"
+    "test:csrf": "node --test src/context/csrfHeaders.test.mjs",
+    "test:routes": "node --test scripts/vercel-route-table.test.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.0",
