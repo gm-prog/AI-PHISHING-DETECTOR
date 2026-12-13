@@ -91,6 +91,230 @@ function isLoopback(hostname) {
 }
 
 /**
+ * IP-literal classification
+ * -------------------------
+ * A public DNS name is the only usable deployment target. An IP literal can
+ * only be reachable if it is globally routable, and most of the special-purpose
+ * space never is: RFC1918 addresses, link-local, documentation and benchmarking
+ * ranges, multicast and the unspecified address all resolve to nothing useful
+ * from a browser on the public internet.
+ *
+ * Every table below is derived from the IANA special-purpose address registries
+ * (IPv4: RFC 6890 / IANA "IPv4 Special-Purpose Address Registry",
+ * IPv6: RFC 6890 / IANA "IPv6 Special-Purpose Address Registry"), restricted to
+ * the entries that are NOT globally reachable. The classification is a pure
+ * table lookup: no DNS, no network, no environment dependence, so the guard
+ * stays deterministic and works offline.
+ *
+ * WHATWG URL parsing canonicalises every alternative IPv4 spelling (hex,
+ * octal, integer, shortened forms such as `127.1` or `0x7f000001`) to a
+ * dotted-quad before we see `parsed.hostname`, and canonicalises IPv6 to its
+ * compressed lowercase form. Classification therefore runs on the canonical
+ * value and alternative spellings cannot bypass it.
+ */
+
+/** IPv4 ranges that are never globally reachable. */
+export const NON_PUBLIC_IPV4_RANGES = Object.freeze([
+  { cidr: "0.0.0.0/8", code: "reserved", label: "this-network / unspecified" },
+  { cidr: "10.0.0.0/8", code: "private", label: "RFC1918 private" },
+  { cidr: "100.64.0.0/10", code: "shared", label: "shared address space (CGNAT)" },
+  { cidr: "127.0.0.0/8", code: "loopback", label: "loopback" },
+  { cidr: "169.254.0.0/16", code: "link-local", label: "link-local" },
+  { cidr: "172.16.0.0/12", code: "private", label: "RFC1918 private" },
+  { cidr: "192.0.0.0/24", code: "reserved", label: "IETF protocol assignments" },
+  { cidr: "192.0.2.0/24", code: "documentation", label: "documentation (TEST-NET-1)" },
+  { cidr: "192.88.99.0/24", code: "reserved", label: "6to4 relay anycast (deprecated)" },
+  { cidr: "192.168.0.0/16", code: "private", label: "RFC1918 private" },
+  { cidr: "198.18.0.0/15", code: "benchmarking", label: "benchmarking" },
+  { cidr: "198.51.100.0/24", code: "documentation", label: "documentation (TEST-NET-2)" },
+  { cidr: "203.0.113.0/24", code: "documentation", label: "documentation (TEST-NET-3)" },
+  { cidr: "224.0.0.0/4", code: "multicast", label: "multicast" },
+  { cidr: "240.0.0.0/4", code: "reserved", label: "reserved, including limited broadcast" },
+]);
+
+/** IPv6 ranges that are never globally reachable. */
+export const NON_PUBLIC_IPV6_RANGES = Object.freeze([
+  { cidr: "::/128", code: "reserved", label: "unspecified address" },
+  { cidr: "::1/128", code: "loopback", label: "loopback" },
+  { cidr: "64:ff9b:1::/48", code: "private", label: "IPv4/IPv6 translation, local-use" },
+  { cidr: "100::/64", code: "reserved", label: "discard-only" },
+  { cidr: "2001:db8::/32", code: "documentation", label: "documentation" },
+  { cidr: "2002::/16", code: "reserved", label: "6to4 (deprecated; embeds an IPv4 address)" },
+  { cidr: "3fff::/20", code: "documentation", label: "documentation" },
+  { cidr: "5f00::/16", code: "reserved", label: "SRv6 SIDs" },
+  { cidr: "fc00::/7", code: "private", label: "unique-local (ULA)" },
+  { cidr: "fe80::/10", code: "link-local", label: "link-local" },
+  { cidr: "ff00::/8", code: "multicast", label: "multicast" },
+]);
+
+/** `::/8` is reserved by IANA apart from `::` and `::1`, both listed above. */
+const IPV6_RESERVED_PREFIX = "::/8";
+
+/** IPv4-mapped IPv6 addresses: `::ffff:0:0/96`. */
+const IPV4_MAPPED_PREFIX = "::ffff:0:0/96";
+
+/**
+ * True when `host` is a canonical IPv4 literal as produced by WHATWG URL
+ * parsing. Deliberately strict: exactly four decimal octets in range.
+ */
+function parseIpv4(host) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const octets = match.slice(1).map(Number);
+  if (octets.some((octet) => octet > 255)) return null;
+  return octets;
+}
+
+/**
+ * Expand a canonical IPv6 literal to eight 16-bit groups.
+ * Handles `::` compression and a trailing dotted-quad (which URL parsing
+ * normally removes, but the function stays correct either way).
+ */
+function parseIpv6(host) {
+  if (!host.includes(":")) return null;
+
+  let text = host;
+  // Drop a zone identifier (`fe80::1%eth0`). URL parsing rejects those already.
+  const zone = text.indexOf("%");
+  if (zone !== -1) text = text.slice(0, zone);
+
+  // A trailing dotted-quad contributes two groups.
+  let tail = [];
+  if (text.includes(".")) {
+    const lastColon = text.lastIndexOf(":");
+    const ipv4 = parseIpv4(text.slice(lastColon + 1));
+    if (!ipv4) return null;
+    tail = [(ipv4[0] << 8) | ipv4[1], (ipv4[2] << 8) | ipv4[3]];
+    text = text.slice(0, lastColon + 1);
+    if (text.endsWith(":") && !text.endsWith("::")) text = text.slice(0, -1);
+  }
+
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+
+  const parseGroups = (part) => {
+    if (part === "") return [];
+    const groups = [];
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/i.test(group)) return null;
+      groups.push(parseInt(group, 16));
+    }
+    return groups;
+  };
+
+  const head = parseGroups(halves[0]);
+  const rest = halves.length === 2 ? parseGroups(halves[1]) : [];
+  if (head === null || rest === null) return null;
+
+  const known = head.length + rest.length + tail.length;
+  if (halves.length === 1) {
+    if (known !== 8) return null;
+    return [...head, ...tail];
+  }
+  if (known > 7) return null;
+  return [...head, ...new Array(8 - known).fill(0), ...rest, ...tail];
+}
+
+function ipv4ToInt(octets) {
+  return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+}
+
+function ipv6ToBigInt(groups) {
+  return groups.reduce((acc, group) => (acc << 16n) | BigInt(group), 0n);
+}
+
+/** Parse `a.b.c.d/len` into `{ value, prefix }` over 32 bits. */
+function parseIpv4Cidr(cidr) {
+  const [address, prefix] = cidr.split("/");
+  const octets = parseIpv4(address);
+  if (!octets) throw new Error(`Invalid IPv4 CIDR: ${cidr}`);
+  return { value: ipv4ToInt(octets), prefix: Number(prefix), bits: 32 };
+}
+
+/** Parse `hex::hex/len` into `{ value, prefix }` over 128 bits. */
+function parseIpv6Cidr(cidr) {
+  const [address, prefix] = cidr.split("/");
+  const groups = parseIpv6(address);
+  if (!groups) throw new Error(`Invalid IPv6 CIDR: ${cidr}`);
+  return { value: ipv6ToBigInt(groups), prefix: Number(prefix), bits: 128 };
+}
+
+function matchesCidr(hostValue, range) {
+  if (range.prefix === 0) return true;
+  const shift = BigInt(range.bits - range.prefix);
+  // IPv4 ranges carry 32-bit Numbers, IPv6 ranges carry 128-bit BigInts. Widen
+  // the IPv4 side so a single comparison helper serves both.
+  const toBig = (n) => (typeof n === "bigint" ? n : BigInt(n));
+  return toBig(hostValue) >> shift === toBig(range.value) >> shift;
+}
+
+/**
+ * Classify an IP literal.
+ *
+ * Returns `null` when `host` is not an IP literal at all (a DNS name), and an
+ * entry `{ version, code, label }` when it is — with `code: "public"` for a
+ * globally routable address.
+ *
+ * @param {string} host Canonical hostname, without brackets.
+ */
+export function classifyIpLiteral(host) {
+  const ipv4 = parseIpv4(host);
+  if (ipv4) {
+    const value = ipv4ToInt(ipv4);
+    for (const range of NON_PUBLIC_IPV4_RANGES) {
+      if (matchesCidr(value, parseIpv4Cidr(range.cidr))) {
+        return { version: 4, code: range.code, label: range.label };
+      }
+    }
+    return { version: 4, code: "public", label: "globally routable" };
+  }
+
+  const groups = parseIpv6(host);
+  if (!groups) return null;
+
+  const value = ipv6ToBigInt(groups);
+
+  // IPv4-mapped addresses must be judged by the embedded IPv4 address, not by
+  // the `::ffff:0:0/96` wrapper, which is itself a documented transition range.
+  const mapped = parseIpv6Cidr(IPV4_MAPPED_PREFIX);
+  if (matchesCidr(value, mapped)) {
+    const embedded = [
+      Number((value >> 24n) & 0xffn),
+      Number((value >> 16n) & 0xffn),
+      Number((value >> 8n) & 0xffn),
+      Number(value & 0xffn),
+    ];
+    const embeddedValue = ipv4ToInt(embedded);
+    for (const range of NON_PUBLIC_IPV4_RANGES) {
+      if (matchesCidr(embeddedValue, parseIpv4Cidr(range.cidr))) {
+        return {
+          version: 6,
+          code: range.code,
+          label: `IPv4-mapped address embedding ${range.label} IPv4`,
+        };
+      }
+    }
+    return {
+      version: 6,
+      code: "public",
+      label: "IPv4-mapped address embedding a globally routable IPv4 address",
+    };
+  }
+
+  for (const range of NON_PUBLIC_IPV6_RANGES) {
+    if (matchesCidr(value, parseIpv6Cidr(range.cidr))) {
+      return { version: 6, code: range.code, label: range.label };
+    }
+  }
+
+  if (matchesCidr(value, parseIpv6Cidr(IPV6_RESERVED_PREFIX))) {
+    return { version: 6, code: "reserved", label: "reserved by IANA" };
+  }
+
+  return { version: 6, code: "public", label: "globally routable" };
+}
+
+/**
  * Validate the configured API base origin.
  *
  * @param {string | undefined | null} rawValue Value of `VITE_API_BASE_URL` as
@@ -220,7 +444,37 @@ export function validateApiBaseUrl(rawValue, options = {}) {
     );
   }
 
-  // 6. A deployed HTTPS frontend cannot call a plain-HTTP backend (mixed content).
+  // 6. Non-globally-routable IP literals.
+  //
+  // A literal address is only usable from a deployed browser if it is globally
+  // routable. Loopback was handled above (it keeps its established `loopback`
+  // diagnosis); everything else in the IANA special-purpose registries is
+  // rejected here so the operator gets a precise reason instead of a build that
+  // succeeds and then cannot reach anything.
+  const ipClass = classifyIpLiteral(hostname);
+  if (ipClass && ipClass.code !== "public") {
+    // RFC1918 addresses are the realistic local-development choice, so they stay
+    // usable locally with a warning and fail only a deployment build. Every
+    // other non-public range can never serve a real backend in any mode.
+    const localPrivate = ipClass.code === "private" && ipClass.version === 4;
+    if (deployment || !localPrivate) {
+      return result(
+        LEVEL_ERROR,
+        ipClass.code,
+        `VITE_API_BASE_URL points at the non-public IP address "${parsed.host}" ` +
+          `(${ipClass.label}). A deployed browser cannot reach this address. ` +
+          "Set VITE_API_BASE_URL to the public backend origin.",
+      );
+    }
+    return result(
+      LEVEL_WARNING,
+      ipClass.code,
+      `VITE_API_BASE_URL points at a ${ipClass.label} address ("${parsed.host}"). ` +
+        "Expected for local development; this build is NOT deployable as-is.",
+    );
+  }
+
+  // 7. A deployed HTTPS frontend cannot call a plain-HTTP backend (mixed content).
   if (deployment && parsed.protocol !== "https:") {
     return result(
       LEVEL_ERROR,
