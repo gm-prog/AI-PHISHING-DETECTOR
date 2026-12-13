@@ -30,7 +30,7 @@ them breaks the guarantee:
 | Separate proxy secret | `SENTINEL_PROXY_SHARED_SECRET` is `sync: false` (operator-supplied, never committed), staging-only, and distinct from any production secret. The app rejects secrets shorter than 32 characters or containing non-printable-ASCII/space characters. |
 | Direct access refused | `SENTINEL_REQUIRE_PROXY_AUTH=true` on the staging backend: requests to the public Render hostname without the proxy header are rejected (403) on protected routes. Generate the secret with `openssl rand -hex 32`. |
 | No automatic deploys | Two independent Render controls, both required: (1) service `autoDeployTrigger: 'off'` — no code deploys on commits to the service branch; (2) **Blueprint Auto Sync = No** (Blueprint Settings page in the dashboard, set before the initial sync) — no automatic application of Blueprint-file changes on pushes to the Blueprint's linked branch; infrastructure changes apply only via **Manual sync**. Neither substitutes for the other (Section 5). Render Blueprint previews: top-level `previews.generation: 'off'`. Vercel staging project: preview-only build (Section 4). |
-| Pinned branches | Render Blueprint **source** branch (branch Render reads `render.preview.yaml` from — dashboard setting at Blueprint creation) and the service **deployment** branch (`branch:` pin in `render.preview.yaml`) are different fields. The service branch is pinned to `feat/phase-2-1-preview-infrastructure` so deployed code cannot drift to `main` if the Blueprint source branch is changed; changing either one deliberately requires reviewing the other (Section 5). |
+| Pinned branches | Render Blueprint **source** branch (branch Render reads `render.preview.yaml` from — dashboard setting at Blueprint creation) and the service **deployment** branch (`branch:` pin in `render.preview.yaml`) are different fields. Both are `main`: the proxy-aware code (PR #16) is merged to `main` and was verified to support this Blueprint before the pin was set, and this file lands on `main` with PR #17. The explicit pin means deployed code is a reviewed choice, not the omission default; changing either branch deliberately requires reviewing and re-verifying the other (Section 5). |
 | Preview-scoped Vercel vars | `SENTINEL_API_ORIGIN` and `SENTINEL_PROXY_SHARED_SECRET` exist **only** in the staging project's Preview scope. They are never added to the production Vercel project, and no production credential or backend origin is copied into the staging project. |
 | No public database ingress | The staging database `ipAllowList` is empty (private network only; service and database are both in `oregon`). Add an operator CIDR only deliberately. |
 | Forwarded IPs untrusted | `SENTINEL_TRUST_PROXY_CLIENT_IP=false` until a live Preview deployment proves how Vercel populates forwarding headers for an external rewrite. |
@@ -81,11 +81,14 @@ on them for a cost claim.
 - Authorized access to the Render workspace and the Vercel team that owns
   production (to create *separate* staging resources — never modify the
   production projects/services).
-- This branch checked out / pushed so Render and Vercel can read
-  `render.preview.yaml` and `frontend/vercel.mjs`: currently
-  `feat/phase-2-1-preview-infrastructure`. The proxy-aware backend code is
-  not on `main` yet — do not sync/deploy staging from `main` until that
-  branch chain merges (Section 5, step R3).
+- PR #17 merged, so Render and Vercel read `render.preview.yaml` and
+  `frontend/vercel.mjs` from `main`. The proxy-aware code (PR #16) is on
+  `main` and was verified against this Blueprint's contract
+  (`ENVIRONMENT=staging` fail-closed PostgreSQL, `memory://` rate limiting,
+  proxy-auth/secret validation, Alembic `DATABASE_URL` resolution) before
+  the service branch was pinned to `main`. **STOP if `render.preview.yaml`
+  is not yet on `main`** — staging is provisioned from the merged files,
+  not from a feature branch.
 - `openssl` (or equivalent) to generate the staging proxy secret locally.
   Never paste it into git, tickets, chat, or shell history files.
 
@@ -160,16 +163,28 @@ Two consequences shape this section (an earlier draft got both wrong):
      triggered, set the preview-only ignored build step (step 5) at that
      point too — but do not assume you beat the build; the procedure works
      either way, which is the point of steps 4–5 ordering.
-5. **Now set the preview-only build (prevents later Production
-   deployments in this project):** Project Settings → Build and
-   Deployment → Ignored Build Step → **“Only build preview”**
-   (per current docs: a new build is issued when `VERCEL_ENV` is
-   `preview`; the command runs in BUILDING state and exit 0 aborts the
-   build as CANCELED). With the production branch still `main`, every
-   later deployment from `feat/phase-2-1-preview-infrastructure` is a
-   Preview deployment (`VERCEL_ENV=preview`) and builds; a stray
-   Production deployment (e.g. a `main` push in *this* project) is
-   canceled before building.
+5. **Now make later deployments Preview-only (prevents Production
+   deployments in this project):** two settings, both required.
+   - **Production Branch → a never-deployed placeholder.** Project
+     Settings → Environments → Production → Branch Tracking: set the
+     production branch to a dedicated placeholder name that will never
+     carry staging deployments — `sentinel-staging-production-placeholder`
+     (enter that exact name; if the dashboard requires the branch to
+     exist, create that one empty branch, push no code to it, and never
+     deploy from it). Staging code is deployed from `main`, so `main`
+     must **not** be this project's production branch: with `main` set
+     as production branch, `main` pushes here would classify as
+     Production deployments. With the placeholder in place, pushes to
+     `main` in *this* project produce Preview deployments
+     (`VERCEL_ENV=preview`) using Preview-scoped variables, and the
+     placeholder branch (if it exists) is the only name that could ever
+     produce a Production deployment here.
+   - **Ignored Build Step → “Only build preview”.** Project Settings →
+     Build and Deployment → Ignored Build Step → **“Only build preview”**
+     (per current docs: a new build is issued when `VERCEL_ENV` is
+     `preview`; the command runs in BUILDING state and exit 0 aborts the
+     build as CANCELED). Defence in depth: any deployment here that is
+     nevertheless classified Production is canceled before building.
    Rationale: the absence of deployment jobs in GitHub Actions
    (`.github/workflows/security.yml` only runs tests/audits on push/PR to
    `main`) does **not** disable Vercel's own Git-integration deployments —
@@ -241,7 +256,7 @@ circle with one of two routes; Route B is the documented fallback and the
 one this runbook relies on if Route A does not verifiably work:
 
 - **Route A (optional shortcut — verify, else BLOCKED):** trigger a new
-  Preview deployment from `feat/phase-2-1-preview-infrastructure` with no
+  Preview deployment from `main` with no
   `SENTINEL_*` variables set. It fails closed in `vercel.mjs` validation,
   but it *is* a Preview deployment record. **Only if** the dashboard
   (Deployments/Overview or the deployment page) verifiably displays a
@@ -271,15 +286,17 @@ one this runbook relies on if Route A does not verifiably work:
    `openssl rand -hex 32` → store it in your password manager as a
    staging-only credential. It will be entered in both providers (Section 6).
 2. Render dashboard → New → Blueprint → same repository, **Blueprint
-   source branch** `feat/phase-2-1-preview-infrastructure` (the branch
-   Render reads `render.preview.yaml` from), **Blueprint path
-   `render.preview.yaml`** (critical: not the production `render.yaml`).
-   The service **deployment** branch is separate from the source branch:
-   it is pinned in the YAML (`branch: feat/phase-2-1-preview-infrastructure`
-   on the staging service), so the deployed code follows the pin even if
-   the Blueprint source branch is later changed. The pin is mandatory:
-   per current Render documentation, an omitted service `branch` defaults
-   to the repository's default branch — do not remove it.
+   source branch** `main` (the branch Render reads `render.preview.yaml`
+   from; requires PR #17 merged — STOP if the file is not on `main`),
+   **Blueprint path `render.preview.yaml`** (critical: not the production
+   `render.yaml`). The service **deployment** branch is separate from the
+   source branch: it is pinned in the YAML (`branch: main` on the staging
+   service), so the deployed code follows the explicit pin even if the
+   Blueprint source branch is later changed. The pin is mandatory: per
+   current Render documentation, an omitted service `branch` follows the
+   default-branch rule instead of a reviewed choice — do not remove it.
+   `main` was verified to carry the proxy-aware code this Blueprint
+   requires (PR #16 merged) before the pin was set to it.
 3. Complete the Auto Sync = No gate in §5.0. Then, before approving sync,
    verify on the review screen:
    - Resources are *new* and named `ai-phishing-detector-backend-staging`
@@ -289,7 +306,7 @@ one this runbook relies on if Route A does not verifiably work:
      matches Section 2 (stop if the database shows `free`).
    - `DATABASE_URL` is populated by database reference, originating from the
      new staging database — never paste a literal connection string.
-   - Service branch shows `feat/phase-2-1-preview-infrastructure` (the
+   - Service branch shows `main` (the
      YAML pin), Blueprint path is `render.preview.yaml`, and Auto Sync is
      No per §5.0.
 4. Supply the `sync: false` values when prompted:
@@ -352,12 +369,13 @@ one this runbook relies on if Route A does not verifiably work:
    server-injected proxy secret, but quota/abuse and test-data exposure
    become public). Same-domain requests from within the deployment itself
    do not need a bypass secret.
-3. Trigger a **manual redeploy of the Preview deployment** for
-   `feat/phase-2-1-preview-infrastructure` (dashboard Redeploy, or push a
-   new empty commit to that branch — the branch-tracking Git integration
-   creates Preview deployments for non-production branches; the
-   first-deployment record from Section 4 step 4 must still exist, or
-   this deployment would again be treated as the first/Production one).
+3. Trigger a **manual redeploy of the Preview deployment** for `main`
+   (dashboard Redeploy, or push a new commit to `main` — with the
+   placeholder production branch from Section 4 step 5, `main` is a
+   non-production branch in *this* project, so the Git integration
+   creates Preview deployments for it; the first-deployment record from
+   Section 4 step 4 must still exist, or this deployment would again be
+   treated as the first/Production one).
    Confirm **all** of: the deployment's environment is **Preview** (not
    Production), the build now passes `vercel.mjs` validation, and the
    deployment **succeeds** (Ready). A failed build reveals nothing
@@ -365,7 +383,7 @@ one this runbook relies on if Route A does not verifiably work:
 4. **Obtain/replace `STAGING_FRONTEND_ORIGIN` (Route B completion; skip
    the replacement if Route A already supplied the exact value):** from
    the successful Preview deployment's Overview/Deployments views, copy
-   the **Git branch URL** for `feat/phase-2-1-preview-infrastructure`
+   the **Git branch URL** for `main`
    exactly as displayed (bare origin, no path/query/fragment/trailing
    slash) and record it as `STAGING_FRONTEND_ORIGIN`. **BLOCKED** if no
    branch URL is displayed for a successful Preview deployment: stop —
@@ -380,12 +398,13 @@ one this runbook relies on if Route A does not verifiably work:
 5. **Production guard re-check:** the Section 4 step 4 failed/canceled
    first-deployment record still exists (never deleted all deployments),
    no Production deployment in this project is Ready/serving a domain,
-   the ignored build step is still “Only build preview” with
-   production branch `main`, and `SENTINEL_*` variables still exist only
-   in Preview scope. If the production branch of this staging project is
-   ever changed, it must not be `main` pointing at production credentials
-   — with the preview-only build step and Preview-scoped variables, a
-   Production deployment here cannot succeed; keep it that way.
+   the ignored build step is still “Only build preview”, the production
+   branch is still the never-deployed placeholder (not `main`), and
+   `SENTINEL_*` variables still exist only in Preview scope. Never set
+   this project's production branch back to `main` or add production
+   credentials to it — with the placeholder branch, the preview-only
+   build step, and Preview-scoped variables, a Production deployment
+   here cannot succeed; keep it that way.
 
 ## 7. Verification sequence (all must pass before calling staging usable)
 
@@ -423,7 +442,7 @@ Run in order; do not skip the negative tests.
 8. **Isolation spot-checks:** production frontend/backend untouched and
    healthy; staging Render service shows `ENVIRONMENT=staging`, one
    instance, auto-deploy off (`autoDeployTrigger: 'off'`), service branch
-   pinned to `feat/phase-2-1-preview-infrastructure`, and the Blueprint's
+   pinned to `main`, and the Blueprint's
    **Auto Sync reads back No** (Blueprint Settings page; if a Blueprint
    change was pushed to the linked branch during setup, confirm no sync
    occurred until Manual sync was clicked); no temporary Route B bootstrap
@@ -437,8 +456,12 @@ Run in order; do not skip the negative tests.
    printing values into logs/tickets).
 
 Rollback = redeploy the previous staging build manually in Render/Vercel
-(add no auto-deploy). Staging data is disposable: never restore production
-dumps into it.
+(add no auto-deploy): in Render, manually deploy the previous commit/build
+of the pinned `main` service branch (dashboard deploy for a specific
+commit, or revert-and-deploy); in Vercel, promote/redeploy the previous
+Preview deployment or push the revert commit to `main`. Then re-run the
+health, direct-rejection, and browser checks above. Staging data is
+disposable: never restore production dumps into it.
 
 ## 8. Preventing / restricting Production deployments (summary)
 
@@ -449,15 +472,16 @@ dumps into it.
   dashboard deploy or a Manual sync changes staging. The production
   Blueprint/service is a separate instance with its own settings — this
   change does not alter it.
-- **Vercel staging project:** Ignored Build Step = “Only build preview”
-  (`VERCEL_ENV=preview` only; Production builds are
+- **Vercel staging project:** Production Branch = the never-deployed
+  placeholder (Section 4 step 5), so pushes to `main` here classify as
+  Preview deployments; Ignored Build Step = “Only build preview”
+  (`VERCEL_ENV=preview` only; any Production-classified build is
   canceled before building); `SENTINEL_*` variables are Preview-scoped
   only, so a Production build that somehow ran would still fail closed
   during `vercel.mjs` validation. The project's first deployment was
   Production-by-definition and was consumed by a failed/canceled record
   that must never be deleted en masse (deleting all deployments resets
-  first-deployment status). Git pushes to `main` can at most create
-  (canceled) deployments *in the staging project*; they cannot deploy to
+  first-deployment status). Deployments in this project can never reach
   the real production project, which is a different Vercel project with
   its own variables/domains.
 - **GitHub Actions is not a deploy control:** the repo workflow runs tests
@@ -475,8 +499,9 @@ dumps into it.
       (Section 5).
 - [ ] Create the separate Vercel staging project; set root `frontend/`;
       let the first (Production) deployment fail/cancel and **keep its
-      record** (never delete all deployments); then set the preview-only
-      ignored build step (Section 4).
+      record** (never delete all deployments); then set the production
+      branch to the never-deployed placeholder and the preview-only
+      ignored build step (Section 4 step 5).
 - [ ] Generate and vault the staging-only proxy secret; enter it in both
       providers.
 - [ ] Copy the exact Git branch URL from Vercel's first **successful**
@@ -488,13 +513,15 @@ dumps into it.
       `SENTINEL_API_ORIGIN`; create a Protection Bypass for Automation
       secret if automated tests must reach Preview URLs.
 - [ ] Run Section 7 end-to-end and record results.
-- [ ] After the proxy branch chain merges to `main`: deliberately update
-      **both** Render branches (Blueprint source branch in the dashboard
-      *and* the service `branch:` pin in `render.preview.yaml`) in the
-      same reviewed change, Manual-sync the Blueprint (Auto Sync still
-      No), update the staging branch used for Vercel Preview deployments,
-      and repeat Section 7. Until then, staging must stay on
-      `feat/phase-2-1-preview-infrastructure`.
+- [ ] Branch discipline (verified at audit time): PR #16's proxy code is
+      merged to `main` and this file lands on `main` with PR #17, so both
+      the Blueprint source branch and the service `branch:` pin are
+      `main`. If either is ever moved, update **both** in the same
+      reviewed change, Manual-sync the Blueprint (Auto Sync still No),
+      re-verify the target branch carries the proxy-aware code, and
+      repeat Section 7. The Vercel staging project's production branch
+      stays the never-deployed placeholder so `main` deployments there
+      remain Preview.
 - [ ] Decide a teardown date; delete staging resources (Blueprint, database,
       Vercel project) when testing ends — costs run while they exist.
 - [ ] Optional, only if wanted: a dedicated staging subdomain assigned to

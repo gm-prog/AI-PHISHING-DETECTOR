@@ -56,18 +56,23 @@
 #     Per current Render documentation, if this field is omitted it
 #     defaults to the repository's default branch. The explicit pin below
 #     is therefore MANDATORY, not cosmetic: without it this service would
-#     deploy the repository default branch (commonly `main`) regardless
-#     of which branch this Blueprint file was synced from.
-#   The service branch is therefore PINNED explicitly below to
-#   `feat/phase-2-1-preview-infrastructure`, so the deployed code cannot
-#   silently drift to `main` (or anywhere else) if the Blueprint source
-#   branch is ever changed or re-linked.
-#   The proxy-auth backend code currently exists only on that branch (not
-#   yet on `main`); deploying `main` today would run a backend without
-#   proxy-auth support. After that branch chain merges to `main`, update
-#   BOTH branches deliberately (Blueprint source branch in the dashboard
-#   AND this `branch:` pin, in the same reviewed change) and re-verify —
-#   never by editing one and assuming the other followed. (The documented
+#     follow the default-branch rule above regardless of which branch this
+#     Blueprint file was synced from.
+#   The service branch is therefore PINNED explicitly below to `main`, so
+#   the deployed code is a deliberate, reviewed choice rather than whatever
+#   the omission default resolves to, and cannot silently drift if the
+#   Blueprint source branch is ever changed or re-linked.
+#   `main` was verified to support this Blueprint before the pin was set:
+#   PR #16 (same-origin proxy: `frontend/vercel.mjs`, backend proxy-auth
+#   validation in `backend/app/config.py`) is merged to `main`, and the
+#   staging contract (`ENVIRONMENT=staging` fail-closed PostgreSQL,
+#   `memory://` rate limiting, proxy-auth/secret validation, Alembic
+#   `DATABASE_URL` resolution) was exercised against that code. Do not
+#   move the pin (or the Blueprint source branch, which should also be
+#   `main` once this file has merged) without re-verifying the target
+#   branch carries that support — update BOTH deliberately in the same
+#   reviewed change and re-verify, never by editing one and assuming the
+#   other followed. (The documented
 #   caveat against pinning `branch:` applies to preview environments, which
 #   would all use the pinned branch instead of the PR branch; this Blueprint
 #   disables previews — `previews.generation: 'off'` below and no
@@ -98,7 +103,7 @@ services:
     # Service deployment branch, pinned (see "Branch note" above). This is
     # NOT the Blueprint source branch Render reads this file from; the two
     # are changed independently and deliberately.
-    branch: feat/phase-2-1-preview-infrastructure
+    branch: main
     autoDeployTrigger: 'off'
     buildCommand: "cd backend && pip install -r requirements.txt"
     preDeployCommand: "cd backend && alembic upgrade head"
