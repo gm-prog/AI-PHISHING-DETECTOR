@@ -1,6 +1,13 @@
 import React, { useState } from "react";
 import { Sparkles, Copy, Check, FileText, Download, Printer, Code, Eye } from "lucide-react";
 
+/**
+ * Same-origin print stylesheet, copied verbatim from `public/` at build time.
+ * Must stay a static file: the print window inherits the page CSP, which allows
+ * `style-src 'self'` and does not permit inline `<style>`.
+ */
+const PRINT_STYLESHEET_PATH = "/print.css";
+
 interface LlmReportProps {
   explanation: string;
   onAddToast?: (msg: string, type: "success" | "error" | "info") => void;
@@ -36,16 +43,14 @@ export const LlmReport: React.FC<LlmReportProps> = ({ explanation, onAddToast })
       const doc = printWindow.document;
       doc.title = "SENTINEL AI — Threat Intelligence Briefing";
 
-      const style = doc.createElement("style");
-      style.textContent = `
-        body { font-family: 'Plus Jakarta Sans', sans-serif; padding: 30px; line-height: 1.6; color: #0f172a; background: #ffffff; }
-        h2, h3, h4 { color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; }
-        table { border-collapse: collapse; width: 100%; margin: 15px 0; }
-        th, td { border: 1px solid #94a3b8; padding: 8px 12px; text-align: left; }
-        th { background: #e2e8f0; }
-        blockquote { border-left: 4px solid #00f0ff; margin: 12px 0; padding: 6px 16px; background: #f8fafc; }
-      `;
-      doc.head.appendChild(style);
+      // The popup inherits this page's Content-Security-Policy, which permits only
+      // same-origin stylesheets (`style-src 'self'`) — an inline <style> element
+      // would be refused. Link the static stylesheet instead; its rules live in
+      // `public/print.css` and are unchanged from the previous inline version.
+      const link = doc.createElement("link");
+      link.rel = "stylesheet";
+      link.href = PRINT_STYLESHEET_PATH;
+      doc.head.appendChild(link);
 
       const heading = doc.createElement("h1");
       heading.textContent = "SENTINEL AI — THREAT BRIEFING";
