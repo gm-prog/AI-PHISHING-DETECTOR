@@ -26,7 +26,7 @@ Single patch file; no split was required (76 KB).
 | Visibility | **Public** |
 | Artifact branch | `audit-artifacts/arena-pr12-remediation-v2-20261213` |
 | Branch base | `origin/main` = `68804b02499678e1f924008a30420250a5dcfdd9` |
-| Artifact commit SHA | *(see §6 after commit)* |
+| Artifact commit SHA | `63d704991317973fc2e0b69b8c65b4b0ae54fd3f` (initial artifact commit; this manifest update is a follow-up commit on the same branch) |
 | Predecessor artifact branch | `audit-artifacts/arena-pr12-remediation-20261213` @ `f3e49d1` (V1, untouched) |
 
 ---
@@ -111,9 +111,10 @@ Authoritative values for the committed bytes.
 
 | Field | Value |
 | --- | --- |
-| Artifact commit SHA | *(filled after commit)* |
+| Artifact commit SHA | `63d704991317973fc2e0b69b8c65b4b0ae54fd3f` |
 | Parent | `68804b02499678e1f924008a30420250a5dcfdd9` |
 | Files in commit | the three files in §1 |
+| Contains application source | **No** — `review-artifacts/` only |
 | Application source changes | **NONE** |
 
 ---
