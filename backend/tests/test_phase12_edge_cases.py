@@ -1081,3 +1081,115 @@ class TestEmptyUrlDelimitersIncoming:
             TestClient(app), [("referer", "https://app.example.com:/history")]
         )
         assert _is_origin_rejection(response), response.text
+
+
+# ===========================================================================
+# PR #16 remediation regressions (F3, F6)
+# ===========================================================================
+
+
+def _call_raw_asgi(method, path, header_pairs, body=b"{}"):
+    """Drive the ASGI app with raw latin-1 header bytes; return (status, headers, body)."""
+    from app.main import app
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver"), *header_pairs],
+        "client": ("127.0.0.1", 1234),
+        "server": ("testserver", 80),
+    }
+    messages = []
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        messages.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    start = next(m for m in messages if m["type"] == "http.response.start")
+    headers = {
+        k.decode("latin-1"): v.decode("latin-1") for k, v in start["headers"]
+    }
+    resp_body = b"".join(
+        m.get("body", b"") for m in messages if m["type"] == "http.response.body"
+    )
+    return start["status"], headers, resp_body
+
+
+class TestNonAsciiCsrfToken:
+    """F3: a non-ASCII CSRF token pair must be a plain 403, never a 500.
+
+    `secrets.compare_digest` on non-ASCII `str` values raises TypeError,
+    which previously surfaced as a 500 and let a caller distinguish
+    "malformed" from "wrong". The comparison is now byte-safe.
+    """
+
+    def _login_headers(self, cookie_token, header_token, payload=b"{}"):
+        return [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(payload)).encode()),
+            (PROXY_HEADER.encode(), SECRET.encode()),
+            (b"cookie", b"sentinel_csrf=" + cookie_token),
+            (b"x-csrf-token", header_token),
+        ]
+
+    def test_matching_non_ascii_tokens_do_not_500(self, proxied, isolated_db):
+        payload = b'{"email":"a@b.test","password":"x"}'
+        status, headers, body = _call_raw_asgi(
+            "POST",
+            "/api/auth/login",
+            self._login_headers(b"\x80abc", b"\x80abc", payload),
+            body=payload,
+        )
+        # Byte-safe comparison treats equal values as equal (the pair passes
+        # the CSRF gate and fails only at credential authentication: 401).
+        # The regression being pinned is the TypeError-turned-500; the
+        # status must be a handled 4xx, never 500.
+        assert status == 401, body
+        assert b"Internal server error" not in body
+        assert headers.get("cache-control") == "private, no-store"
+
+    def test_mismatched_non_ascii_tokens_rejected_not_500(self, proxied):
+        status, _, body = _call_raw_asgi(
+            "POST",
+            "/api/auth/login",
+            self._login_headers(b"\x80abc", b"\x81xyz"),
+        )
+        assert status == 403, body
+
+    def test_secret_safe_equal_tolerates_non_ascii(self):
+        from app.main import secret_safe_equal
+
+        assert secret_safe_equal("\x80abc", "\x80abc") is True
+        assert secret_safe_equal("\x80abc", "\x80abd") is False
+
+
+class TestBareApiCacheControl:
+    """F6: no-store applies to `/api` itself, not only `/api/...`."""
+
+    def test_is_api_path_boundaries(self):
+        from app.main import _is_api_path
+
+        assert _is_api_path("/api") is True
+        assert _is_api_path("/api/") is True
+        assert _is_api_path("/api/auth/me") is True
+        assert _is_api_path("/apix") is False
+        assert _is_api_path("/apiary") is False
+        assert _is_api_path("/") is False
+
+    @pytest.mark.parametrize("path", ["/api", "/api/"])
+    def test_bare_api_404_has_no_store_headers(self, proxied, path):
+        from app.main import app
+
+        response = TestClient(app).get(path, headers={PROXY_HEADER: SECRET})
+        assert response.status_code == 404
+        _assert_no_store(response, f"bare api {path}")

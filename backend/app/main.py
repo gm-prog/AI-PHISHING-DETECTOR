@@ -111,6 +111,35 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("sentinel.api")
 logger.addFilter(SensitiveLogFilter())
 
+
+def _proxy_auth_migration_pending() -> bool:
+    """Production migration gate state for same-origin proxy authentication.
+
+    Deliberately a warning, not a startup failure: production services that
+    have not yet migrated to the same-origin proxy architecture must keep
+    serving direct traffic, so refusing to start would break existing
+    deployments. The gate is procedural instead — a production rollout of
+    the proxy architecture is not complete until an operator has set
+    ``SENTINEL_REQUIRE_PROXY_AUTH=1`` (with the shared secret and
+    ``SENTINEL_FRONTEND_ORIGIN``) on the backend and verified that direct
+    requests to the backend hostname are rejected (docs/deployment.md
+    §11.2). Until then this returns True in production so the incomplete
+    migration is visible in logs rather than silent.
+    """
+    return (
+        settings.ENVIRONMENT == "production"
+        and not settings.SENTINEL_REQUIRE_PROXY_AUTH
+    )
+
+
+if _proxy_auth_migration_pending():
+    logger.warning(
+        "event=proxy_auth_not_enforced_in_production "
+        "detail=SENTINEL_REQUIRE_PROXY_AUTH is disabled; direct requests to this "
+        "backend hostname will be accepted. Complete the same-origin proxy "
+        "migration gate before treating production as proxy-authenticated."
+    )
+
 # ---- Client IP attribution -------------------------------------------------
 #
 # `get_remote_address()` returns `request.client.host`. With no trusted-proxy
@@ -344,7 +373,15 @@ def _proxy_auth_ok(request: Request) -> bool:
     # Defence in depth: config.py already refuses to start in this state.
     if not expected:
         return False
-    provided = request.headers.get(PROXY_AUTH_HEADER)
+    # Exactly one occurrence is required, matching the strict cardinality
+    # rule for Origin/Referer (`_single_header_value` below): `Headers.get()`
+    # silently returns only the first value, so a duplicated credential
+    # header would be judged on whichever copy happens to come first and
+    # the rest ignored — an ambiguity an intermediary could disagree with.
+    provided_values = request.headers.getlist(PROXY_AUTH_HEADER)
+    if len(provided_values) != 1:
+        return False
+    provided = provided_values[0]
     if not provided:
         return False
 
@@ -516,6 +553,11 @@ async def proxy_auth_guard(request: Request, call_next):
     )
 
 
+def _is_api_path(path: str) -> bool:
+    """True for `/api` itself and everything under `/api/` (not `/apix`)."""
+    return path == "/api" or path.startswith("/api/")
+
+
 def _apply_api_cache_control(request: Request, response) -> None:
     """Force a `private, no-store` contract on every `/api/*` response.
 
@@ -527,7 +569,7 @@ def _apply_api_cache_control(request: Request, response) -> None:
     response, so the deployment-level `x-vercel-enable-rewrite-caching: 0` and
     the proxy's own no-store transform remain the backstop for that case.
     """
-    if request.url.path.startswith("/api/"):
+    if _is_api_path(request.url.path):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["CDN-Cache-Control"] = "no-store"
         response.headers["Vercel-CDN-Cache-Control"] = "no-store"
@@ -672,7 +714,11 @@ async def csrf_protection(request: Request, call_next):
             )
         cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME)
         header_token = request.headers.get("X-CSRF-Token")
-        if not cookie_token or not header_token or not secrets.compare_digest(cookie_token, header_token):
+        # Byte-safe comparison: both values are attacker-influencable
+        # latin-1-decoded strings, and `compare_digest` on non-ASCII `str`
+        # raises TypeError (a 500) instead of a mismatch. A malformed token
+        # must be indistinguishable from a wrong one: 403 either way.
+        if not cookie_token or not header_token or not secret_safe_equal(cookie_token, header_token):
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
                 content={"detail": "CSRF validation failed."},
@@ -1470,7 +1516,7 @@ async def _unhandled_exception_response(request: Request, exc: Exception):
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": SERVICE_UNAVAILABLE_DETAIL},
     )
-    if request.url.path.startswith("/api/"):
+    if _is_api_path(request.url.path):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["CDN-Cache-Control"] = "no-store"
         response.headers["Vercel-CDN-Cache-Control"] = "no-store"

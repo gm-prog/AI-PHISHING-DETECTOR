@@ -87,6 +87,47 @@ def test_direct_access_is_rejected_but_proxied_access_is_not(client, proxy_enabl
     assert proxied.status_code != 403
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        [SECRET, SECRET],
+        [SECRET, "x" * len(SECRET)],
+        ["x" * len(SECRET), SECRET],
+    ],
+)
+def test_duplicate_proxy_credentials_rejected(client, proxy_enabled, values):
+    """More than one credential field must reject, even if one copy is correct.
+
+    `Headers.get()` returns only the first value, so duplicated headers were
+    previously judged on whichever copy came first. Exactly one occurrence
+    is required, matching the strict cardinality rule for Origin/Referer.
+    """
+    headers = [(PROXY_HEADER, value) for value in values]
+    response = client.get("/api/auth/me", headers=headers)
+    assert response.status_code == 403
+    assert "proxy" in response.json()["detail"].lower()
+
+
+def test_proxy_auth_migration_pending_gate(monkeypatch):
+    """F2 gate predicate: pending only for production without proxy auth.
+
+    The gate is a log warning, not a startup failure, so existing
+    un-migrated production deployments keep serving.
+    """
+    from app import main
+
+    monkeypatch.setattr(main.settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", False)
+    assert main._proxy_auth_migration_pending() is True
+
+    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
+    assert main._proxy_auth_migration_pending() is False
+
+    monkeypatch.setattr(main.settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", False)
+    assert main._proxy_auth_migration_pending() is False
+
+
 def test_comparison_is_constant_time():
     """`compare_digest` is used rather than `==` for the secret comparison."""
     import inspect
