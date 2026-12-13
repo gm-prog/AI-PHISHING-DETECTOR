@@ -1,4 +1,6 @@
 import uuid
+import hmac
+import ipaddress
 import hashlib
 import asyncio
 import secrets
@@ -8,6 +10,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Depends, status, Request, Response
 from fastapi.responses import JSONResponse
@@ -99,6 +102,61 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("sentinel.api")
 logger.addFilter(SensitiveLogFilter())
 
+# ---- Client IP attribution -------------------------------------------------
+#
+# `get_remote_address()` returns `request.client.host`. With no trusted-proxy
+# configuration that is the TCP peer, which behind Vercel is Vercel's egress
+# address, not the visitor — every user would share one rate-limit bucket.
+#
+# Trusting a forwarding header is only safe if two things hold:
+#   1. the request provably arrived through the proxy (so a direct caller cannot
+#      forge the header), and
+#   2. the header's overwrite semantics are known.
+#
+# (1) is satisfied by the proxy shared secret. (2) is NOT yet proven for Vercel's
+# external rewrites, so this stays off unless explicitly enabled and is verified
+# in a Preview. Until then attribution remains an explicit open risk.
+
+def _parse_forwarded_ip(value: Optional[str]) -> Optional[str]:
+    """Parse a single forwarded hop, rejecting anything ambiguous.
+
+    Deliberately strict: exactly one address, no port, no zone, no list. A
+    malformed value yields None rather than a guess.
+    """
+    if not value:
+        return None
+    candidate = value.strip()
+    if not candidate or "," in candidate or ";" in candidate or " " in candidate:
+        return None
+    # Reject "1.2.3.4:5678" and "[::1]:5678" style values.
+    if candidate.startswith("["):
+        if not candidate.endswith("]"):
+            return None
+        candidate = candidate[1:-1]
+    elif candidate.count(":") == 1:
+        return None
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def resolve_client_ip(request: Request) -> str:
+    """Best available client IP for rate limiting.
+
+    Default: the TCP peer, exactly as before. When proxy IP trust is enabled AND
+    the request passed proxy authentication, Vercel's documented single-value
+    headers are used. `x-forwarded-for` is used only when it holds exactly one
+    valid address, because a chain would be ambiguous.
+    """
+    if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and _proxy_auth_ok(request):
+        for header in ("x-real-ip", "x-vercel-forwarded-for", "x-forwarded-for"):
+            parsed = _parse_forwarded_ip(request.headers.get(header))
+            if parsed:
+                return parsed
+    return get_remote_address(request)
+
+
 # Configure Rate Limiter (SlowAPI)
 def security_rate_limit_key(request: Request) -> str:
     """
@@ -106,7 +164,7 @@ def security_rate_limit_key(request: Request) -> str:
     Authenticated requests are isolated by their opaque server session plus source IP;
     anonymous requests remain IP-scoped so a new guest cookie cannot reset the limit.
     """
-    client_ip = get_remote_address(request)
+    client_ip = resolve_client_ip(request)
     session = request.cookies.get(settings.AUTH_COOKIE_NAME)
     if session:
         return "session:" + hashlib.sha256(
@@ -175,7 +233,7 @@ def security_daily_analysis_quota_key(request: Request) -> str:
                 detail="Could not validate credentials or session expired.",
             )
 
-    client_ip = get_remote_address(request)
+    client_ip = resolve_client_ip(request)
     return f"ip:{client_ip}"
 
 limiter = Limiter(
@@ -228,6 +286,117 @@ async def _read_limited_request_body(request: Request) -> bytes:
     body = b"".join(chunks)
     request._body = body
     return body
+
+# ---- Same-origin proxy authentication -------------------------------------
+#
+# When Vercel proxies /api/* to this service it injects a shared secret header
+# via a request-header transform. `set` semantics mean a client-supplied copy is
+# overwritten, so the header cannot be forged from the browser. Enabling
+# `SENTINEL_REQUIRE_PROXY_AUTH` makes the app accept requests only through that
+# proxy, so a direct call to the public Render hostname is refused.
+#
+# Only the health/readiness probes are exempt, because Render's own health check
+# reaches the service directly and cannot know the secret.
+
+PROXY_AUTH_HEADER = "x-sentinel-proxy-auth"
+
+# Paths Render's health check must reach without proxy credentials. Exact match
+# only: a prefix match would exempt /api/health/../auth/me style paths.
+DIRECT_HEALTH_EXEMPT_PATHS = frozenset({"/api/health", "/api/ready"})
+
+
+def _is_direct_health_exempt(request: Request) -> bool:
+    return (
+        request.method in {"GET", "HEAD"}
+        and request.url.path in DIRECT_HEALTH_EXEMPT_PATHS
+    )
+
+
+def _proxy_auth_ok(request: Request) -> bool:
+    """Constant-time check of the proxy shared secret."""
+    if not settings.SENTINEL_REQUIRE_PROXY_AUTH:
+        return True
+    expected = settings.SENTINEL_PROXY_SHARED_SECRET
+    # Defence in depth: config.py already refuses to start in this state.
+    if not expected:
+        return False
+    provided = request.headers.get(PROXY_AUTH_HEADER)
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def _origin_permitted(request: Request) -> bool:
+    """Defence-in-depth Origin/Referer check for unsafe browser requests.
+
+    Sits alongside the double-submit token; it does not replace it. A request is
+    permitted when its Origin (or, absent that, the Referer's origin) equals the
+    configured frontend origin.
+
+    No header at all is permitted: browsers always send Origin on cross-site
+    unsafe requests, so a header-less request is a non-browser client that cannot
+    be carrying a victim's cookies. Rejecting those would break legitimate
+    server-to-server and test clients without adding protection.
+    """
+    expected = settings.SENTINEL_FRONTEND_ORIGIN
+    if not expected:
+        return True
+
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return secret_safe_equal(origin.strip(), expected)
+
+    referer = request.headers.get("referer")
+    if referer:
+        try:
+            parsed = urlsplit(referer)
+        except ValueError:
+            return False
+        if not parsed.scheme or not parsed.netloc:
+            return False
+        return secret_safe_equal(f"{parsed.scheme}://{parsed.netloc}", expected)
+
+    return True
+
+
+def secret_safe_equal(left: str, right: str) -> bool:
+    """Constant-time string comparison that tolerates non-ASCII input."""
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+@app.middleware("http")
+async def proxy_auth_guard(request: Request, call_next):
+    """Reject requests that did not arrive through the Vercel proxy.
+
+    Registered before the CSRF and auth middleware so an unauthenticated direct
+    request never reaches route handlers, and so the ordering is visible: proxy
+    identity is established first.
+    """
+    if _is_direct_health_exempt(request) or _proxy_auth_ok(request):
+        return await call_next(request)
+
+    # Deliberately terse and identical for missing/wrong values, so the response
+    # cannot be used to probe the secret. The secret itself is never logged.
+    return JSONResponse(
+        status_code=status.HTTP_403_FORBIDDEN,
+        content={"detail": "Request did not originate from the application proxy."},
+    )
+
+
+@app.middleware("http")
+async def api_cache_control(request: Request, call_next):
+    """Mark every /api/* response as unshareable.
+
+    Authenticated JSON must never be stored by a shared cache. This applies to
+    error responses too: a 401 or a 500 is just as user-specific as a 200.
+    """
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["CDN-Cache-Control"] = "no-store"
+        response.headers["Vercel-CDN-Cache-Control"] = "no-store"
+    return response
+
 
 @app.middleware("http")
 async def request_size_guard(request: Request, call_next):
@@ -348,6 +517,13 @@ async def auth_context_middleware(request: Request, call_next):
 @app.middleware("http")
 async def csrf_protection(request: Request, call_next):
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        # Defence in depth, evaluated before the token so a cross-site attempt is
+        # rejected on origin alone. Neither check replaces the other.
+        if not _origin_permitted(request):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "CSRF validation failed."},
+            )
         cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME)
         header_token = request.headers.get("X-CSRF-Token")
         if not cookie_token or not header_token or not secrets.compare_digest(cookie_token, header_token):

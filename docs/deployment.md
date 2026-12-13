@@ -570,9 +570,169 @@ must stay `true`: `backend/app/config.py` refuses to start when `SameSite=None`
 is combined with `Secure=false`.
 
 Third-party cookie restrictions in some browsers can still drop these cookies and
-break authenticated flows. Serving both the frontend and the API from the same
-registrable domain (for example `app.example.com` + `api.example.com`) avoids the
-problem entirely. This is an infrastructure decision, not a code defect.
+break authenticated flows. Section 10.5 describes the same-origin proxy that
+removes the third-party problem; serving both from the same registrable domain
+(for example `app.example.com` + `api.example.com`) is the alternative.
+
+## 10.5 Same-origin API proxy (spike branch — NOT deployed)
+
+> **Status: code-only spike.** Nothing in this section has been deployed. The
+> live `Set-Cookie` propagation and browser-cookie behaviour through a Vercel
+> external rewrite remain **UNVERIFIED** until an authorized Preview deployment
+> is tested. See 10.5.7.
+
+### 10.5.1 Architecture
+
+The browser talks only to its own origin. Vercel proxies `/api/*` to Render
+server-side, so no backend hostname ever reaches JavaScript.
+
+```text
+Browser ──/api/*──> Vercel (same origin) ──authenticated rewrite──> Render ──> PostgreSQL
+```
+
+Consequences:
+
+| Property | Split-site (before) | Same-origin proxy (this spike) |
+| --- | --- | --- |
+| API cookie party | third-party | **first-party** |
+| `SameSite` | `none` (required) | **`lax`** |
+| CORS | required | not required |
+| `document.cookie` sees the CSRF token | **no** | **yes** |
+| Backend hostname in browser | yes | **never** |
+| SPA fallback vs API | n/a | rewrite order matters |
+
+### 10.5.2 Vercel configuration
+
+`frontend/vercel.json` is replaced by `frontend/vercel.mjs`, because two things
+need code: the CSP value and the request-header transform carrying the proxy
+secret. Vercel accepts only one configuration file.
+
+Two **server-side** variables are required. Neither is `VITE_*`, so neither can
+be inlined into the bundle:
+
+| Variable | Purpose |
+| --- | --- |
+| `SENTINEL_API_ORIGIN` | Backend origin the proxy forwards to |
+| `SENTINEL_PROXY_SHARED_SECRET` | Secret injected as `X-Sentinel-Proxy-Auth` |
+
+Importing `vercel.mjs` validates both and **throws** if either is missing or
+invalid, so a bad configuration fails the Vercel build rather than deploying a
+proxy pointed at the wrong place. Validation rejects non-HTTPS schemes,
+credentials, paths, queries, fragments, trailing slashes, placeholder text,
+reserved hostnames and non-public IP literals.
+
+Emitted route order is significant — Vercel applies the first match:
+
+1. `/api/:path*` → `SENTINEL_API_ORIGIN/api/:path*`, with a
+   `request.headers` transform setting `X-Sentinel-Proxy-Auth` to
+   `$SENTINEL_PROXY_SHARED_SECRET`. The transform uses `set`, so a
+   client-supplied copy of the header is **overwritten**, not appended.
+2. SPA fallback, anchored as `^((?!\/api(?:\/|$)).*)$` so `/api` and `/api/...`
+   never return the HTML shell.
+3. Global security headers (the original five, plus the CSP).
+4. `/api/*` no-store cache headers.
+
+A bare `/((?!api/).*)` fallback is **wrong** here: it is unanchored, so it
+matches the suffix of `/api/health` and would serve `index.html` for unmatched
+API requests. Tests assert the anchored shape.
+
+### 10.5.3 Client
+
+`frontend/src/context/csrfHeaders.js` centralises every API path and the
+double-submit header construction. All call sites use relative `/api/...` paths;
+`VITE_API_BASE_URL` is no longer read anywhere in `src/`.
+
+A deployment build **fails** if `VITE_API_BASE_URL` is set at all, via the
+`sameOriginOnly` Vite plugin. The PR #12 validator remains in place and its 40
+tests are unchanged; it is retained as the reference implementation for any
+future direct-origin deployment.
+
+### 10.5.4 Cache isolation
+
+Vercel began honouring upstream `cache-control` on external rewrites by default
+for projects created on or after 2026-04-06, so an API response can be stored on
+the CDN unless told otherwise. Three things are set:
+
+* `Cache-Control: private, no-store` on every `/api/*` response, including errors.
+* `CDN-Cache-Control` and `Vercel-CDN-Cache-Control: no-store`.
+* `x-vercel-enable-rewrite-caching: 0`, plus
+  `respectOriginCacheControl: false` on the rewrite itself.
+
+### 10.5.5 Backend proxy authentication
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `SENTINEL_REQUIRE_PROXY_AUTH` | `false` | Reject requests lacking the proxy secret |
+| `SENTINEL_PROXY_SHARED_SECRET` | — | Value compared with `hmac.compare_digest` |
+| `SENTINEL_FRONTEND_ORIGIN` | — | Exact origin required on unsafe requests |
+
+Fail-closed rules enforced at import time: enabling proxy auth without a secret
+is a startup error, and a secret shorter than 32 characters is a startup error.
+
+`GET`/`HEAD` on `/api/health` and `/api/ready` are exempt by **exact path match**,
+because Render's health check reaches the service directly and cannot know the
+secret. Everything else requires the secret when enabled.
+
+The middleware order places `proxy_auth_guard` before the CSRF, auth-context and
+route handlers, so an unauthenticated direct request never reaches a route
+handler. Response headers are attached by `api_cache_control`, which wraps the
+whole chain and therefore covers the 403 the guard itself returns.
+
+**Observed behaviour:** FastAPI registers the health routes for `GET` only, so
+`HEAD /api/health` returns `405` rather than `200`. The exemption logic itself
+does accept `HEAD`; the 405 comes from the route declaration and is unchanged
+from `main`.
+
+### 10.5.6 Client IP and rate limiting — UNRESOLVED RISK
+
+`security_rate_limit_key()` and `security_daily_analysis_quota_key()` derive
+from `request.client.host`. Behind any proxy that is the proxy's address, so
+every visitor shares one bucket. `render.yaml` does not set
+`--forwarded-allow-ips`, and there is no `ProxyHeadersMiddleware`, so today
+`client.host` is Render's edge peer.
+
+`resolve_client_ip()` was added as a **default-off** hook:
+
+* Default (`SENTINEL_TRUST_PROXY_CLIENT_IP` unset): returns
+  `get_remote_address(request)` exactly as before. No behaviour change.
+* Enabled **and** the request passed proxy authentication: uses `x-real-ip`,
+  then `x-vercel-forwarded-for`, then `x-forwarded-for`.
+* Enabled without the proxy credential: forwarded headers are ignored, so a
+  direct caller cannot spoof them.
+* Malformed, multi-valued (`a, b`) and `host:port` forms are rejected, falling
+  back to the TCP peer.
+* Enabling it without `SENTINEL_REQUIRE_PROXY_AUTH` is a startup error.
+
+**Why it is off:** Vercel documents that it overwrites `x-forwarded-for` for
+Functions, but the overwrite semantics for an **external rewrite** to a
+third-party origin are not documented and could not be verified without a
+deployment. Whether the header arrives as a single value, whether the client's
+own copy is replaced, and whether Render's edge appends a hop are all unknown.
+Enabling this without that evidence would risk either collapsing every user into
+one bucket or trusting an attacker-controlled value. **This must be resolved by
+measurement in an authorized Preview, not by inference.**
+
+### 10.5.7 What still requires an authorized Preview
+
+These cannot be verified by local tests and are **not** claimed to pass:
+
+1. `Set-Cookie` from Render surviving the Vercel rewrite to the browser.
+2. `sentinel_csrf` being stored against the Vercel Preview host and readable by
+   `document.cookie`.
+3. `sentinel_session` / `sentinel_guest` being `HttpOnly` in the browser.
+4. Full register → login → `/auth/me` → history read/delete → logout flow.
+5. Cross-site unsafe request rejection end to end.
+6. Direct Render access rejection with proxy auth enabled.
+7. Actual `x-forwarded-for` / `x-real-ip` values arriving at Render, and whether
+   spoofed copies survive (10.5.6).
+8. Real cache behaviour of `/api/*` responses at the CDN.
+9. `405` vs `200` for `HEAD` health probes from Render's checker.
+
+### 10.5.8 Local development
+
+`vite.config.ts` proxies `/api` to `SENTINEL_DEV_API_ORIGIN`, defaulting to
+`http://127.0.0.1:8000`. The variable is read with a `SENTINEL_DEV_` prefix, so
+`loadEnv` does not expose it and it cannot reach `import.meta.env`.
 
 ## 11. Production configuration matrix & release checklist
 

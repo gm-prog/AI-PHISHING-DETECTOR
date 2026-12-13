@@ -176,6 +176,38 @@ class Settings:
     AUTH_COOKIE_SECURE: bool = os.getenv("AUTH_COOKIE_SECURE", "false").lower() == "true"
     AUTH_COOKIE_SAMESITE: str = os.getenv("AUTH_COOKIE_SAMESITE", "lax").lower()
 
+    # ---- Same-origin API proxy authentication -----------------------------
+    # The browser never talks to this service directly once the Vercel proxy is
+    # in front of it. `SENTINEL_REQUIRE_PROXY_AUTH=1` makes the app accept only
+    # requests that carry the shared secret Vercel injects server-side, so a
+    # direct call to the public Render hostname is refused. It is opt-in and is
+    # intended to be enabled ONLY on the isolated Preview backend.
+    # Accepts the same truthy spellings as the frontend build guard
+    # (`SENTINEL_REQUIRE_API_BASE_URL=1`), so operators do not have to remember a
+    # different convention per service.
+    SENTINEL_REQUIRE_PROXY_AUTH: bool = (
+        os.getenv("SENTINEL_REQUIRE_PROXY_AUTH", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    SENTINEL_PROXY_SHARED_SECRET: str = os.getenv("SENTINEL_PROXY_SHARED_SECRET", "")
+
+    # Exact frontend origin permitted on unsafe requests (defence in depth on top
+    # of the double-submit CSRF token). Empty disables the check.
+    SENTINEL_FRONTEND_ORIGIN: str = os.getenv("SENTINEL_FRONTEND_ORIGIN", "").strip()
+
+    # ---- Client IP attribution behind the proxy ---------------------------
+    # DISABLED by default and must remain disabled until an authorized Preview
+    # proves how Vercel populates the forwarding headers for an external rewrite
+    # (see docs/deployment.md). `request.client.host` is the only source used
+    # while this is off, which is the pre-existing behaviour for every route.
+    #
+    # When enabled, forwarded values are honoured ONLY on requests that already
+    # passed proxy authentication, so a direct caller cannot spoof them.
+    SENTINEL_TRUST_PROXY_CLIENT_IP: bool = (
+        os.getenv("SENTINEL_TRUST_PROXY_CLIENT_IP", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+
     # Comma-separated list of trusted Authentication-Results authserv-id hostnames/domains
     TRUSTED_AUTHSERV_IDS: str = os.getenv("TRUSTED_AUTHSERV_IDS", "")
 
@@ -226,3 +258,32 @@ if settings.AUTH_COOKIE_SAMESITE not in {"lax", "strict", "none"}:
 
 if settings.AUTH_COOKIE_SAMESITE == "none" and not settings.AUTH_COOKIE_SECURE:
     raise RuntimeError("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE is none")
+
+# Proxy authentication must fail closed: enabling it without a secret would make
+# every request indistinguishable from an unauthenticated one.
+if settings.SENTINEL_REQUIRE_PROXY_AUTH and not settings.SENTINEL_PROXY_SHARED_SECRET.strip():
+    raise RuntimeError(
+        "SENTINEL_PROXY_SHARED_SECRET must be set when SENTINEL_REQUIRE_PROXY_AUTH is enabled."
+    )
+
+if settings.SENTINEL_PROXY_SHARED_SECRET and len(settings.SENTINEL_PROXY_SHARED_SECRET) < 32:
+    raise RuntimeError("SENTINEL_PROXY_SHARED_SECRET must be at least 32 characters.")
+
+if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and not settings.SENTINEL_REQUIRE_PROXY_AUTH:
+    raise RuntimeError(
+        "SENTINEL_TRUST_PROXY_CLIENT_IP requires SENTINEL_REQUIRE_PROXY_AUTH, because "
+        "forwarded client IPs are only trustworthy on requests proven to come through the proxy."
+    )
+
+if settings.SENTINEL_FRONTEND_ORIGIN:
+    _frontend = urlsplit(settings.SENTINEL_FRONTEND_ORIGIN)
+    if (
+        _frontend.scheme not in {"http", "https"}
+        or not _frontend.netloc
+        or _frontend.path not in {"", "/"}
+        or _frontend.query
+        or _frontend.fragment
+    ):
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must be a bare http(s) origin, e.g. https://app.example.com"
+        )

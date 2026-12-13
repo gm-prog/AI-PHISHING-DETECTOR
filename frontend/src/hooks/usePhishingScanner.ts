@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { usePhishingContext } from "../context/usePhishingContext";
 import { useAuth } from "../context/useAuth";
 import type { AnalysisResponse } from "../types";
+import { API_PATHS } from "../context/csrfHeaders.js";
 
 export interface ScanStep {
   label: string;
@@ -30,8 +31,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
   // Load history from backend whenever auth status changes
   const fetchHistory = useCallback(async () => {
     try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-      const res = await authFetch(`${API_BASE}/api/history`);
+      const res = await authFetch(API_PATHS.history);
       if (res.ok) {
         const data = await res.json();
         setHistory(data);
@@ -62,8 +62,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
     progressSteps(0);
 
     try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-      const response = await authFetch(`${API_BASE}/api/analyze`, {
+      const response = await authFetch(API_PATHS.analyze, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -102,8 +101,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
 
   const handleClearHistory = async () => {
     try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-      const res = await authFetch(`${API_BASE}/api/history`, { method: "DELETE" });
+      const res = await authFetch(API_PATHS.history, { method: "DELETE" });
       if (res.ok) {
         setHistory([]);
         addToast("Threat scan vault history cleared.", "info");
@@ -115,8 +113,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
 
   const handleDeleteSingle = async (id: string) => {
     try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-      const res = await authFetch(`${API_BASE}/api/history/${id}`, { method: "DELETE" });
+      const res = await authFetch(API_PATHS.historyItem(id), { method: "DELETE" });
       if (res.ok) {
         setHistory(history.filter(item => item.id !== id));
         addToast("Record deleted from vault.", "info");

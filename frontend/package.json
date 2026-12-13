@@ -8,8 +8,10 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test src/components/consentLifecycle.test.mjs scripts/validate-api-base-url.test.mjs",
-    "test:build-guard": "node --test scripts/validate-api-base-url.test.mjs"
+    "test": "node --test src/components/consentLifecycle.test.mjs src/context/csrfHeaders.test.mjs scripts/validate-api-base-url.test.mjs scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs",
+    "test:build-guard": "node --test scripts/validate-api-base-url.test.mjs",
+    "test:proxy": "node --test scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs",
+    "test:csrf": "node --test src/context/csrfHeaders.test.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.0",
@@ -24,6 +26,7 @@
     "@types/node": "^24.12.3",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
+    "@vercel/config": "0.16.0",
     "@vitejs/plugin-react": "^6.0.1",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -32,5 +35,8 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.75.0",
     "vite": "^8.4.2"
+  },
+  "overrides": {
+    "path-to-regexp": "6.3.0"
   }
 }

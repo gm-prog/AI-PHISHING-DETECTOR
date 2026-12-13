@@ -1,6 +1,7 @@
 import React, { useCallback, useState, useEffect } from "react";
 import { ShieldCheck, Settings, Wifi, WifiOff, Sparkles, User as UserIcon, LogOut, Cpu } from "lucide-react";
 import { useAuth } from "../context/useAuth";
+import { API_PATHS } from "../context/csrfHeaders.js";
 
 interface HeaderProps {
   onOpenSettings: () => void;
@@ -20,8 +21,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const checkHealth = useCallback(async () => {
     try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-      const res = await fetch(`${API_BASE}/api/health`, { credentials: "include" });
+      const res = await fetch(API_PATHS.health, { credentials: "include" });
       if (res.ok) {
         const data: { gemini_configured?: boolean } = await res.json();
         setBackendStatus("connected");
