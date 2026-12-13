@@ -439,8 +439,9 @@ that the artifact is **not deployable**.
 
 ```bash
 cd frontend
-npm test                 # includes scripts/validate-api-base-url.test.mjs
+npm test                 # includes the API-origin guard and CSP suites
 npm run test:build-guard # guard unit tests only
+npm run test:csp         # Content-Security-Policy tests only
 ```
 
 ### 10.3 Verifying the built bundle
@@ -461,6 +462,106 @@ grep -o "127\.0\.0\.1:8000" dist/assets/*.js
 The production API origin must be confirmed from the *deployed* artifact or from
 the hosting provider's production build variables — not guessed from a filename
 or a similar-looking domain.
+
+### 10.3.1 Content Security Policy (Vercel frontend)
+
+The frontend is served with a `Content-Security-Policy` **HTTP response header**,
+generated at build time by `frontend/vercel.mjs` from the same
+`VITE_API_BASE_URL` value Vite inlines into the bundle.
+
+**Delivery.** Vercel accepts only one configuration file, so `frontend/vercel.json`
+was migrated in full to `frontend/vercel.mjs` and deleted. The migration preserves
+the build command, the `vite` framework preset, the `dist` output directory, the
+SPA catch-all rewrite, and the five pre-existing security headers. The obsolete
+static `env` block (`"VITE_API_BASE_URL": "@vite_api_base_url"`) stays removed:
+that reference never resolved, and Project Settings is the source of truth for the
+variable. The policy is a header rather than a `<meta http-equiv>` tag because
+`frame-ancestors` is ignored in meta.
+
+**How the API origin is derived.** `frontend/scripts/content-security-policy.mjs`
+calls the existing `validateApiBaseUrl(value, { deployment: true })` — the same
+validator that gates the Vite build — and then re-parses the value with `URL` to
+obtain a canonical `origin`. Nothing is echoed from the raw string, so userinfo,
+paths, ports, queries and fragments cannot reach the directive. The origin appears
+verbatim in `connect-src`; no wildcard and no `https:` scheme source is ever
+emitted.
+
+**Full policy** (API origin substituted at build time):
+
+```
+default-src 'self';
+script-src 'self';
+script-src-attr 'none';
+script-src-elem 'self';
+style-src 'self' https://fonts.googleapis.com;
+style-src-attr 'unsafe-inline';
+font-src 'self' https://fonts.gstatic.com;
+img-src 'self' data: blob:;
+connect-src 'self' <VITE_API_BASE_URL origin>;
+object-src 'none';
+base-uri 'self';
+form-action 'self';
+frame-ancestors 'none';
+manifest-src 'self';
+worker-src 'self'
+```
+
+(serialised on one line, directives separated by `; `)
+
+**Every external origin allowed, and why.** There are exactly three, and each is
+justified by a real request the application makes:
+
+| Origin | Directive | Why it is needed |
+| --- | --- | --- |
+| the validated API origin | `connect-src` | every `fetch` to `/api/...` (health, auth, analyze, history) |
+| `https://fonts.googleapis.com` | `style-src` | the `<link rel="stylesheet">` in `index.html` |
+| `https://fonts.gstatic.com` | `font-src` | the font files that Google Fonts CSS points at |
+
+Nothing else is permitted. In particular `https:`, `*`, and
+`https://*.onrender.com` are **not** accepted. A provider-wide `*.onrender.com`
+allowance would let any Render-hosted service — including one an attacker
+controls — receive authenticated cross-origin requests, which defeats the purpose
+of `connect-src`. The exact origin is already available at build time, so there is
+no reason to widen it.
+
+**Why `style-src-attr 'unsafe-inline'` and not something weaker.** React and
+Framer Motion render inline `style={{...}}` attributes in `RiskGauge`,
+`ThreatRadar`, `Toast` and `GlassSurface`. Those are style *attributes*, so only
+`style-src-attr` is relaxed; `style-src` keeps `'unsafe-inline'` out, meaning an
+injected `<style>` block is still refused. `script-src`, `script-src-attr` and
+`script-src-elem` have **no** inline allowance, so inline event handlers and
+inline `<script>` are both blocked. `'unsafe-hashes'` is deliberately not used.
+
+**`img-src data: blob:`.** `data:` is required because `GlassSurface` builds an
+SVG displacement map as a data URL; `blob:` is required because the Markdown
+export downloads a generated `Blob`. Neither scheme is allowed in any other
+fetch directive.
+
+**Failure behaviour.** `vercel.mjs` validates on import. If
+`VITE_API_BASE_URL` is missing, plain HTTP, a placeholder, loopback, malformed, or
+otherwise not a public origin, **the import throws and the Vercel build stops**.
+There is no fallback policy: a CSP that degrades to something permissive on
+misconfiguration is worse than none, because it looks protective. The error text
+is the validator's own message, so the CSP cannot drift from the build guard.
+
+Note the two layers fail differently by design. The Vite plugin only escalates
+these problems when the build is a *deployment* build (`VERCEL=1` or
+`SENTINEL_REQUIRE_API_BASE_URL=1`), because local development legitimately uses
+`http://127.0.0.1:8000`. The Vercel configuration has no such mode: it always
+treats the origin as a deployment origin, so on Vercel every one of those values
+is fatal.
+
+**Configuration requirement.** `VITE_API_BASE_URL` must be set in Vercel for
+**every environment that deploys this frontend** — Production, Preview, and any
+custom environment — as a build-time variable (Project Settings → Environment
+Variables). It must be scheme + host only (`https://<backend-origin>`), with no
+path, trailing slash, query or fragment. Because the value is inlined into the
+bundle *and* written into the response header, changing it requires a redeploy.
+
+**Scope of this change.** The code task described here changes repository files
+only. It does **not** read, set, or alter any Vercel Project Settings, environment
+variable, domain, or deployment, and it performs no deployment of its own. Adding
+the variable and shipping the header remain operator actions.
 
 ### 10.4 Cross-origin session cookies
 
@@ -536,13 +637,19 @@ this section.
 5. **Frontend.** In Vercel Project Settings → Environment Variables, set
    `VITE_API_BASE_URL` for the Production environment to the origin from step 2
    (scheme + host only, no path or trailing slash). This is a build-time Vite
-   variable for a static bundle. The repository's `vercel.json` intentionally
+   variable for a static bundle. The repository's `vercel.mjs` intentionally
    does not duplicate it; Project Settings is the authoritative source. Trigger
-   a fresh production build after changing it.
+   a fresh production build after changing it. Every environment that deploys
+   the frontend (Production, Preview, custom) needs the value, because
+   `vercel.mjs` fails the build when it is absent.
 6. **Rebuild and redeploy the frontend** (the value is baked in at build time; a
    restart is not enough).
-7. **Verify the deployed bundle**: the artifact must contain the step-2 origin and
-   must not contain `your-render-backend-url` or `127.0.0.1:8000`.
+7. **Verify the deployed bundle and headers**: the artifact must contain the
+   step-2 origin and must not contain `your-render-backend-url` or
+   `127.0.0.1:8000`. Then confirm the response headers on the deployed URL:
+   `curl -sI https://<frontend>/ | grep -i content-security-policy` must show a
+   `connect-src` containing exactly the step-2 origin, and `frame-ancestors
+   'none'` must be present (10.3.1).
 8. **Smoke test in a browser**: `/api/health` badge shows connected, registration
    and login set the session cookie, and an authenticated history load works.
    These exercise the cross-origin cookie path that command-line requests do not.
