@@ -161,7 +161,7 @@ Two consequences shape this section (an earlier draft got both wrong):
      either way, which is the point of steps 4–5 ordering.
 5. **Now set the preview-only build (prevents later Production
    deployments in this project):** Project Settings → Build and
-   Deployment → Ignored Build Step → **“Only build pre-production”**
+   Deployment → Ignored Build Step → **“Only build preview”**
    (per current docs: a new build is issued when `VERCEL_ENV` is
    `preview`; the command runs in BUILDING state and exit 0 aborts the
    build as CANCELED). With the production branch still `main`, every
@@ -374,7 +374,7 @@ one this runbook relies on if Route A does not verifiably work:
 5. **Production guard re-check:** the Section 4 step 4 failed/canceled
    first-deployment record still exists (never deleted all deployments),
    no Production deployment in this project is Ready/serving a domain,
-   the ignored build step is still “Only build pre-production” with
+   the ignored build step is still “Only build preview” with
    production branch `main`, and `SENTINEL_*` variables still exist only
    in Preview scope. If the production branch of this staging project is
    ever changed, it must not be `main` pointing at production credentials
@@ -426,7 +426,7 @@ Run in order; do not skip the negative tests.
    production (different host/name in the dashboard); Vercel staging
    project shows the failed/canceled first-deployment record still
    present, no Ready Production deployment, ignored build step =
-   “Only build pre-production”; no production secret value was reused
+   “Only build preview”; no production secret value was reused
    (compare by fingerprint/length in your password manager, never by
    printing values into logs/tickets).
 
@@ -443,8 +443,8 @@ dumps into it.
   dashboard deploy or a Manual sync changes staging. The production
   Blueprint/service is a separate instance with its own settings — this
   change does not alter it.
-- **Vercel staging project:** Ignored Build Step = “Only build
-  pre-production” (`VERCEL_ENV=preview` only; Production builds are
+- **Vercel staging project:** Ignored Build Step = “Only build preview”
+  (`VERCEL_ENV=preview` only; Production builds are
   canceled before building); `SENTINEL_*` variables are Preview-scoped
   only, so a Production build that somehow ran would still fail closed
   during `vercel.mjs` validation. The project's first deployment was
@@ -563,8 +563,8 @@ dumps into it.
 - Vercel Deployment Protection and Protection Bypass for Automation:
   <https://vercel.com/docs/deployment-protection> ·
   <https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation>
-- Vercel Project settings — Ignored Build Step (“Only build
-  pre-production” = build when `VERCEL_ENV` is `preview`; exit 0 aborts
+- Vercel Project settings — Ignored Build Step (“Only build preview”
+  = build when `VERCEL_ENV` is `preview`; exit 0 aborts
   the build and marks the deployment CANCELED):
   <https://vercel.com/docs/project-configuration/project-settings>
 - Vercel generated URLs (stable Git branch URL, URL truncation) and
