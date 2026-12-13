@@ -62,6 +62,23 @@ export const PROXY_SECRET_ENV = "SENTINEL_PROXY_SHARED_SECRET";
 export const API_ORIGIN_ENV = "SENTINEL_API_ORIGIN";
 
 /**
+ * Build contract carried over verbatim from the superseded `vercel.json`.
+ *
+ * These three properties are top-level `VercelConfig` fields (confirmed against
+ * `@vercel/config@0.16.0` types: `buildCommand?: string | null`,
+ * `outputDirectory?: string | null`, `framework?: Framework`). They are stated
+ * explicitly rather than relying on project settings, because replacing
+ * `vercel.json` with `vercel.mjs` must not silently hand build control back to
+ * the dashboard: if the project's Build Command or Output Directory ever
+ * diverges, the deployment would fail in a way that is hard to diagnose.
+ */
+export const BUILD_CONTRACT = Object.freeze({
+  buildCommand: "npm run build",
+  outputDirectory: "dist",
+  framework: "vite",
+});
+
+/**
  * Headers that were already present in `vercel.json`, unchanged.
  *
  * They are applied to `/(.*)` exactly as before. `/api/*` responses additionally
@@ -208,7 +225,7 @@ export function buildVercelConfig(env = {}) {
   //    ("Route must define either `src` or `source`") and `getConfig()` offers
   //    no way to add one, so it is placed into the emitted table at the exact
   //    position it must occupy: after the header rules, before the rewrite.
-  return withFilesystemHandle(router.getConfig());
+  return withFilesystemHandle({ ...BUILD_CONTRACT, ...router.getConfig() });
 }
 
 /**
@@ -219,7 +236,7 @@ export function buildVercelConfig(env = {}) {
  * resolve to itself while an unmatched app route still falls through to
  * `index.html`.
  *
- * @param {{ routes?: Array<Record<string, unknown>> }} config
+ * @param {Record<string, unknown> & { routes?: Array<Record<string, unknown>> }} config
  */
 function withFilesystemHandle(config) {
   const routes = Array.isArray(config.routes) ? [...config.routes] : [];

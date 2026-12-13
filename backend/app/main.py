@@ -315,7 +315,22 @@ def _is_direct_health_exempt(request: Request) -> bool:
 
 
 def _proxy_auth_ok(request: Request) -> bool:
-    """Constant-time check of the proxy shared secret."""
+    """Constant-time check of the proxy shared secret.
+
+    The supplied header is attacker-controlled, so it is treated as opaque bytes:
+
+      * ASGI decodes header values as latin-1, so a raw non-ASCII byte arrives as
+        a `str` with code points >= 0x80. Comparing two `str` objects raises
+        `TypeError` (not a mismatch) when either side is non-ASCII, which would
+        surface as a 500 and let a caller distinguish "malformed" from "wrong".
+      * Both sides are therefore encoded to bytes and compared with
+        `hmac.compare_digest`, which handles arbitrary byte strings and stays
+        constant-time for equal-length inputs.
+
+    The expected side is additionally required to be printable ASCII (enforced
+    at startup in `config.py`, mirroring the frontend validator), so a
+    misconfigured secret fails the build rather than every request.
+    """
     if not settings.SENTINEL_REQUIRE_PROXY_AUTH:
         return True
     expected = settings.SENTINEL_PROXY_SHARED_SECRET
@@ -325,7 +340,16 @@ def _proxy_auth_ok(request: Request) -> bool:
     provided = request.headers.get(PROXY_AUTH_HEADER)
     if not provided:
         return False
-    return hmac.compare_digest(provided, expected)
+
+    try:
+        expected_bytes = expected.encode("ascii")
+        provided_bytes = provided.encode("latin-1", "strict")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        # A secret that is not ASCII, or a header that cannot be represented as
+        # bytes, is a malformed credential — indistinguishable from a mismatch.
+        return False
+
+    return hmac.compare_digest(provided_bytes, expected_bytes)
 
 
 def _origin_permitted(request: Request) -> bool:
@@ -346,19 +370,45 @@ def _origin_permitted(request: Request) -> bool:
 
     origin = request.headers.get("origin")
     if origin is not None:
-        return secret_safe_equal(origin.strip(), expected)
+        return _canonical_origin(origin) == expected
 
     referer = request.headers.get("referer")
     if referer:
-        try:
-            parsed = urlsplit(referer)
-        except ValueError:
-            return False
-        if not parsed.scheme or not parsed.netloc:
-            return False
-        return secret_safe_equal(f"{parsed.scheme}://{parsed.netloc}", expected)
+        return _canonical_origin(referer) == expected
 
     return True
+
+
+def _canonical_origin(url: str) -> str:
+    """Reduce a browser-supplied URL to `scheme://host[:port]`, or "" if unusable.
+
+    Browsers serialize `Origin` with a lowercase scheme and host and no trailing
+    slash, and `Referer` as a full URL. Anything that is not a well-formed
+    http(s) URL with an authority yields "", which never equals a configured
+    origin, so malformed input fails closed.
+
+    This does not loosen the comparison: the configured value is normalized by
+    the same rules at startup (see `config.normalize_frontend_origin`), and the
+    final equality check stays exact.
+    """
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return ""
+    if "@" in parsed.netloc:
+        return ""
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    if port is not None:
+        host = f"{host}:{port}"
+    return f"{parsed.scheme.lower()}://{host}"
 
 
 def secret_safe_equal(left: str, right: str) -> bool:
@@ -1312,6 +1362,44 @@ def clear_history(
 #     inside `add_security_headers` so the API no-store values are applied last
 #     and cannot be overwritten by the global header layer.
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Unhandled-exception contract.
+#
+# Starlette wraps the whole user middleware stack in `ServerErrorMiddleware`, so
+# an unhandled exception is turned into a 500 *outside* every layer above —
+# including `api_cache_control`. Without this handler that 500 carries no cache
+# directives, and Vercel's CDN could store it.
+#
+# A 500/Exception handler is the supported extension point: `ServerErrorMiddleware`
+# calls it to build the response, and then always re-raises so the server still
+# logs the error and test clients can still choose to see it. The response is
+# deliberately generic — no exception text, type or traceback — so nothing
+# internal is exposed.
+# ---------------------------------------------------------------------------
+SERVICE_UNAVAILABLE_DETAIL = "Internal server error."
+
+
+async def _unhandled_exception_response(request: Request, exc: Exception):
+    logger.error(
+        "event=unhandled_exception path=%s method=%s error_type=%s",
+        request.url.path,
+        request.method,
+        type(exc).__name__,
+    )
+    response = JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": SERVICE_UNAVAILABLE_DETAIL},
+    )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["CDN-Cache-Control"] = "no-store"
+        response.headers["Vercel-CDN-Cache-Control"] = "no-store"
+    return response
+
+
+app.add_exception_handler(Exception, _unhandled_exception_response)
+
+
 allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
 
 # Outermost first — the order a request traverses.

@@ -236,3 +236,34 @@ test("the upstream origin is server-side only and never a literal in the table",
   assert.ok(!serialised.includes("SENTINEL_PROXY_SHARED_SECRET="), "secret value must not be serialised");
   assert.ok(!/[A-Za-z0-9_-]{48,}/.test(serialised.replace(/"A{48}"/g, "")), "no long literal secrets");
 });
+
+// ---------------------------------------------------------------------------
+// Phase 1.2 Finding B — build contract preserved from the superseded vercel.json
+// ---------------------------------------------------------------------------
+
+test("build contract from the original vercel.json is preserved verbatim", () => {
+  // The original `vercel.json` pinned all three explicitly. Replacing it with a
+  // programmatic config must not silently hand build control back to the
+  // dashboard's Project Settings, or a deployment could build the wrong command
+  // or publish the wrong directory.
+  assert.equal(config.buildCommand, "npm run build");
+  assert.equal(config.outputDirectory, "dist");
+  assert.equal(config.framework, "vite");
+});
+
+test("build contract is exported so it can be asserted without a deployment", async () => {
+  const module = await import("../vercel.mjs");
+  assert.deepEqual(
+    { ...module.BUILD_CONTRACT },
+    { buildCommand: "npm run build", outputDirectory: "dist", framework: "vite" },
+  );
+});
+
+test("build contract survives alongside the route table", () => {
+  // Guards against a future refactor returning `router.getConfig()` directly and
+  // dropping the top-level properties.
+  assert.equal(config.routes.length, 5);
+  assert.equal(config.buildCommand, "npm run build");
+  assert.equal(config.outputDirectory, "dist");
+  assert.equal(config.framework, "vite");
+});

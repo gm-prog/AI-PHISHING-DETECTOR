@@ -269,21 +269,89 @@ if settings.SENTINEL_REQUIRE_PROXY_AUTH and not settings.SENTINEL_PROXY_SHARED_S
 if settings.SENTINEL_PROXY_SHARED_SECRET and len(settings.SENTINEL_PROXY_SHARED_SECRET) < 32:
     raise RuntimeError("SENTINEL_PROXY_SHARED_SECRET must be at least 32 characters.")
 
+# Mirrors `validateProxySecret()` in frontend/scripts/api-upstream-origin.mjs.
+# The secret is transmitted in an HTTP header, which cannot carry non-ASCII or
+# control characters, so a secret outside printable ASCII can never authenticate
+# a real proxy request. Rejecting it at startup turns a silent "every request is
+# rejected" into an actionable build/rollout failure.
+if settings.SENTINEL_PROXY_SHARED_SECRET and not all(
+    "\x21" <= character <= "\x7e" for character in settings.SENTINEL_PROXY_SHARED_SECRET
+):
+    raise RuntimeError(
+        "SENTINEL_PROXY_SHARED_SECRET must be printable ASCII without spaces. "
+        "Generate one with `openssl rand -hex 32`."
+    )
+
 if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and not settings.SENTINEL_REQUIRE_PROXY_AUTH:
     raise RuntimeError(
         "SENTINEL_TRUST_PROXY_CLIENT_IP requires SENTINEL_REQUIRE_PROXY_AUTH, because "
         "forwarded client IPs are only trustworthy on requests proven to come through the proxy."
     )
 
-if settings.SENTINEL_FRONTEND_ORIGIN:
-    _frontend = urlsplit(settings.SENTINEL_FRONTEND_ORIGIN)
-    if (
-        _frontend.scheme not in {"http", "https"}
-        or not _frontend.netloc
-        or _frontend.path not in {"", "/"}
-        or _frontend.query
-        or _frontend.fragment
-    ):
+def normalize_frontend_origin(raw_value: str) -> str:
+    """Return the canonical bare origin for `SENTINEL_FRONTEND_ORIGIN`.
+
+    Policy: accept exactly one optional trailing slash and normalize it away.
+
+    Browsers serialize `Origin` without a trailing slash, so an operator who sets
+    `https://app.example.com/` would otherwise configure a value that can never
+    match and every unsafe cross-origin-less request would be rejected. Rejecting
+    the slash outright would be safe but hostile; normalizing it keeps the
+    comparison exact while accepting the obvious intent.
+
+    Everything else that is not a bare origin is a hard startup error:
+    credentials, any path other than "" or "/", query strings, fragments,
+    non-http(s) schemes, and unparseable values. Host and scheme are lowercased
+    because both are case-insensitive and browsers always serialize them that
+    way; the *incoming* Origin is normalized identically before comparison, so
+    this does not loosen the check.
+    """
+    value = (raw_value or "").strip()
+    if not value:
+        return ""
+
+    try:
+        parsed = urlsplit(value)
+    except ValueError as error:
         raise RuntimeError(
-            "SENTINEL_FRONTEND_ORIGIN must be a bare http(s) origin, e.g. https://app.example.com"
+            "SENTINEL_FRONTEND_ORIGIN is not a parseable URL. "
+            "Use a bare http(s) origin, e.g. https://app.example.com"
+        ) from error
+
+    if parsed.scheme not in {"http", "https"}:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must use the http or https scheme, "
+            "e.g. https://app.example.com"
         )
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must not contain embedded credentials."
+        )
+    if not parsed.hostname:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must include a hostname, e.g. https://app.example.com"
+        )
+    if parsed.path not in {"", "/"}:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must not contain a path. "
+            "Use a bare origin, e.g. https://app.example.com"
+        )
+    if parsed.query or parsed.fragment:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN must not contain a query string or fragment."
+        )
+
+    # `hostname` strips brackets from IPv6 literals; re-add them so the
+    # reconstructed origin is a valid URL authority.
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    port = parsed.port
+    if port is not None:
+        host = f"{host}:{port}"
+    return f"{parsed.scheme.lower()}://{host.lower()}"
+
+
+settings.SENTINEL_FRONTEND_ORIGIN = normalize_frontend_origin(
+    settings.SENTINEL_FRONTEND_ORIGIN
+)

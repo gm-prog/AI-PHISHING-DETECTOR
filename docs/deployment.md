@@ -910,3 +910,102 @@ Impact is low: a documentation-range host does not resolve, so the failure is a
 build-configuration error rather than a security hole. Recorded as a **separate
 follow-up**, deliberately not fixed here to keep this remediation's scope to the
 two confirmed findings.
+
+### 10.7 Phase 1.2 — proxy edge cases and deployment contract
+
+Four independently reviewed findings. Local source verification only; nothing
+deployed or merged.
+
+#### 10.7.1 Proxy credential is now byte-compared
+
+`_proxy_auth_ok()` previously called `hmac.compare_digest(provided, expected)`
+on two `str` objects. ASGI decodes header values as **latin-1**, so a raw
+non-ASCII byte arrives as a `str` containing code points ≥ 0x80. Comparing two
+`str` objects in that case raises `TypeError` — not a mismatch — which surfaced
+as an HTTP 500. That let a caller distinguish "malformed header" from "wrong
+credential", and produced an error path that bypassed the normal rejection.
+
+Both sides are now encoded to bytes and compared with `hmac.compare_digest`,
+which accepts arbitrary byte strings and remains constant-time for equal-length
+inputs. A secret that cannot be encoded as ASCII, or a header that cannot be
+represented as bytes, returns `False` — indistinguishable from a mismatch.
+
+Startup validation now also requires `SENTINEL_PROXY_SHARED_SECRET` to be
+printable ASCII without whitespace, mirroring `validateProxySecret()` in the
+frontend. A header cannot carry non-ASCII bytes, so such a secret could never
+authenticate a real request; failing at startup turns a silent "everything is
+rejected" into an actionable error.
+
+#### 10.7.2 Build contract preserved
+
+The superseded `vercel.json` pinned `buildCommand`, `outputDirectory` and
+`framework`. The programmatic configuration initially omitted them, which would
+have handed build control back to the dashboard's Project Settings. They are now
+exported as `BUILD_CONTRACT` and merged into the emitted config:
+
+```js
+{ buildCommand: "npm run build", outputDirectory: "dist", framework: "vite" }
+```
+
+All three are top-level `VercelConfig` fields in `@vercel/config@0.16.0`
+(`buildCommand?: string | null`, `outputDirectory?: string | null`,
+`framework?: Framework`). `@vercel/config validate` reports them back, so the
+tooling accepts them rather than silently ignoring them.
+
+#### 10.7.3 `SENTINEL_FRONTEND_ORIGIN` configuration contract
+
+**Policy: normalize, do not reject.** Exactly one optional trailing slash is
+accepted and removed. Browsers never serialize a trailing slash in `Origin`, so
+an operator writing `https://app.example.com/` would otherwise configure a value
+that can never match and every unsafe request would fail the Origin check.
+
+Canonical form is always `scheme://host[:port]` with scheme and host lowercased.
+
+| Input | Result |
+| --- | --- |
+| `https://app.example.com` | `https://app.example.com` |
+| `https://app.example.com/` | `https://app.example.com` |
+| `https://App.Example.COM/` | `https://app.example.com` |
+| `https://app.example.com:8443` | `https://app.example.com:8443` |
+| `https://user:pw@app.example.com` | **startup error** (credentials) |
+| `https://app.example.com/path` | **startup error** (path) |
+| `https://app.example.com?q=1` | **startup error** (query) |
+| `https://app.example.com#f` | **startup error** (fragment) |
+| `ftp://app.example.com` | **startup error** (scheme) |
+| `app.example.com` | **startup error** (no scheme/host) |
+
+Incoming `Origin` and `Referer` values are reduced by the same rules
+(`_canonical_origin`) before an **exact** string comparison. Unparseable input
+yields `""`, which never matches, so malformed headers fail closed. The
+comparison is not loosened: both sides go through identical normalization.
+
+#### 10.7.4 Unhandled API 500 responses
+
+`Starlette.build_middleware_stack()` places `ServerErrorMiddleware` **outside**
+`user_middleware`, so an unhandled exception is converted to a 500 above every
+layer including `api_cache_control`. Measured before the fix: the served 500
+carried no `Cache-Control`, `CDN-Cache-Control` or `Vercel-CDN-Cache-Control`.
+
+The supported extension point is a 500/`Exception` handler: `ServerErrorMiddleware`
+calls it to build the response and **always re-raises** afterwards, so server-side
+logging and test-client propagation are unchanged. `_unhandled_exception_response`
+logs `event=unhandled_exception` with the path, method and exception *type* only
+(never the message or traceback), and returns a generic
+`{"detail": "Internal server error."}` with the no-store contract applied to
+`/api/*`.
+
+This closes the gap for the application boundary. It does **not** prove Vercel's
+CDN behaviour for external rewrites — see 10.7.5.
+
+#### 10.7.5 Still requiring Preview verification (unchanged)
+
+1. IPv6 documentation range `2001:db8::/32` is still accepted by
+   `validateApiUpstreamOrigin()`; recorded as a separate follow-up, not fixed.
+2. Real Vercel external-rewrite filesystem (`handle: "filesystem"`) and
+   header-transform behaviour.
+3. Upstream `Set-Cookie` propagation and the full browser auth flow.
+4. Forwarded client-IP trust — remains **disabled** until measured.
+
+A route-table simulation is not evidence of real CDN caching behaviour. The
+no-store contract must be observed on an authorized Preview before it can be
+claimed.
