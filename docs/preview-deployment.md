@@ -59,12 +59,13 @@ approving creation — prices and plan IDs are provider-controlled.
 | --- | --- | --- | --- |
 | Web service `ai-phishing-detector-backend-staging` | `0.5c-512mb` (cheapest paid web plan; paid is required for `preDeployCommand`) | 0.5 CPU / 512 MB | $7/month |
 | Postgres `ai-phishing-detector-db-staging` | `0.1c-256mb` (cheapest paid Postgres) | 0.1 CPU / 256 MB / 100 connections | $6/month |
-| Postgres storage | `diskSizeGB: 5` | billed at published $0.30/GB/month for provisioned expandable storage (up to $1.50/month at 5 GB if fully billed) | ≤ $1.50/month |
+| Postgres storage | `diskSizeGB: 5` | first 1 GB included; additional storage billed at published $0.30/GB/month (4 GB beyond the included 1 GB at 5 GB provisioned) | $1.20/month |
 | Render pipeline minutes (build + preDeploy) | — | included workspace allotment first; overage billed by Render | confirm in dashboard |
 
 **Verified compute subtotal: $13/month** before storage/pipeline overage.
-Plan budget: expect roughly $13–$14.50/month while staging exists; delete the
-Blueprint resources when testing is finished.
+Plan budget: $13 + $1.20 storage = roughly $14.20/month while staging exists,
+excluding pipeline overages; delete the Blueprint resources when testing is
+finished.
 
 Deliberately avoided: the Postgres `free` plan ($0) — free Render Postgres
 databases **expire 30 days after creation** (then a 14-day grace period, then
@@ -327,13 +328,18 @@ one this runbook relies on if Route A does not verifiably work:
      anything else and fails the build).
    - `SENTINEL_PROXY_SHARED_SECRET` = the same staging secret from Section 5.
    Add nothing to Production scope. Add no `VITE_*` variable.
-2. **Deployment Protection:** new projects default to Standard Protection +
-   Vercel Authentication, which protects Preview/generated URLs. Effects:
+2. **Deployment Protection:** new projects inherit their team's defaults, so
+   do not assume Standard Protection + Vercel Authentication was applied
+   automatically. Verify in Project Settings → Deployment Protection and
+   explicitly set **Standard Protection** with **Vercel Authentication**,
+   which protects Preview/generated URLs. Both Standard Protection and
+   Protection Bypass for Automation are available on the Hobby plan, so this
+   staging setup does not require a paid Vercel plan. Effects:
    - Manual browser testing works for logged-in authorized team members.
    - Automated/API tests from outside a logged-in session receive a
      protection challenge/401 instead of the app — they never reach the
      proxy, which looks like an app failure.
-   Recommended handling: keep Standard Protection on and create a
+   Recommended handling: with Standard Protection set as above, create a
    **Protection Bypass for Automation** secret (Project Settings →
    Deployment Protection) used only by your test harness / API client via
    the `x-vercel-protection-bypass` request **header** (prefer header over
