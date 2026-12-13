@@ -97,8 +97,19 @@ test("spreading the result would lose every header (documents the defect)", () =
  * Minimal `fetch` stand-in that records the init it was called with, so the
  * assertions run against the actual request construction rather than against
  * the helper in isolation.
+ *
+ * The callback is awaited *inside* the `try`. That matters: a synchronous
+ * `finally` around `return run(calls)` restores the real `fetch` as soon as the
+ * callback suspends at its first `await`, so any later `fetch` call inside the
+ * callback would silently escape the spy and hit the real network. Awaiting the
+ * callback keeps the spy installed for its whole duration and still restores the
+ * original in every path, including a rejected callback.
+ *
+ * @template T
+ * @param {(calls: Array<{ url: string, init: RequestInit }>) => Promise<T>} run
+ * @returns {Promise<T>}
  */
-function withFetchSpy(run) {
+async function withFetchSpy(run) {
   const original = globalThis.fetch;
   const calls = [];
   globalThis.fetch = (url, init) => {
@@ -106,7 +117,7 @@ function withFetchSpy(run) {
     return Promise.resolve(new Response("{}", { status: 200 }));
   };
   try {
-    return run(calls);
+    return await run(calls);
   } finally {
     globalThis.fetch = original;
   }
@@ -239,4 +250,61 @@ test("login and register pass the built init straight to fetch", async () => {
       `${endpoint} must pass buildAuthRequestInit(...) to fetch directly`,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 5. Harness contract — the spy must be uninstalled in every exit path
+// ---------------------------------------------------------------------------
+//
+// `withFetchSpy` awaits the callback inside its `try`. A synchronous `finally`
+// around `return run(calls)` restores the real `fetch` as soon as the callback
+// suspends at its first `await`, which would let later calls escape to the
+// network. These tests pin that behaviour so the harness cannot regress.
+
+test("global fetch is restored after a successful async callback", async () => {
+  const original = globalThis.fetch;
+  assert.equal(typeof original, "function");
+
+  const returned = await withFetchSpy(async (calls) => {
+    // Suspending here is what exposed the previous defect: with a synchronous
+    // finally the real fetch would already be back by this point.
+    await Promise.resolve();
+    assert.notEqual(globalThis.fetch, original, "spy must still be installed");
+    await fetch("https://api.invalid/api/auth/login", { method: "POST" });
+    assert.equal(calls.length, 1, "call recorded while the spy was installed");
+    return "callback-result";
+  });
+
+  assert.equal(returned, "callback-result", "the callback's value is propagated");
+  assert.equal(globalThis.fetch, original, "original fetch restored after success");
+});
+
+test("global fetch is restored after a failing async callback", async () => {
+  const original = globalThis.fetch;
+  const boom = new Error("callback failed");
+
+  await assert.rejects(
+    withFetchSpy(async () => {
+      await Promise.resolve();
+      assert.notEqual(globalThis.fetch, original, "spy must still be installed");
+      throw boom;
+    }),
+    /callback failed/,
+  );
+
+  assert.equal(globalThis.fetch, original, "original fetch restored after failure");
+});
+
+test("the spy stays installed across multiple awaits inside the callback", async () => {
+  const original = globalThis.fetch;
+
+  await withFetchSpy(async (calls) => {
+    await fetch("https://api.invalid/api/auth/login", { method: "POST" });
+    await new Promise((resolve) => setImmediate(resolve));
+    // A later tick must still be intercepted, not sent to the real network.
+    await fetch("https://api.invalid/api/auth/register", { method: "POST" });
+    assert.equal(calls.length, 2);
+  });
+
+  assert.equal(globalThis.fetch, original);
 });
