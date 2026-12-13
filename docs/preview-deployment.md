@@ -3,11 +3,19 @@
 Operator runbook for testing the same-origin Vercel → Render proxy against a
 fully isolated staging environment.
 
-> **Status of this document:** repository-only. Creating it changed no
-> provider settings, created no cloud resources, set no secrets, and triggered
-> no deployments. Every step below is executed manually by an authorized
-> operator in the Render and Vercel dashboards. Production (`render.yaml`,
-> the production Vercel project) is not modified by following this runbook.
+> **Status of this document:** repository-only. Creating this document (PR
+> #17) changed no provider settings, created no cloud resources, set no
+> secrets, and triggered no deployments. Every step below is executed manually
+> by an authorized operator in the Render and Vercel dashboards. Following the
+> runbook creates the separate staging resources and changes **at most one**
+> production-project setting: the production Vercel project's **Ignored Build
+> Step**, narrowed to cancel builds of the `staging` branch and the
+> placeholder name `sentinel-staging-production-placeholder` (no such
+> branch exists; Section 6 step
+> 3(b)). That setting changes no variable, domain, or deployment and does not
+> deploy anything to production. Production `render.yaml`, the production
+> Render service, and the production Vercel project's variables/domains are
+> not otherwise modified.
 
 ## 1. Architecture and isolation guarantees
 
@@ -32,6 +40,7 @@ them breaks the guarantee:
 | No automatic deploys | Two independent Render controls, both required: (1) service `autoDeployTrigger: 'off'` — no code deploys on commits to the service branch; (2) **Blueprint Auto Sync = No** (Blueprint Settings page in the dashboard, set before the initial sync) — no automatic application of Blueprint-file changes on pushes to the Blueprint's linked branch; infrastructure changes apply only via **Manual sync**. Neither substitutes for the other (Section 5). Render Blueprint previews: top-level `previews.generation: 'off'`. Vercel staging project: preview-only build (Section 4). |
 | Pinned branches | Render Blueprint **source** branch (branch Render reads `render.preview.yaml` from — dashboard setting at Blueprint creation) and the service **deployment** branch (`branch:` pin in `render.preview.yaml`) are different fields. Both are `main`: the proxy-aware code (PR #16) is merged to `main` and was verified to support this Blueprint before the pin was set, and this file lands on `main` with PR #17. The explicit pin means deployed code is a reviewed choice, not the omission default; changing either branch deliberately requires reviewing and re-verifying the other (Section 5). |
 | Preview-scoped Vercel vars | `SENTINEL_API_ORIGIN` and `SENTINEL_PROXY_SHARED_SECRET` exist **only** in the staging project's Preview scope. They are never added to the production Vercel project, and no production credential or backend origin is copied into the staging project. |
+| No staging build in the production Vercel project | Both Vercel projects integrate the same repository, so a GitHub push to `staging` is seen by both. The **production** project's custom Ignored Build Step cancels any new deployment whose `VERCEL_GIT_COMMIT_REF` is `staging` or `sentinel-staging-production-placeholder` (Section 6 step 3(b)), verified by settings read-back and by a CANCELED record whenever a new record is created; when Vercel deduplicates an already-deployed commit SHA, no new record is created and no build runs. Without the gate, a `staging`-only SHA would build an unintended Preview there with the production project's Preview-scoped variables. |
 | No public database ingress | The staging database `ipAllowList` is empty (private network only; service and database are both in `oregon`). Add an operator CIDR only deliberately. |
 | Forwarded IPs untrusted | `SENTINEL_TRUST_PROXY_CLIENT_IP=false` until a live Preview deployment proves how Vercel populates forwarding headers for an external rewrite. |
 
@@ -79,8 +88,18 @@ on them for a cost claim.
 ## 3. Prerequisites
 
 - Authorized access to the Render workspace and the Vercel team that owns
-  production (to create *separate* staging resources — never modify the
-  production projects/services).
+  production (to create *separate* staging resources — never modify
+  production variables, domains, deployments, services, or the Render
+  Blueprint). There is **exactly one narrow exception**: the production
+  Vercel project's **Ignored Build Step** must cancel builds whose
+  `VERCEL_GIT_COMMIT_REF` is `staging` or
+  `sentinel-staging-production-placeholder` (Section 6 step 3(b)); it
+  changes no variable, domain, or deployment. If that setting cannot be
+  made and read back, creating the `staging` branch is **BLOCKED** — do
+  not push it and hope to delete the resulting deployment afterward. The
+  no-push redeploy path (3(a)) remains available only once a Preview
+  deployment already exists; the Git-reference fallback (3(c)) still
+  needs the `staging` branch to exist, so it does not bypass this gate.
 - PR #17 merged, so Render and Vercel read `render.preview.yaml` and
   `frontend/vercel.mjs` from `main`. The proxy-aware code (PR #16) is on
   `main` and was verified against this Blueprint's contract
@@ -164,14 +183,29 @@ Two consequences shape this section (an earlier draft got both wrong):
      point too — but do not assume you beat the build; the procedure works
      either way, which is the point of steps 4–5 ordering.
 5. **Now make later deployments Preview-only (prevents Production
-   deployments in this project):** two settings, both required.
-   - **Production Branch → a never-deployed placeholder.** Project
-     Settings → Environments → Production → Branch Tracking: set the
-     production branch to a dedicated placeholder name that will never
-     carry staging deployments — `sentinel-staging-production-placeholder`
-     (enter that exact name; if the dashboard requires the branch to
-     exist, create that one empty branch, push no code to it, and never
-     deploy from it). Staging deployments originate **only** from a
+   deployments in this project):** two settings, both required. Do the
+   ignored build step first, so no branch you touch afterward can build a
+   Production deployment here.
+   - **Ignored Build Step → “Only build pre-production”.** Project
+     Settings → Build and Deployment → Ignored Build Step → **“Only build
+     pre-production”** (older label: “Only build preview”; current docs:
+     a new build is issued only when `VERCEL_ENV` is `preview`, and the
+     command runs in BUILDING state with exit 0 aborting the build as
+     CANCELED). Defence in depth: any deployment here that is nevertheless
+     classified Production is canceled before building. This project's
+     ignored step is **separate** from the production project's
+     `staging`-canceling step (Section 6 step 3(b)); neither substitutes
+     for the other.
+   - **Production Branch → a non-existent placeholder.** Project
+     Settings → Environments → Production → Branch Tracking: change the
+     branch name to `sentinel-staging-production-placeholder` and Save.
+     Keep that branch **non-existent**. The current docs describe changing
+     the branch name and saving, not picking an existing branch; a name
+     with no branch is exactly what makes it unbuildable, because no push
+     can ever target it. If your dashboard refuses to save a name whose
+     branch does not exist, **STOP/BLOCKED** — do not create the branch
+     just to satisfy the setting, because that would turn the placeholder
+     into a pushable branch. Staging deployments originate **only** from a
      dedicated `staging` branch (created once from a reviewed `main`
      commit — it does not exist in the repository today; see Section 6
      step 3). `staging` must be neither this project's placeholder
@@ -184,17 +218,10 @@ Two consequences shape this section (an earlier draft got both wrong):
      production branch, which must read back as `main` — gate in
      Section 6 step 3), so it would deploy production
      even though it would classify as Preview in *this* project. With
-     the placeholder in place, pushes to the `staging` branch in *this*
+     the placeholder saved, pushes to the `staging` branch in *this*
      project produce Preview deployments (`VERCEL_ENV=preview`) using
-     Preview-scoped variables, and the placeholder branch (if it
-     exists) is the only name that could ever produce a Production
-     deployment here.
-   - **Ignored Build Step → “Only build preview”.** Project Settings →
-     Build and Deployment → Ignored Build Step → **“Only build preview”**
-     (per current docs: a new build is issued when `VERCEL_ENV` is
-     `preview`; the command runs in BUILDING state and exit 0 aborts the
-     build as CANCELED). Defence in depth: any deployment here that is
-     nevertheless classified Production is canceled before building.
+     Preview-scoped variables, and no branch exists that could produce a
+     Production deployment here.
    Rationale: the absence of deployment jobs in GitHub Actions
    (`.github/workflows/security.yml` only runs tests/audits on push/PR to
    `main`) does **not** disable Vercel's own Git-integration deployments —
@@ -269,8 +296,12 @@ one this runbook relies on if Route A does not verifiably work:
   first Preview deployment record in the staging project from the
   dedicated `staging` branch with no `SENTINEL_*` variables set,
   staging-only as defined in Section 6 step 3 — **never by pushing to
-  `main`**, which would deploy production. It fails closed in
-  `vercel.mjs` validation,
+  `main`**, which would deploy production. Use step 3(b) with its
+  production-project gate; if that push produces no deployment
+  automatically — a normal outcome when Vercel already deployed that
+  commit SHA (SHA deduplication) — use the step 3(c) Git-reference
+  fallback. The deployment
+  fails closed in `vercel.mjs` validation,
   but it *is* a Preview deployment record. **Only if** the dashboard
   (Deployments/Overview or the deployment page) verifiably displays a
   copyable Git branch URL for that deployment, copy it exactly as
@@ -416,13 +447,38 @@ one this runbook relies on if Route A does not verifiably work:
    `staging` branch (only if (a) is unavailable).** One-time setup,
    gated — all read-backs must pass first, else **STOP/BLOCKED** (do
    not fall back to pushing `main`):
-   - Production Vercel project (read-only check, change nothing):
-     Production Branch reads back as `main`. If it reads back as
-     `staging`, any other value, or cannot be read: **BLOCKED** — a
-     `staging` push could then classify as Production somewhere.
+   - Production Vercel project: Production Branch reads back as `main`.
+     If it reads back as `staging`, any other value, or cannot be read:
+     **BLOCKED** — a `staging` push could then classify as Production
+     somewhere.
+   - Production Vercel project → Settings → Build and Deployment →
+     Ignored Build Step: make the `staging` branch **and** the
+     placeholder name (`sentinel-staging-production-placeholder`, which
+     should never exist) unbuildable **there** before creating `staging`
+     or any such branch. This is the only production-project setting
+     this runbook may change. Read the current value first:
+     - **Automatic:** set the command to
+       `if [ "$VERCEL_GIT_COMMIT_REF" = "staging" ] || [ "$VERCEL_GIT_COMMIT_REF" = "sentinel-staging-production-placeholder" ]; then exit 0; else exit 1; fi`.
+     - **Only build production:** change nothing — it already cancels
+       every Preview build, and both names are Preview branches in this
+       project. Just read the setting back.
+     - **Only build pre-production** (older label “Only build preview”):
+       set the command to
+       `if [ "$VERCEL_GIT_COMMIT_REF" = "staging" ] || [ "$VERCEL_GIT_COMMIT_REF" = "sentinel-staging-production-placeholder" ] || [ "$VERCEL_ENV" != "preview" ]; then exit 0; else exit 1; fi`.
+     - **Don't build anything:** change nothing — it already cancels
+       every deployment, including both names; preserve that behavior.
+     - **Already cancels both names:** change nothing.
+     - **Any other value:** compose a command that cancels both names
+       and preserves the current behavior for every other ref; if that
+       cannot be done confidently, **BLOCKED**.
+     Exit 0 cancels the deployment as CANCELED; exit 1 lets it build.
+     The command runs in BUILDING state and can read build-time system
+     variables such as `VERCEL_GIT_COMMIT_REF` and `VERCEL_ENV`. Save,
+     re-open the setting, and read back the exact value (custom command or
+     preset). Never use a bare `exit 0`, and never cancel `main`.
    - Staging Vercel project: production branch is still the
-     never-deployed placeholder (≠ `staging`), ignored build step is
-     still “Only build preview”, and the failed/canceled
+     non-existent placeholder (≠ `staging`), ignored build step is
+     still “Only build pre-production”, and the failed/canceled
      first-deployment record from Section 4 step 4 still exists (else
      the next deployment would again be first/Production).
    - No `staging` branch exists in the repository today (verified at
@@ -434,24 +490,86 @@ one this runbook relies on if Route A does not verifiably work:
      only the default branch; staging Render deploys are manual-only)
      and cannot create a Production deployment in either Vercel
      project (`staging` ≠ `main` in production project per gate above;
-     ≠ placeholder here). Disclosed side effect: because both Vercel
-     projects integrate the same repository, the production project
-     may also create a **Preview** (never Production) deployment for
-     the `staging` push, using its own Preview-scoped variables; its
-     production deployment/domain must be verified unchanged in step 5
-     before proceeding. In the staging project this creates the first
-     Preview deployment record (which Route A in Section 5 relied on).
+     ≠ placeholder here).
+   - Immediately after the push, verify the **production** project's
+     Deployments tab. Vercel deduplicates by commit SHA within a project,
+     so there are two acceptable outcomes:
+     - a new record for the `staging` branch that is **CANCELED by the
+       ignored build step** (no app build log, no Ready URL); or
+     - **no new record at all**, because that SHA was already deployed in
+       this project (for example, the same commit is already the
+       production deployment). In that case no new build ran; confirm the
+       existing deployment was not rebuilt and production still serves the
+       same deployment.
+
+     In both cases the production deployment/domain must be unchanged.
+     If a record for the placeholder name exists (it should not), it must
+     be CANCELED as well. A canceled record counts toward deployment
+     quotas and runs the ignore-step command, but it does not run the
+     app build and never serves the app. If a new `staging` record built,
+     is Ready, or serves traffic: **STOP/BLOCKED** — the production guard
+     failed. Do not proceed, and do not “clean up” by deleting deployments
+     in the staging project.
+   - In the staging project, confirm the push created the first **new**
+     Preview deployment record (which Route A in Section 5 relies on). No
+     new record is a known Vercel outcome when the commit SHA was already
+     deployed in this project (SHA deduplication); that is the expected
+     reason to use (c) below. If it did **not** appear automatically, use
+     (c) below.
+
+   **c. Create the deployment from the Git reference (reliable fallback
+   when (b) does not create the first Preview automatically).** In the
+   **staging** project only: Deployments → **Create Deployment** →
+   **Branch-Based Deployment** → enter the full branch name `staging`
+   (not a constructed URL) → **Create Deployment**. If Vercel prompts to
+   choose a branch configuration because the same commit also exists on
+   `main`, choose `staging` so the deployment uses the staging branch's
+   Preview configuration and branch URL. This is Vercel's
+   documented path for deploying a Git reference when automatic
+   deployments are interrupted or unavailable. Because it targets only
+   the staging project, it creates no deployment in the production
+   project; because it is a Git-source deployment, the Git branch URL
+   should be generated — verify it is displayed (Section 6 step 4), and
+   if it is not, **BLOCKED**. Apply the same gates as (b): production
+   branch is still the non-existent placeholder, the Section 4 step 4
+   first-deployment record still exists, and the production project shows
+   either a CANCELED `staging`/placeholder record or no new record for
+   that SHA. When this
+   is used here in Section 6 (after the Preview variables exist), confirm
+   the result is **Preview**, passes `vercel.mjs` validation, and is
+   **Ready**. When it is used from the Route A bootstrap (before those
+   variables exist), the build is expected to fail validation; there only
+   the Preview classification (and a displayed branch URL) matters.
+   **Do not use `vercel deploy`/CLI for
+   this bootstrap:** CLI deployments are not Git-provider deployments,
+   so they produce only a unique `<project>-<hash>-<scope>` URL, not the
+   stable Git branch URL needed for `STAGING_FRONTEND_ORIGIN` (a custom
+   domain would be required, which is out of scope here). If Create
+   Deployment instead returns the existing failed/first record (SHA
+   deduplication) or otherwise fails, **BLOCKED** — do not construct the
+   URL, do not widen origins, and do not proceed on a CLI-only deployment.
+
+   For the Section 6 use of (c) (variables present), confirm **all** of:
+   the deployment's environment is **Preview** (not Production), the
+   build passes `vercel.mjs` validation, and the deployment **succeeds**
+   (Ready). A failed build in the Route A bootstrap reveals nothing
+   reliably — see Section 4.
+
    Subsequent staging code updates likewise move only the `staging`
    branch to a reviewed `main` commit
-   (`git push origin <reviewed-main-commit>:refs/heads/staging`);
-   each such push creates a *new* Preview deployment in the staging
-   project — it is not a redeploy, and after the first Preview exists
-   path (a) remains available whenever a no-push rebuild is wanted.
+   (`git push origin <reviewed-main-commit>:refs/heads/staging`).
+   That is a fast-forward move while the target descends from the
+   current `staging` commit; each push to a commit SHA not already
+   deployed in the staging project creates a *new* Preview deployment
+   (not a redeploy) — if the SHA was already deployed there, expect no
+   new record and use (c). After the first Preview exists (a) remains
+   available for a no-push rebuild.
+   Verify the production project's `staging` record (and any placeholder
+   record) is CANCELED or absent because of SHA deduplication, and never
+   Ready/serving, each time. Only a deliberate backward move is
+   non-fast-forward — use the lease form in the Section 7 rollback, never a
+   plain `--force`.
 
-   Confirm **all** of: the deployment's environment is **Preview** (not
-   Production), the build now passes `vercel.mjs` validation, and the
-   deployment **succeeds** (Ready). A failed build reveals nothing
-   reliably — see Section 4.
 4. **Obtain/replace `STAGING_FRONTEND_ORIGIN` (Route B completion; skip
    the replacement if Route A already supplied the exact value):** from
    the successful Preview deployment's Overview/Deployments views, copy
@@ -470,20 +588,25 @@ one this runbook relies on if Route A does not verifiably work:
 5. **Production guard re-check:** the Section 4 step 4 failed/canceled
    first-deployment record still exists (never deleted all deployments),
    no Production deployment in this project is Ready/serving a domain,
-   the ignored build step is still “Only build preview”, the production
-   branch is still the never-deployed placeholder (not `main`), and
-   `SENTINEL_*` variables still exist only in Preview scope. Never set
+   the ignored build step is still “Only build pre-production”, the
+   production branch is still the non-existent placeholder (not `main`),
+   and `SENTINEL_*` variables still exist only in Preview scope. Never set
    this project's production branch back to `main` or add production
-   credentials to it — with the placeholder branch, the preview-only
+   credentials to it — with the placeholder name, the preview-only
    build step, and Preview-scoped variables, a Production deployment
    here cannot succeed; keep it that way. Also confirm production itself
-   is unchanged by the staging trigger: production Render and Vercel
-   show no new deployment from this sequence (if step 3(b) created a
-   Preview deployment in the production Vercel project, it is
-   Preview-classified only and the production deployment/domain are
-   unchanged — **STOP** if anything Production-classified or serving a
-   production domain appeared), and the `staging` branch is still not
-   any project's production branch.
+   is unchanged by the staging trigger: production Render and the
+   production Vercel project's production deployment/domain show no new
+   deployment from this sequence. In the **production** Vercel project,
+   any `staging`/placeholder record must be **CANCELED by its ignored
+   build step**, or absent because Vercel deduplicated an already-deployed
+   SHA (no new build); no such record may be Ready or serve traffic. A
+   built/Ready preview there means the guard failed — **STOP/BLOCKED**,
+   do not delete deployments to hide it. Re-read the production project's
+   Ignored Build Step and confirm it is still the same value you read back
+   in step 3(b) and still cancels both names, confirm the `staging` branch
+   is still not any project's production branch, and confirm no `staging`
+   or placeholder deployment in the production project has a Ready URL.
 
 ## 7. Verification sequence (all must pass before calling staging usable)
 
@@ -530,26 +653,75 @@ Run in order; do not skip the negative tests.
    production (different host/name in the dashboard); Vercel staging
    project shows the failed/canceled first-deployment record still
    present, no Ready Production deployment, ignored build step =
-   “Only build preview”; no production secret value was reused
+   “Only build pre-production”; the production Vercel project's Ignored
+   Build Step still cancels both names (same value read back in Section 6
+   step 3(b)) and any `staging`/placeholder record is CANCELED or absent
+   (SHA deduplication), with no Ready URL; no
+   production secret value was reused
    (compare by fingerprint/length in your password manager, never by
    printing values into logs/tickets).
 
-Rollback = redeploy the previous staging build manually in Render/Vercel
-(add no auto-deploy): in Render, manually deploy the previous commit/build
-of the pinned `main` service branch (dashboard deploy for a specific
-commit, or revert-and-deploy); in Vercel, redeploy the previous
-**existing** Preview deployment in the staging project (Section 6
-step 3(a) — redeploy keeps the Preview environment), or move only the
-`staging` branch back to the previous reviewed commit
-(`git push origin <previous-commit>:refs/heads/staging`) so a new
-Preview deployment is created from it. **Never push a revert to `main`
-to roll staging back** — that deploys production (Section 6 step 3).
-Then re-run the health, direct-rejection, and browser checks above, and
-confirm the Git branch URL again serves the rolled-back build before
-trusting it. Staging data is disposable: never restore production dumps
-into it.
+Rollback returns staging to the previous reviewed build without touching
+`main`:
 
-## 8. Preventing / restricting Production deployments (summary)
+- **Render:** on the staging service's **Deploys** page, select the previous
+  successful deploy and choose **Rollback** (Render reuses that deploy's
+  build artifact; it does not rebuild). If the target is outside the
+  workspace's retained builds, use **Manual Deploy → Deploy a specific
+  commit** with the known-good SHA instead. Staging already has
+  `autoDeployTrigger: 'off'`, so no push can silently undo the rollback
+  (the dashboard Rollback also disables auto-deploys as a safeguard).
+  Rollback reuses the target deploy's environment variables, so a target
+  from before a secret/origin change brings those old values back — re-check
+  `ALLOWED_ORIGINS`, `SENTINEL_FRONTEND_ORIGIN`, and the proxy secret after
+  rolling back (rotate the secret if the old value must not be reused). A
+  rollback does **not** reverse database migrations — keep migrations
+  backward-compatible, and remember staging data is disposable (never
+  restore production dumps into it).
+- **Vercel, preferred:** redeploy the previous **existing** Preview
+  deployment in the staging project (Section 6 step 3(a) — a redeploy keeps
+  the Preview environment and needs no branch move).
+- **Vercel, branch move:** if the `staging` branch itself must move back,
+  `git push origin <previous-commit>:refs/heads/staging` is a
+  **non-fast-forward** update once `staging` has advanced, and Git rejects
+  it by default. Use a lease with the exact expected value:
+
+  ```bash
+  git fetch origin
+  expected="$(git rev-parse --verify refs/remotes/origin/staging)"
+  git push --force-with-lease=refs/heads/staging:"$expected" \
+    origin <previous-commit>:refs/heads/staging
+  ```
+
+  The explicit expected value makes the push fail if `origin/staging`
+  changed after the fetch, so a concurrent update is never clobbered. If it
+  is rejected, re-fetch, compare, and decide again — never retry with a
+  plain `--force`. If branch protection blocks force pushes, use the
+  redeploy path above or **STOP**; do not disable protection. On PowerShell,
+  run these commands separately (PowerShell does not use `\` for line
+  continuation) and substitute the SHA printed by `git rev-parse` for
+  `$expected`. This is the **only** intentional non-fast-forward update in
+  this runbook; normal forward updates (Section 6 step 3(b): `staging` → a
+  later reviewed `main` commit) remain fast-forward while `main` history is
+  not rewritten, and use the plain refspec. If `main` is ever force-pushed
+  or rebased, treat every `staging` update as potentially non-fast-forward
+  and stop to re-plan rather than forcing. Do **not** use a revert commit
+  on `staging` as the rollback
+  mechanism unless the team accepts that `staging` will then diverge from
+  `main` and every later forward update also becomes non-fast-forward.
+- **Never push a revert or force-push to `main`** to roll staging back —
+  `main` is the production trigger (Section 6 step 3).
+
+After either path, re-run the health, direct-rejection, and browser checks
+above, and confirm the Git branch URL again serves the rolled-back build. A
+`staging` force-push may create a new Preview deployment or none at all —
+the target SHA was already deployed in the staging project, so SHA
+deduplication can apply. Do not assume the branch URL moved; if it did not,
+use the redeploy path. On the production side, verify the push produced
+either a CANCELED `staging` record or no new record, and that production is
+unchanged (Section 6 step 3(b)).
+
+## 8. Preventing unintended Preview / Production deployments (summary)
 
 - **Render:** staging service has `autoDeployTrigger: 'off'` (no code
   deploys on commits) **and** the Blueprint's Auto Sync is set to No
@@ -558,11 +730,11 @@ into it.
   dashboard deploy or a Manual sync changes staging. The production
   Blueprint/service is a separate instance with its own settings — this
   change does not alter it.
-- **Vercel staging project:** Production Branch = the never-deployed
-  placeholder (Section 4 step 5), so deployments from the dedicated
+- **Vercel staging project:** Production Branch = the non-existent
+  placeholder name (Section 4 step 5), so deployments from the dedicated
   `staging` branch classify as Preview deployments here (pushes to
   `main` are never used as a staging trigger — they deploy production,
-  Section 6 step 3); Ignored Build Step = “Only build preview”
+  Section 6 step 3); Ignored Build Step = “Only build pre-production”
   (`VERCEL_ENV=preview` only; any Production-classified build is
   canceled before building); `SENTINEL_*` variables are Preview-scoped
   only, so a Production build that somehow ran would still fail closed
@@ -571,7 +743,24 @@ into it.
   that must never be deleted en masse (deleting all deployments resets
   first-deployment status). Deployments in this project can never reach
   the real production project, which is a different Vercel project with
-  its own variables/domains.
+  its own variables/domains. Vercel deduplicates deployments by commit
+  SHA, so a branch push at an already-deployed SHA may create no new
+  Preview at all; that is the expected reason to use the dashboard
+  Git-reference fallback (Section 6 step 3(c)), not a CLI-only
+  deployment.
+- **Vercel production project (guard):** its **custom Ignored Build Step**
+  cancels any deployment whose `VERCEL_GIT_COMMIT_REF` is `staging` or
+  the placeholder name (Section 6 step 3(b)), so the shared-repository
+  `staging` push cannot build or serve a Preview deployment there with
+  the production project's Preview-scoped variables. Verify the command
+  by read-back, then verify after each push that a new `staging` record
+  is CANCELED or that no new record was created because the SHA was
+  already deployed there (deduplication — no new build either way). A
+  built or Ready `staging` record means the guard failed — STOP. This is
+  a provider-side setting and can be edited or reset, so re-verify it
+  before every `staging` branch push. Canceled builds still count toward
+  deployment quotas (they run the ignore-step command), but they never
+  run the app build and never serve the app.
 - **GitHub Actions is not a deploy control:** the repo workflow runs tests
   and audits only (no deployment jobs). That absence does not stop
   provider-side Git integrations — the dashboard controls above are the
@@ -587,9 +776,21 @@ into it.
       (Section 5).
 - [ ] Create the separate Vercel staging project; set root `frontend/`;
       let the first (Production) deployment fail/cancel and **keep its
-      record** (never delete all deployments); then set the production
-      branch to the never-deployed placeholder and the preview-only
-      ignored build step (Section 4 step 5).
+      record** (never delete all deployments); then set the preview-only
+      ignored build step and the non-existent placeholder production
+      branch (Section 4 step 5).
+- [ ] Production Vercel project: read and, if needed, set the custom
+      Ignored Build Step that cancels `VERCEL_GIT_COMMIT_REF = staging`
+      or `sentinel-staging-production-placeholder` while preserving the
+      previous behavior for every other ref; read it back, then verify
+      the first `staging` push is CANCELED there (or creates no record
+      because that SHA was already deployed) before proceeding (Section 6
+      step 3(b) — **BLOCKED** if it cannot be set or verified).
+- [ ] If the `staging` push does not create the first Preview
+      automatically — a normal outcome when Vercel already deployed that
+      commit SHA — use the staging project's **Create Deployment →
+      Branch-Based Deployment → `staging`** fallback; do not substitute a
+      CLI-only deployment (Section 6 step 3(c)).
 - [ ] Generate and vault the staging-only proxy secret; enter it in both
       providers.
 - [ ] Copy the exact Git branch URL from Vercel's first **successful**
@@ -608,11 +809,13 @@ into it.
       reviewed change, Manual-sync the Blueprint (Auto Sync still No),
       re-verify the target branch carries the proxy-aware code, and
       repeat Section 7. The Vercel staging project's production branch
-      stays the never-deployed placeholder, the production Vercel
+      stays the non-existent placeholder, the production Vercel
       project's production branch stays `main` (≠ `staging`, read-back
       gate in Section 6 step 3(b)), and staging deployments originate
-      only from the dedicated `staging` branch or a redeploy of an
-      existing staging Preview — never from a push to `main`.
+      only from the dedicated `staging` branch, its dashboard
+      Git-reference fallback, or a redeploy of an existing staging
+      Preview — never from a push to `main`. Rollback moves the branch
+      only with `--force-with-lease` (Section 7); never force `main`.
 - [ ] Decide a teardown date; delete staging resources (Blueprint, database,
       Vercel project) when testing ends — costs run while they exist.
 - [ ] Optional, only if wanted: a dedicated staging subdomain assigned to
@@ -637,7 +840,10 @@ into it.
    **not** confirm that a failed/canceled deployment publishes a copyable
    branch URL — hence Route A is verify-or-BLOCKED and Route B (copy from
    the first successful Preview deployment) is the relied-upon path
-   (Sections 4–6). Also verify after the second deployment on the branch
+   (Sections 4–6). If the first Preview is not created automatically, use
+   the dashboard Git-reference fallback (Section 6 step 3(c)); a CLI
+   deployment does not generate the stable Git branch URL. Also verify
+   after the second deployment on the branch
    that the URL is unchanged and serves the latest build; if Vercel shows
    a different alias, update the two Render origin variables (redeploy
    required) — never widen `ALLOWED_ORIGINS` to compensate, and never
@@ -667,6 +873,16 @@ into it.
    characters with no spaces, and be distinct from production. A mismatch
    surfaces as 403s through the proxy while direct health checks still
    pass — diagnose there first.
+9. **The production-project guard is a provider-side setting, not a code
+   guarantee.** The production Vercel project's custom Ignored Build Step
+   (Section 6 step 3(b)) is the only thing stopping a `staging` (or
+   placeholder-name) push from building a Preview there. Any project admin
+   can edit or reset it, and Vercel still creates a CANCELED record (which
+   counts toward deployment quotas, though it runs no app build) — or no
+   record at all when it deduplicates an already-deployed SHA. Re-read the
+   setting before every `staging` push and verify the outcome; if it cannot
+   be set and read back, the branch path is **BLOCKED**. Never infer
+   isolation from the fact that a push "should" be ignored.
 
 ## Sources
 
@@ -684,13 +900,30 @@ into it.
   <https://render.com/docs/free>
 - Render pre-deploy command availability (paid services):
   <https://render.com/docs/deploys>
+- Render rollbacks (dashboard Rollback reuses a previous deploy's build
+  artifact; `autoDeployTrigger: 'off'` still prevents push-triggered
+  redeploys; migrations are not rolled back):
+  <https://render.com/docs/rollbacks>
 - Vercel Deployment Protection and Protection Bypass for Automation:
   <https://vercel.com/docs/deployment-protection> ·
   <https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation>
-- Vercel Project settings — Ignored Build Step (“Only build preview”
-  = build when `VERCEL_ENV` is `preview`; exit 0 aborts
-  the build and marks the deployment CANCELED):
+- Vercel Project settings — Ignored Build Step (current label “Only build
+  pre-production”, also seen as “Only build preview”: build when
+  `VERCEL_ENV` is `preview`; a custom command exits 0 to abort/CANCEL or
+  1 to build; runs in BUILDING state with build-time system variables such
+  as `VERCEL_GIT_COMMIT_REF`):
   <https://vercel.com/docs/project-configuration/project-settings>
+- Vercel system environment variables (`VERCEL_ENV`,
+  `VERCEL_GIT_COMMIT_REF`, `VERCEL_BRANCH_URL`):
+  <https://vercel.com/docs/environment-variables/system-environment-variables>
+- Vercel deployment skipping / SHA deduplication (a commit SHA already
+  deployed in the project produces no new deployment; canceled builds
+  still count toward quotas):
+  <https://vercel.com/kb/guide/commits-not-triggering-deployments>
+- Vercel Git-reference deployments (dashboard → Deployments → Create
+  Deployment → branch/commit; documented for when automatic deployments
+  are interrupted or unavailable):
+  <https://vercel.com/docs/git#creating-a-deployment-from-a-git-reference>
 - Vercel redeploy (rebuilds an **existing** deployment; without an
   environment override it redeploys to the original deployment's
   environment — a Preview redeploys as Preview — with the latest
@@ -698,7 +931,9 @@ into it.
   to already exist): <https://vercel.com/docs/cli/redeploy> ·
   Vercel CLI deploy (deploys to the linked project; first deployment
   is always Production even without `--prod`, so first-deployment
-  status must be consumed before any Preview deploy):
+  status must be consumed before any Preview deploy; CLI deployments
+  are not Git-provider deployments and produce a unique
+  `<project>-<hash>-<scope>` URL, not the stable Git branch URL):
   <https://vercel.com/docs/cli/deploy>
 - Vercel generated URLs (stable Git branch URL, URL truncation) and
   environments (first deployment is always Production; failed/errored/
