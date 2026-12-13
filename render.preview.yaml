@@ -79,10 +79,10 @@
 #     plan; a paid plan is required for preDeployCommand to run Alembic.
 #   - Postgres plan `0.1c-256mb`: $6/month. Deliberately NOT the `free` plan:
 #     free Postgres databases expire 30 days after creation.
-#   - Postgres storage is billed additionally at the published $0.30/GB/month
-#     rate for provisioned expandable storage (5 GB below = up to $1.50/month
-#     if fully billed), plus any Render pipeline minutes beyond the
-#     workspace's included allotment.
+#   - Postgres storage: the first 1 GB is included; additional storage is
+#     billed at the published $0.30/GB/month rate (4 GB additional at the
+#     5 GB provisioned below = $1.20/month), plus any Render pipeline
+#     minutes beyond the workspace's included allotment.
 #   Verified compute subtotal: $13/month before storage/pipeline overage.
 
 previews:
