@@ -93,24 +93,25 @@ value is present.
 ## 7. Artifact commit
 
 ```
-branch  audit-artifacts/arena-pr12-remediation-v3-20261213
-base    68804b02499678e1f924008a30420250a5dcfdd9
-commit  8d60494e41cef9b5a183abc9a72b684fbb66d26e   (branch head)
+branch                  audit-artifacts/arena-pr12-remediation-v3-20261213
+base                    68804b02499678e1f924008a30420250a5dcfdd9
+initial publication     539f9bcd22180b55b3655965bf6b93ee516c59e7   (adds the four files)
+head at finalization    a6b4efd0b15f90d1815b3db26ac70bd13e8d5640
 ```
 
-Commit `539f9bcd22180b55b3655965bf6b93ee516c59e7` is the initial publication of the four
-files; `8d60494e41cef9b5a183abc9a72b684fbb66d26e` is the branch head that records this
-exact SHA inside this file. Both commits touch only `review-artifacts/arena/pr-12-v3/`.
-
-Verify with:
+A Git commit cannot contain its own SHA, so the head named above is the head at the moment
+this paragraph was written. The commit that carries this paragraph is one documentation-only
+commit later and **is** the authoritative head — it changes nothing but this section. Resolve
+it with:
 
 ```bash
 git ls-remote origin refs/heads/audit-artifacts/arena-pr12-remediation-v3-20261213
-git log --oneline -1 <that SHA>
+git log --oneline 68804b02499678e1f924008a30420250a5dcfdd9..<that SHA>
 git diff --stat 68804b02499678e1f924008a30420250a5dcfdd9 <that SHA>
 ```
 
-The `git diff --stat` output must list only `review-artifacts/arena/pr-12-v3/*`.
+The `git diff --stat` output must list only `review-artifacts/arena/pr-12-v3/*`, and every
+commit on the branch must be documentation-only.
 
 ## 8. Known limitations
 
