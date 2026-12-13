@@ -375,7 +375,7 @@ file**. Under the current architecture (§10.5) the browser talks only to its
 own origin and `/api/*` is proxied server-side to the backend, so **no backend
 origin is compiled into the bundle at all**. The direct-origin
 (`VITE_API_BASE_URL`) mode described in earlier revisions applies only to
-pre-migration builds used for rollback (§11.2 step 8), never to a new
+pre-migration builds used for rollback (§11.2 rollback), never to a new
 deployment.
 
 ### 10.1 How the API origin is resolved (same-origin)
@@ -786,8 +786,8 @@ whether the live provider has the value set.
 | Name | Scope | Kind | Requirement | Read by | Fail-closed behavior |
 | --- | --- | --- | --- | --- | --- |
 | `VITE_API_BASE_URL` | Frontend build | Build-time, **public** | **Must NOT be set** for a same-origin deployment build (legacy direct-origin variable; no code path reads it) | `frontend/vite.config.ts` (`sameOriginOnly` guard only) | Any non-empty value in `process.env` fails the deployment build |
-| `SENTINEL_API_ORIGIN` | Frontend (Vercel) runtime | Runtime, server-side | **Required** for the `/api/*` proxy rewrite | `frontend/vercel.mjs` | Missing/invalid fails the Vercel build (fail-closed) |
-| `SENTINEL_PROXY_SHARED_SECRET` | Frontend (Vercel) + backend runtime | Runtime, **secret**, ≥32 chars printable ASCII | **Required**, identical value on Vercel and backend | `frontend/vercel.mjs`, `backend/app/main.py`, `backend/app/config.py` | Missing/short fails the Vercel build; backend refuses proxy-auth enablement without a valid secret |
+| `SENTINEL_API_ORIGIN` | Vercel configuration generation | Build-time, server-side (never inlined into the bundle; not a `VITE_*` variable) | **Required** for the `/api/*` proxy rewrite | `frontend/vercel.mjs` (`buildVercelConfig`, read once when the configuration is generated) | Missing/invalid throws during configuration generation and fails the Vercel build (fail-closed); the value appears only as the rewrite destination, consumed by Vercel's routing layer — it is not shipped to the browser |
+| `SENTINEL_PROXY_SHARED_SECRET` | Vercel deployment environment (server-side) + backend runtime | **Secret**, ≥32 chars printable ASCII; stays server-side at all times | **Required**, identical value on Vercel and backend | `frontend/vercel.mjs` (validated for presence/shape only at configuration generation; the emitted transform carries the `$SENTINEL_PROXY_SHARED_SECRET` placeholder, which Vercel resolves **at request time** from the deployment's server-side environment), `backend/app/main.py`, `backend/app/config.py` | Missing/short fails configuration generation; backend refuses proxy-auth enablement without a valid secret. The value itself is never emitted into the generated configuration JSON, the client bundle, or logs |
 | `SENTINEL_REQUIRE_PROXY_AUTH` | Backend runtime | Runtime | **Required `1` in production after migration (§11.2 gate)**; off only pre-migration/rollback | `backend/app/config.py`, `backend/app/main.py` | When on: requests without the secret get 403. When off in production: startup warning `event=proxy_auth_not_enforced_in_production` — a release blocker, not a startup failure |
 | `SENTINEL_FRONTEND_ORIGIN` | Backend runtime | Runtime | **Required in production** (exact canonical frontend origin) | `backend/app/config.py`, `backend/app/main.py` | Presented `Origin`/`Referer` on unsafe requests must match; absent headers allowed for non-browser clients (CSRF token still required) |
 | `SENTINEL_TRUST_PROXY_CLIENT_IP` | Backend runtime | Runtime | **Must remain unset/off** until Preview measurement (§10.5.6) | `backend/app/config.py`, `backend/app/main.py` | Enabling without `SENTINEL_REQUIRE_PROXY_AUTH` is a startup error; forwarded-IP trust stays default-off |
@@ -796,7 +796,7 @@ whether the live provider has the value set.
 | `ALLOWED_ORIGINS` | Backend runtime | Runtime | Required in production | `app/config.py`, `app/main.py` | Import fails when missing, empty, `*`, non-absolute, or loopback |
 | `RATE_LIMIT_STORAGE_URI` | Backend runtime | Runtime, **secret** (contains creds) | Required in production | `app/config.py`, `app/main.py` | Import fails unless `redis://` or `rediss://` |
 | `AUTH_COOKIE_SECURE` | Backend runtime | Runtime | **Required `true` in production**; not enforced at import | `app/config.py`, `app/main.py` | Only enforced when `AUTH_COOKIE_SAMESITE=none`; see 11.3 |
-| `AUTH_COOKIE_SAMESITE` | Backend runtime | Runtime | `lax` for the same-origin proxy (first-party cookies); `none`+`Secure` only for the legacy direct-origin rollback (§11.2 step 8) | `app/config.py`, `app/main.py` | Import fails for values outside `lax/strict/none`, and for `none` without `AUTH_COOKIE_SECURE` |
+| `AUTH_COOKIE_SAMESITE` | Backend runtime | Runtime | `lax` for the same-origin proxy (first-party cookies); `none`+`Secure` only for the legacy direct-origin rollback (§11.2 rollback) | `app/config.py`, `app/main.py` | Import fails for values outside `lax/strict/none`, and for `none` without `AUTH_COOKIE_SECURE` |
 | `AUTH_COOKIE_NAME` / `CSRF_COOKIE_NAME` / `GUEST_COOKIE_NAME` | Backend runtime | Runtime | Optional (defaults exist) | `app/config.py` | Defaults |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Backend runtime | Runtime | Optional (default `1440`) | `app/config.py` | Default |
 | `GEMINI_API_KEY` | Backend runtime | Runtime, **secret** | Optional — enables Gemini when a scan opts in | `app/config.py`, `app/services/llm_service.py` | Absent ⇒ local-only analysis |
@@ -817,80 +817,132 @@ proxy variables (`SENTINEL_REQUIRE_PROXY_AUTH`, `SENTINEL_PROXY_SHARED_SECRET`,
 `PHISHTANK_API_KEY`, or `MISP_*`; those must be added by the operator if the
 corresponding capability is wanted. Note `render.yaml` still pins
 `AUTH_COOKIE_SAMESITE=none` for the legacy direct-origin topology — a
-same-origin production deployment must override it to `lax` (§11.2 step 1);
+same-origin production deployment must override it to `lax` (§11.2 — timing
+depends on the path: see Path A step 1 and Path B step 4);
 changing the blueprint is out of scope for the migration checklist.
 
 ### 11.2 Ordered release checklist — same-origin proxy migration (for the authorised operator)
 
 None of the steps below were performed by the repository change that introduced
-this section. **Order matters: backend first, frontend second.** Enabling proxy
-auth on the backend before the proxying frontend exists is safe (direct access
-is rejected, health checks are exempt); deploying the new frontend before the
-backend enforces proxy auth would send a secret the backend ignores, and
-deploying it against a backend that already enforces auth with a *different*
-secret fails every API call.
+this section. The correct order depends on whether a live frontend already
+exists, because the two sides are compatible in only one direction:
 
-1. **Backend environment first.** In the verified backend service (Render: the
-   web service built from `render.yaml`), set `ENVIRONMENT=production`,
+- With `SENTINEL_REQUIRE_PROXY_AUTH` **off**, the backend ignores the
+  `X-Sentinel-Proxy-Auth` header entirely (`_proxy_auth_ok` returns true), so
+  the new proxy frontend works against an un-enforced backend — and the old
+  direct frontend keeps working too.
+- With proxy auth **on**, a request without the secret is rejected (403). The
+  old direct frontend sends no secret, so its users break until they load the
+  new proxy bundle.
+- `AUTH_COOKIE_SAMESITE=lax` is only safe once requests arrive first-party
+  through the proxy; flipping a live cross-site deployment to `lax` early
+  drops its third-party session cookies.
+
+**Path A — first deployment (no live frontend yet): backend first.** There are
+no users to break, so enforce on the backend before the frontend exists.
+
+1. **Backend environment.** In the verified backend service (Render: the web
+   service built from `render.yaml`), set `ENVIRONMENT=production`,
    `DATABASE_URL` (PostgreSQL), `ALLOWED_ORIGINS` (the exact production
    frontend origin, scheme + host, https, no wildcard, no loopback — retained
-   so the legacy direct-origin rollback in step 8 keeps working),
-   `RATE_LIMIT_STORAGE_URI` (`redis://`/`rediss://`),
-   `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAMESITE=lax` (first-party cookies
-   through the same-origin proxy — override the blueprint's legacy `none`),
+   so a direct-origin rollback keeps working), `RATE_LIMIT_STORAGE_URI`
+   (`redis://`/`rediss://`), `AUTH_COOKIE_SECURE=true`,
+   `AUTH_COOKIE_SAMESITE=lax` (override the blueprint's legacy `none`),
    `SENTINEL_PROXY_SHARED_SECRET` (≥32 printable-ASCII characters, generated
    and stored as a secret), `SENTINEL_REQUIRE_PROXY_AUTH=1`, and
    `SENTINEL_FRONTEND_ORIGIN=https://<production-frontend-origin>`. Leave
    `SENTINEL_TRUST_PROXY_CLIENT_IP` unset (§10.5.6). Confirm the backend's real
-   public origin from the provider — do not infer it; record `scheme://host`
-   for step 3.
-2. **Deploy the backend and verify health.** `GET {backend-origin}/api/health`
-   returns 200 and `GET {backend-origin}/api/ready` returns 200 with
+   public origin from the provider — do not infer it; record `scheme://host`.
+2. **Deploy the backend and verify health.**
+   `GET {backend-origin}/api/health` returns 200 and
+   `GET {backend-origin}/api/ready` returns 200 with
    `{"status":"ready","database":"available"}` (503 means the database is not
    reachable). These exact paths are exempt from proxy auth by design, because
    the provider health check cannot present the secret. Confirm the startup
    log no longer contains `event=proxy_auth_not_enforced_in_production`.
-3. **F2 migration gate — verify direct access is rejected before touching the
-   frontend.** Against the backend hostname directly: `GET /api/auth/me`
-   without the secret header → 403; with a wrong secret → 403; with
+3. **F2 gate — verify direct access is rejected before the frontend exists.**
+   Against the backend hostname directly: `GET /api/auth/me` without the secret
+   header → 403; with a wrong secret → 403; with
    `X-Sentinel-Proxy-Auth: <secret>` → 401 (credential accepted, no session).
-   **Stop here if any of these differ — do not deploy the frontend.** Until
-   this gate passes, production must not be treated as proxy-authenticated,
-   regardless of what the frontend does.
-4. **Frontend environment.** In Vercel Project Settings → Environment
-   Variables, for the Production environment, set the server-side variables
-   `SENTINEL_API_ORIGIN` (the step-1 backend origin, scheme + host only, no
-   path or trailing slash) and `SENTINEL_PROXY_SHARED_SECRET` (the identical
-   value from step 1). Ensure `VITE_API_BASE_URL` is **absent** — any non-empty
-   value fails the deployment build (§10.2). Do not put either proxy variable
-   behind a `VITE_` prefix; they must never be inlined into the bundle.
-5. **Build and deploy the frontend.** `vercel.mjs` fails the build if either
-   server-side variable is missing or invalid, so a green build is evidence the
-   proxy is pointed at a valid origin with a valid secret. Trigger a fresh
-   production build after changing variables; a restart is not enough.
-6. **Verify the deployed bundle** (§10.3): it must contain no backend hostname,
-   `127.0.0.1:8000`, `your-render-backend-url`, or secret placeholder, and its
-   call sites must be relative `/api/...` paths.
-7. **Smoke test in a browser** through the frontend origin: the `/api/health`
-   badge shows connected, registration and login set first-party session/CSRF
-   cookies, an authenticated history load works, and logout clears the session.
-   Command-line checks cannot exercise the cookie path, so this step is
-   mandatory. Spot-check an `/api` response for `Cache-Control: private,
-   no-store`.
-8. **Rollback — backend first, in this order.** (a) Set
-   `SENTINEL_REQUIRE_PROXY_AUTH=0` on the backend and redeploy/restart it:
-   the previous pre-migration frontend sends no proxy secret, so leaving auth
-   enforced would 403 every API call. This briefly re-opens direct access —
-   expected during rollback, and the reason the window should be short.
-   (b) Restore the legacy cookie/CORS configuration the old build expects
-   (`AUTH_COOKIE_SAMESITE=none` with `AUTH_COOKIE_SECURE=true`; confirm
-   `ALLOWED_ORIGINS` still lists the exact frontend origin). (c) Redeploy the
-   previous pre-migration frontend artifact, whose baked-in direct backend
-   origin it was built with, and re-verify health, CORS, and browser login.
-   Rebuilding the old frontend without its original `VITE_API_BASE_URL` value
-   reproduces the legacy local-default failure — roll forward to the recorded
-   artifact, not a fresh build, unless the original value is restored in the
-   build environment.
+   **Stop here if any of these differ.** Until this gate passes, production
+   must not be treated as proxy-authenticated.
+4. **Frontend environment and build.** In Vercel Project Settings →
+   Environment Variables (Production), set `SENTINEL_API_ORIGIN` (the step-1
+   backend origin, scheme + host only, no path or trailing slash — consumed by
+   `vercel.mjs` during configuration generation, §11.1) and
+   `SENTINEL_PROXY_SHARED_SECRET` (the identical secret; it stays server-side
+   and is resolved by Vercel at request time). Ensure `VITE_API_BASE_URL` is
+   **absent** — any non-empty value fails the deployment build (§10.2). Trigger
+   a fresh production build; `vercel.mjs` fails configuration generation if
+   either server-side variable is missing or invalid. Verify the bundle
+   (§10.3), then smoke-test in a browser through the frontend origin: health
+   badge connected, registration/login set first-party cookies, authenticated
+   history works, logout clears the session. Spot-check an `/api` response for
+   `Cache-Control: private, no-store`.
+
+**Path B — migrating an existing live frontend: frontend first, enforce last.**
+Reversing Path A's order against a live deployment would 403 every existing
+user. Instead, prepare credentials, deploy and prove the proxy frontend while
+the backend still ignores the secret, then enable enforcement.
+
+1. **Prepare credentials — do not enforce yet.** Generate the shared secret
+   (≥32 printable-ASCII characters). On the backend, set
+   `SENTINEL_PROXY_SHARED_SECRET` and
+   `SENTINEL_FRONTEND_ORIGIN=https://<production-frontend-origin>`, but leave
+   `SENTINEL_REQUIRE_PROXY_AUTH=0` (the
+   `event=proxy_auth_not_enforced_in_production` warning is expected during
+   this window) and leave `AUTH_COOKIE_SAMESITE=none` unchanged so the live
+   cross-site frontend keeps its third-party cookies. Confirm `ALLOWED_ORIGINS`
+   still lists the exact frontend origin. In the Vercel Production environment,
+   set `SENTINEL_API_ORIGIN` (the verified backend origin) and the identical
+   `SENTINEL_PROXY_SHARED_SECRET`, and ensure `VITE_API_BASE_URL` will be
+   absent from the new build. **Double-check the two secret values match**
+   (compare out-of-band; never log either value): while enforcement is off a
+   mismatch is indistinguishable from success, so it would only surface at
+   step 4 — plan step 4 for a low-traffic window with rollback ready.
+2. **Deploy and verify the proxy frontend.** Build and promote the new
+   frontend. Configuration generation fails closed if `SENTINEL_API_ORIGIN` or
+   the secret is missing/invalid. Verify the bundle (§10.3) and smoke-test in a
+   browser through the frontend origin (health, login/session persistence,
+   history, logout). Compatibility in this phase: the backend ignores the
+   injected secret header, so proxy clients work; already-open tabs running
+   the old bundle keep calling the backend directly and also work. **Risk:**
+   direct access to the backend hostname remains open throughout — this is the
+   pre-existing exposure, unchanged, not yet hardened — so keep this phase
+   short.
+3. **Re-verify the credential pairing before enabling.** Confirm the backend
+   and Vercel secret values are the intended, identical generation (for
+   example by comparing lengths/fingerprints out-of-band). There is no
+   earlier signal that proves the pairing, because step 2 ran with enforcement
+   off; a mismatch will present at step 4 as 403 on every proxied API call.
+4. **Enable backend proxy authentication and flip cookies together.** In one
+   backend redeploy set `SENTINEL_REQUIRE_PROXY_AUTH=1` and
+   `AUTH_COOKIE_SAMESITE=lax` (with `AUTH_COOKIE_SECURE=true` already set).
+   `lax` is safe only now that the proxy frontend is live. **Do not promise
+   zero downtime:** the redeploy restarts the backend, and users still running
+   a cached pre-migration bundle will get 403s on direct calls until they
+   reload and pick up the proxy bundle. Then run the F2 gate from Path A step
+   3 (direct no/wrong secret → 403, correct secret → 401, health exempt,
+   startup warning gone) and repeat the browser smoke test. If every proxied
+   call 403s, treat it as a secret mismatch and roll back immediately (below).
+
+**Rollback — both paths, backend first.** (a) Set
+`SENTINEL_REQUIRE_PROXY_AUTH=0` on the backend and redeploy/restart it: a
+pre-migration frontend sends no proxy secret, so leaving auth enforced would
+403 every API call. This briefly re-opens direct access — expected during
+rollback, and the reason the window should be short. (If rolling back Path B
+before step 4, auth was never enabled: skip this step and only redeploy the
+previous frontend.) (b) In the same backend change, restore the cookie
+configuration the frontend being restored expects — `AUTH_COOKIE_SAMESITE=none`
+with `AUTH_COOKIE_SECURE=true` for a direct-origin frontend, `lax` for a proxy
+frontend — and confirm `ALLOWED_ORIGINS` still lists the exact frontend origin.
+(c) Redeploy the previous frontend artifact (Path B: the pre-migration build
+with its baked-in direct backend origin; Path A: the prior artifact, or take
+the new frontend out of service) and re-verify health, CORS where applicable,
+and browser login. Rebuilding an old frontend without its original
+`VITE_API_BASE_URL` value reproduces the legacy local-default failure — roll
+forward to the recorded artifact, not a fresh build, unless the original value
+is restored in that build environment.
 
 ### 11.3 Known configuration gaps (documented, not changed here)
 
@@ -908,7 +960,8 @@ secret fails every API call.
   `SENTINEL_REQUIRE_PROXY_AUTH` unset the backend accepts direct requests and
   only logs `event=proxy_auth_not_enforced_in_production`; it deliberately does
   not refuse to start, so un-migrated production deployments keep serving.
-  Production is proxy-authenticated only after §11.2 step 3 passes. See §10.5.5.
+  Production is proxy-authenticated only after the §11.2 F2 gate passes
+  (Path A step 3 / Path B step 4). See §10.5.5.
 
 ### 10.6 Review remediation (phase 1.1)
 
