@@ -54,7 +54,6 @@ const DIRECTIVE_ORDER = Object.freeze([
   "script-src-attr",
   "script-src-elem",
   "style-src",
-  "style-src-attr",
   "font-src",
   "img-src",
   "connect-src",
@@ -146,24 +145,36 @@ export function buildCspDirectives(apiOrigin) {
     "script-src-elem": ["'self'"],
 
     // Google Fonts serves the stylesheet; the app has no other external CSS.
+    //
+    // No `style-src-attr` relaxation is declared. Earlier revisions carried
+    // `style-src-attr 'unsafe-inline'` on the assumption that React/Framer Motion
+    // JSX `style` props need it. That assumption was wrong: those props are applied
+    // through the CSSOM, not through a `style` attribute, and CSP does not govern
+    // CSSOM writes.
+    //
+    //   * react-dom's setValueForStyles() commits styles with
+    //     `style[name] = value` / `style.setProperty(name, value)`. Its production
+    //     build contains zero occurrences of setAttribute("style") or cssText.
+    //   * Framer Motion likewise animates via the element's style object.
+    //   * CSP3 `style-src-attr` governs attributes "set by the page's markup or by
+    //     script", but a `style` content attribute set through the CSSOM is not a
+    //     policy-relevant mutation; browsers do not block it.
+    //
+    // GlassSurface's literal `style="…"` attributes are not an exception either:
+    // they live inside an SVG data URL assigned to <feImage href>, so they are
+    // parsed in an image context where CSP does not apply and scripting is
+    // disabled. See docs/deployment.md 10.3.1 and the tests for the evidence.
     "style-src": ["'self'", FONT_STYLESHEET_ORIGIN],
-    // React and Framer Motion render inline `style` attributes (RiskGauge,
-    // ThreatRadar, Toast, GlassSurface). Those are style *attributes*, not inline
-    // `<style>` elements, so only the attribute directive is relaxed:
-    //   * `style-src` keeps `'unsafe-inline'` out, so injected <style> blocks fail;
-    //   * the nonce/hash requirement does not apply to attributes;
-    //   * `script-src` is untouched by this allowance.
-    // 'unsafe-hashes' is deliberately NOT used: it would re-enable inline handlers
-    // matched by hash without a nonce.
-    "style-src-attr": ["'unsafe-inline'"],
 
     // Self-hosted fonts plus the gstatic files Google Fonts CSS points at.
     "font-src": ["'self'", FONT_FILE_ORIGIN],
 
-    // `data:` is required by GlassSurface, which builds an SVG displacement map as
-    // a data URL (src/components/GlassSurface.jsx). `blob:` is required by the
-    // Markdown export, which downloads a generated Blob (src/components/LlmReport.tsx).
-    "img-src": ["'self'", "data:", "blob:"],
+    // `data:` is required because GlassSurface assigns an SVG data URL to an
+    // <feImage href> (src/components/GlassSurface.jsx). Nothing in the app loads a
+    // blob: image: the Markdown export (LlmReport.handleDownload) uses a Blob URL
+    // only as an <a download> target, which is a navigation, not a fetch, and is
+    // governed by neither img-src nor connect-src. `blob:` was therefore removed.
+    "img-src": ["'self'", "data:"],
 
     // The only permitted network destination besides the app's own origin.
     "connect-src": ["'self'", apiOrigin],

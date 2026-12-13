@@ -494,9 +494,8 @@ script-src 'self';
 script-src-attr 'none';
 script-src-elem 'self';
 style-src 'self' https://fonts.googleapis.com;
-style-src-attr 'unsafe-inline';
 font-src 'self' https://fonts.gstatic.com;
-img-src 'self' data: blob:;
+img-src 'self' data:;
 connect-src 'self' <VITE_API_BASE_URL origin>;
 object-src 'none';
 base-uri 'self';
@@ -524,18 +523,42 @@ controls — receive authenticated cross-origin requests, which defeats the purp
 of `connect-src`. The exact origin is already available at build time, so there is
 no reason to widen it.
 
-**Why `style-src-attr 'unsafe-inline'` and not something weaker.** React and
-Framer Motion render inline `style={{...}}` attributes in `RiskGauge`,
-`ThreatRadar`, `Toast` and `GlassSurface`. Those are style *attributes*, so only
-`style-src-attr` is relaxed; `style-src` keeps `'unsafe-inline'` out, meaning an
-injected `<style>` block is still refused. `script-src`, `script-src-attr` and
-`script-src-elem` have **no** inline allowance, so inline event handlers and
-inline `<script>` are both blocked. `'unsafe-hashes'` is deliberately not used.
+**There is no `style-src-attr` relaxation, and none is needed.** An earlier
+revision granted `style-src-attr 'unsafe-inline'` on the assumption that React
+and Framer Motion JSX `style={{...}}` props require it. That assumption was
+checked against the shipped code and is **wrong**:
 
-**`img-src data: blob:`.** `data:` is required because `GlassSurface` builds an
-SVG displacement map as a data URL; `blob:` is required because the Markdown
-export downloads a generated `Blob`. Neither scheme is allowed in any other
-fetch directive.
+- `react-dom` commits `style` props through `setValueForStyles()`, which writes
+  `style[name] = value` or `style.setProperty(name, value)`. Its production build
+  contains **zero** occurrences of `setAttribute("style")` or `cssText`.
+- Framer Motion animates through the element's `style` object the same way.
+- CSSOM property writes are not a CSP-relevant mutation. `style-src-attr`
+  governs `style` attributes introduced by markup or by script's
+  `setAttribute`; values assigned through the `style` object are applied
+  directly and produce no violation.
+- `GlassSurface`'s literal `style="…"` attributes are **also** not affected: they
+  sit inside an SVG string that is percent-encoded into a
+  `data:image/svg+xml` URL and assigned to `<feImage href>`. That SVG is parsed
+  in an image context, where CSP does not apply and scripting is disabled. It is
+  covered by `img-src data:` alone.
+
+Consequently the policy now grants **no** `unsafe-inline` anywhere.
+`script-src`, `script-src-attr` and `script-src-elem` carry no inline or eval
+allowance, and `'unsafe-hashes'` is not used.
+
+**`img-src data:` only.** `data:` is required because `GlassSurface` assigns an
+SVG displacement map data URL to `<feImage href>`. `blob:` was **removed**: the
+Markdown export uses a Blob URL as an `<a download>` target, which is a
+navigation, not a fetch, and is governed by neither `img-src` nor `connect-src`.
+No `blob:` appears anywhere in the policy.
+
+**Print window.** `LlmReport.handlePrint()` opens an `about:blank` window that
+inherits this policy. The print rules previously arrived as an inline `<style>`
+element, which `style-src` refuses. They are now a same-origin stylesheet,
+`frontend/public/print.css`, loaded with
+`<link rel="stylesheet" href="/print.css">` and permitted by
+`style-src 'self'`. The rules are unchanged, and the stylesheet contains no
+`@import` or `url()`, so it needs no origin beyond `'self'`.
 
 **Failure behaviour.** `vercel.mjs` validates on import. If
 `VITE_API_BASE_URL` is missing, plain HTTP, a placeholder, loopback, malformed, or

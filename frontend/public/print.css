@@ -1,0 +1,63 @@
+/*
+ * SENTINEL AI — print stylesheet for the threat briefing window.
+ *
+ * Loaded by `LlmReport.handlePrint()` into the `about:blank` window it opens.
+ * The window inherits this page's Content-Security-Policy, so the rules MUST be
+ * a same-origin stylesheet: an inline `<style>` element would need
+ * `style-src-elem 'unsafe-inline'`, which this deployment deliberately does not
+ * grant.
+ *
+ * Keep this file free of `@import` and url() references so it stays covered by
+ * `style-src 'self'` alone.
+ */
+
+body {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  padding: 30px;
+  line-height: 1.6;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+h1 {
+  color: #0f172a;
+}
+
+h2,
+h3,
+h4 {
+  color: #0f172a;
+  border-bottom: 1px solid #cbd5e1;
+  padding-bottom: 6px;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 15px 0;
+}
+
+th,
+td {
+  border: 1px solid #94a3b8;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+th {
+  background: #e2e8f0;
+}
+
+blockquote {
+  border-left: 4px solid #00f0ff;
+  margin: 12px 0;
+  padding: 6px 16px;
+  background: #f8fafc;
+}
+
+/* The report body is a <pre> that must wrap like prose, not like code. */
+pre {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 0;
+}

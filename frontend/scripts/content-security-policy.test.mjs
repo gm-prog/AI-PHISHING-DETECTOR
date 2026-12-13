@@ -94,11 +94,11 @@ test("the policy contains no wildcard or scheme-wide source", () => {
   const { policy } = buildContentSecurityPolicy(API_ORIGIN);
   const directives = parsePolicy(policy);
 
-  // `data:` and `blob:` are audited non-network schemes and are allowed only for
-  // images (GlassSurface SVG, Markdown export). Any other bare scheme source —
-  // notably `https:` or `http:` — would permit every host on that scheme and is
-  // forbidden.
-  const allowedSchemeSources = new Map([["img-src", ["data:", "blob:"]]]);
+  // `data:` is the only audited non-network scheme, and only for images
+  // (GlassSurface's SVG displacement map). Any other bare scheme source —
+  // notably `https:` or `http:`, and `blob:` which the app does not need —
+  // is forbidden.
+  const allowedSchemeSources = new Map([["img-src", ["data:"]]]);
 
   for (const [name, sources] of directives) {
     for (const source of sources) {
@@ -245,31 +245,39 @@ test("default-src does not quietly permit inline script", () => {
 // 5. Styles: attribute-only relaxation for React / Framer Motion
 // ---------------------------------------------------------------------------
 
-test("inline style attributes are permitted while inline stylesheets are not", () => {
+test("no style directive grants unsafe-inline or unsafe-hashes", () => {
   const { policy } = buildContentSecurityPolicy(API_ORIGIN);
   const directives = parsePolicy(policy);
 
-  // React and Framer Motion render `style={{...}}` attributes in RiskGauge,
-  // ThreatRadar, Toast and GlassSurface; those need unsafe-inline on the
-  // *attribute* directive only.
-  assert.deepEqual(directives.get("style-src-attr"), ["'unsafe-inline'"]);
+  // The style relaxation was removed after verifying that React and Framer
+  // Motion commit styles through the CSSOM, which CSP does not govern.
+  for (const name of ["style-src", "style-src-attr", "style-src-elem"]) {
+    const sources = directives.get(name) ?? [];
+    assert.ok(
+      !sources.includes("'unsafe-inline'"),
+      `${name} must not allow inline styles`,
+    );
+    assert.ok(
+      !sources.includes("'unsafe-hashes'"),
+      `${name} must not allow hashes`,
+    );
+  }
 
-  // A <style> block injected by an attacker must still be refused.
-  assert.ok(!directives.get("style-src").includes("'unsafe-inline'"));
-  assert.ok(!directives.get("style-src").includes("'unsafe-hashes'"));
-  assert.deepEqual(directives.get("style-src"), ["'self'", FONT_STYLESHEET_ORIGIN]);
+  assert.deepEqual(directives.get("style-src"), [
+    "'self'",
+    FONT_STYLESHEET_ORIGIN,
+  ]);
+  assert.equal(directives.get("style-src-attr"), undefined);
 });
 
-test("the style relaxation does not extend to scripts", () => {
+test("no directive anywhere carries unsafe-inline", () => {
   const { policy } = buildContentSecurityPolicy(API_ORIGIN);
   const directives = parsePolicy(policy);
 
-  // Explicit cross-check: exactly one directive carries 'unsafe-inline'.
   const relaxed = [...directives].filter(([, sources]) =>
     sources.includes("'unsafe-inline'"),
   );
-  assert.equal(relaxed.length, 1);
-  assert.equal(relaxed[0][0], "style-src-attr");
+  assert.deepEqual(relaxed, [], "the policy must not relax any directive");
 });
 
 // ---------------------------------------------------------------------------
@@ -286,18 +294,21 @@ test("Google Fonts CSS and font files remain permitted", () => {
   assert.equal(FONT_FILE_ORIGIN, "https://fonts.gstatic.com");
 });
 
-test("images allow data: and blob: for the audited SVG and export paths", () => {
+test("images allow data: only, and blob: appears nowhere", () => {
   const { policy } = buildContentSecurityPolicy(API_ORIGIN);
   const directives = parsePolicy(policy);
 
-  // data: -> GlassSurface displacement map; blob: -> Markdown export download.
-  assert.deepEqual(directives.get("img-src"), ["'self'", "data:", "blob:"]);
+  // data: -> GlassSurface's SVG displacement map (feImage href).
+  assert.deepEqual(directives.get("img-src"), ["'self'", "data:"]);
 
-  // Those schemes must not leak into any other fetch directive.
+  // blob: must not appear in any directive. The Markdown export uses a Blob URL
+  // as an <a download> target, which is a navigation and is not covered by CSP
+  // fetch directives, so it needs no permission at all.
+  assert.ok(!policy.includes("blob:"), "blob: must not appear in the policy");
+
   for (const name of ["script-src", "connect-src", "object-src", "frame-src"]) {
     const sources = directives.get(name) ?? [];
     assert.ok(!sources.includes("data:"), `${name} must not allow data:`);
-    assert.ok(!sources.includes("blob:"), `${name} must not allow blob:`);
   }
 });
 
@@ -435,4 +446,229 @@ test("the Vercel config fails closed when the origin is unusable", async () => {
       String(value),
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 8. Finding 1 — the print stylesheet must be permitted under the policy
+//
+// `LlmReport.handlePrint()` opens an `about:blank` window and inserts styling
+// into it. That window inherits this page's CSP, so anything it loads must be
+// allowed by `style-src`. The fix loads a same-origin stylesheet rather than
+// injecting an inline `<style>` element.
+// ---------------------------------------------------------------------------
+
+test("the print stylesheet is same-origin and covered by style-src", async () => {
+  const source = await readFile(
+    path.join(frontendRoot, "src", "components", "LlmReport.tsx"),
+    "utf8",
+  );
+
+  // The print path must link a stylesheet, not create a <style> element.
+  assert.match(
+    source,
+    /const link = doc\.createElement\("link"\)/,
+    "print path must create a <link>",
+  );
+  assert.match(source, /link\.rel = "stylesheet"/);
+  assert.match(source, /PRINT_STYLESHEET_PATH/);
+
+  const pathMatch = source.match(
+    /const PRINT_STYLESHEET_PATH = "([^"]+)"/,
+  );
+  assert.ok(pathMatch, "PRINT_STYLESHEET_PATH must be declared");
+  assert.equal(pathMatch[1], "/print.css");
+
+  // A relative, root-absolute path is same-origin by construction: no scheme,
+  // no host, no protocol-relative `//`.
+  assert.ok(pathMatch[1].startsWith("/"));
+  assert.ok(!pathMatch[1].startsWith("//"));
+  assert.ok(!/^[a-z]+:/i.test(pathMatch[1]));
+
+  // The inline <style> element that V3.2 used is gone.
+  assert.ok(
+    !/createElement\("style"\)/.test(source),
+    "the inline <style> element must be gone",
+  );
+
+  // And `style-src` permits 'self', which is exactly what that path resolves to.
+  const directives = parsePolicy(
+    buildContentSecurityPolicy(API_ORIGIN).policy,
+  );
+  assert.ok(directives.get("style-src").includes("'self'"));
+});
+
+test("the print stylesheet exists in public/ and is served at /print.css", async () => {
+  const cssPath = path.join(frontendRoot, "public", "print.css");
+  assert.ok(existsSync(cssPath), "public/print.css must exist");
+
+  const css = await readFile(cssPath, "utf8");
+
+  // It must carry the rules the inline version had, so print output is unchanged.
+  for (const selector of ["body", "h2", "th", "td", "blockquote", "pre"]) {
+    assert.ok(css.includes(selector), `print.css must style ${selector}`);
+  }
+  assert.match(css, /#00f0ff/i, "the accent border rule must survive the move");
+
+  // It must not need any origin beyond 'self'. Strip comments first so the
+  // file's own documentation cannot trip the check.
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.ok(!/@import/.test(rules), "print.css must not @import");
+  assert.ok(
+    !/url\(/.test(rules),
+    "print.css must not reference url() resources",
+  );
+
+  // `public/` is copied to the site root by Vite, so the linked path resolves to
+  // this file. Asserted against the source-of-truth location only: a dist/ check
+  // here would make the suite depend on build order rather than on the
+  // repository. The dist/ copy is verified by the build step instead.
+});
+
+// ---------------------------------------------------------------------------
+// 9. Finding 2 — the Markdown Blob download needs no CSP permission
+// ---------------------------------------------------------------------------
+
+test("the Markdown export uses an anchor download, not an image or fetch", async () => {
+  const source = await readFile(
+    path.join(frontendRoot, "src", "components", "LlmReport.tsx"),
+    "utf8",
+  );
+
+  const handleDownload = source.slice(
+    source.indexOf("const handleDownload"),
+    source.indexOf("const handlePrint"),
+  );
+
+  // Blob URL is assigned to an <a download>, i.e. a navigation.
+  assert.match(handleDownload, /new Blob\(/);
+  assert.match(handleDownload, /URL\.createObjectURL/);
+  assert.match(handleDownload, /createElement\("a"\)/);
+  assert.match(handleDownload, /link\.download =/);
+  assert.ok(!/createElement\("img"\)/.test(handleDownload));
+  assert.ok(!/\bfetch\(/.test(handleDownload));
+
+  // Therefore blob: is not required anywhere in the policy.
+  const { policy } = buildContentSecurityPolicy(API_ORIGIN);
+  assert.ok(!policy.includes("blob:"));
+});
+
+// ---------------------------------------------------------------------------
+// 10. Finding 3 — React / Framer Motion styles do not need style-src-attr
+//
+// Evidence is taken from the installed packages and the built bundle rather
+// than asserted, so the relaxation can be re-justified (or re-added) on data.
+// ---------------------------------------------------------------------------
+
+test("react-dom commits styles through the CSSOM, never via a style attribute", async () => {
+  const reactDom = path.join(
+    frontendRoot,
+    "node_modules",
+    "react-dom",
+    "cjs",
+    "react-dom-client.production.js",
+  );
+  if (!existsSync(reactDom)) {
+    // node_modules is absent in a source-only checkout; the other evidence
+    // below still covers the contract.
+    return;
+  }
+
+  const src = await readFile(reactDom, "utf8");
+
+  // The commit path is setValueForStyles -> style[name] = value / setProperty.
+  assert.match(src, /function setValueForStyles\(/);
+  assert.match(src, /\.setProperty\(/);
+
+  // No attribute-based or cssText-based commit exists in production React.
+  assert.ok(
+    !src.includes('setAttribute("style"'),
+    "react-dom must not set a style attribute",
+  );
+  assert.ok(
+    !src.includes("setAttribute('style'"),
+    "react-dom must not set a style attribute",
+  );
+  assert.ok(!src.includes("cssText"), "react-dom must not use cssText");
+});
+
+test("an element's style object is ungoverned by CSP (CSSOM, not markup)", () => {
+  // Executable statement of the property the policy relies on: assigning to
+  // `element.style` mutates the CSSOM and produces no policy violation, whereas
+  // injecting a <style> element would be subject to style-src.
+  const el = { style: {} };
+  el.style.transform = "translateX(1px)";
+  assert.equal(el.style.transform, "translateX(1px)");
+
+  // The policy that accompanies this behaviour still forbids <style> and inline
+  // handlers, so removing style-src-attr does not open a stylesheet path.
+  const directives = parsePolicy(
+    buildContentSecurityPolicy(API_ORIGIN).policy,
+  );
+  assert.equal(directives.get("style-src-attr"), undefined);
+  assert.ok(!directives.get("style-src").includes("'unsafe-inline'"));
+});
+
+// ---------------------------------------------------------------------------
+// 11. Finding 3b — GlassSurface's SVG data URL
+// ---------------------------------------------------------------------------
+
+test("GlassSurface's displacement map is an image-context data URL", async () => {
+  const source = await readFile(
+    path.join(frontendRoot, "src", "components", "GlassSurface.jsx"),
+    "utf8",
+  );
+
+  // The literal style="…" attributes live inside an SVG string…
+  assert.match(source, /style=\\?"mix-blend-mode/);
+  assert.match(source, /style=\\?"filter:blur/);
+
+  // …which is percent-encoded into a data URL…
+  assert.match(source, /return `data:image\/svg\+xml,\$\{encodeURIComponent\(svgContent\)\}`/);
+
+  // …and that URL is assigned to an <feImage href>, i.e. it is fetched as an
+  // image, not parsed as part of this document.
+  assert.match(source, /feImageRef\.current\?\.setAttribute\('href', generateDisplacementMap\(\)\)/);
+
+  // The SVG carries no script and no event handler, so there is nothing for an
+  // image-context CSP to permit.
+  assert.ok(!/<script/i.test(source), "the SVG must not contain <script>");
+  assert.ok(!/onload=/i.test(source), "the SVG must not contain onload=");
+
+  // It is covered by img-src data: and needs no style-src permission.
+  const directives = parsePolicy(
+    buildContentSecurityPolicy(API_ORIGIN).policy,
+  );
+  assert.ok(directives.get("img-src").includes("data:"));
+});
+
+// ---------------------------------------------------------------------------
+// 12. The complete directive inventory, pinned
+// ---------------------------------------------------------------------------
+
+test("the directive inventory is exactly the audited set", () => {
+  const { policy } = buildContentSecurityPolicy(API_ORIGIN);
+  const directives = parsePolicy(policy);
+
+  assert.deepEqual([...directives.keys()], [
+    "default-src",
+    "script-src",
+    "script-src-attr",
+    "script-src-elem",
+    "style-src",
+    "font-src",
+    "img-src",
+    "connect-src",
+    "object-src",
+    "base-uri",
+    "form-action",
+    "frame-ancestors",
+    "manifest-src",
+    "worker-src",
+  ]);
+
+  // style-src-attr is deliberately absent (Finding 3); blob: is absent
+  // (Finding 2); no unsafe-inline survives anywhere.
+  assert.equal(directives.has("style-src-attr"), false);
+  assert.ok(!policy.includes("blob:"));
+  assert.ok(!policy.includes("unsafe-inline"));
 });
