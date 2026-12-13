@@ -1,0 +1,4626 @@
+diff --git a/backend/app/config.py b/backend/app/config.py
+index 2a821b7..bae3a85 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -176,6 +176,38 @@ class Settings:
+     AUTH_COOKIE_SECURE: bool = os.getenv("AUTH_COOKIE_SECURE", "false").lower() == "true"
+     AUTH_COOKIE_SAMESITE: str = os.getenv("AUTH_COOKIE_SAMESITE", "lax").lower()
+ 
++    # ---- Same-origin API proxy authentication -----------------------------
++    # The browser never talks to this service directly once the Vercel proxy is
++    # in front of it. `SENTINEL_REQUIRE_PROXY_AUTH=1` makes the app accept only
++    # requests that carry the shared secret Vercel injects server-side, so a
++    # direct call to the public Render hostname is refused. It is opt-in and is
++    # intended to be enabled ONLY on the isolated Preview backend.
++    # Accepts the same truthy spellings as the frontend build guard
++    # (`SENTINEL_REQUIRE_API_BASE_URL=1`), so operators do not have to remember a
++    # different convention per service.
++    SENTINEL_REQUIRE_PROXY_AUTH: bool = (
++        os.getenv("SENTINEL_REQUIRE_PROXY_AUTH", "false").strip().lower()
++        in {"1", "true", "yes", "on"}
++    )
++    SENTINEL_PROXY_SHARED_SECRET: str = os.getenv("SENTINEL_PROXY_SHARED_SECRET", "")
++
++    # Exact frontend origin permitted on unsafe requests (defence in depth on top
++    # of the double-submit CSRF token). Empty disables the check.
++    SENTINEL_FRONTEND_ORIGIN: str = os.getenv("SENTINEL_FRONTEND_ORIGIN", "").strip()
++
++    # ---- Client IP attribution behind the proxy ---------------------------
++    # DISABLED by default and must remain disabled until an authorized Preview
++    # proves how Vercel populates the forwarding headers for an external rewrite
++    # (see docs/deployment.md). `request.client.host` is the only source used
++    # while this is off, which is the pre-existing behaviour for every route.
++    #
++    # When enabled, forwarded values are honoured ONLY on requests that already
++    # passed proxy authentication, so a direct caller cannot spoof them.
++    SENTINEL_TRUST_PROXY_CLIENT_IP: bool = (
++        os.getenv("SENTINEL_TRUST_PROXY_CLIENT_IP", "false").strip().lower()
++        in {"1", "true", "yes", "on"}
++    )
++
+     # Comma-separated list of trusted Authentication-Results authserv-id hostnames/domains
+     TRUSTED_AUTHSERV_IDS: str = os.getenv("TRUSTED_AUTHSERV_IDS", "")
+ 
+@@ -226,3 +258,100 @@ if settings.AUTH_COOKIE_SAMESITE not in {"lax", "strict", "none"}:
+ 
+ if settings.AUTH_COOKIE_SAMESITE == "none" and not settings.AUTH_COOKIE_SECURE:
+     raise RuntimeError("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE is none")
++
++# Proxy authentication must fail closed: enabling it without a secret would make
++# every request indistinguishable from an unauthenticated one.
++if settings.SENTINEL_REQUIRE_PROXY_AUTH and not settings.SENTINEL_PROXY_SHARED_SECRET.strip():
++    raise RuntimeError(
++        "SENTINEL_PROXY_SHARED_SECRET must be set when SENTINEL_REQUIRE_PROXY_AUTH is enabled."
++    )
++
++if settings.SENTINEL_PROXY_SHARED_SECRET and len(settings.SENTINEL_PROXY_SHARED_SECRET) < 32:
++    raise RuntimeError("SENTINEL_PROXY_SHARED_SECRET must be at least 32 characters.")
++
++# Mirrors `validateProxySecret()` in frontend/scripts/api-upstream-origin.mjs.
++# The secret is transmitted in an HTTP header, which cannot carry non-ASCII or
++# control characters, so a secret outside printable ASCII can never authenticate
++# a real proxy request. Rejecting it at startup turns a silent "every request is
++# rejected" into an actionable build/rollout failure.
++if settings.SENTINEL_PROXY_SHARED_SECRET and not all(
++    "\x21" <= character <= "\x7e" for character in settings.SENTINEL_PROXY_SHARED_SECRET
++):
++    raise RuntimeError(
++        "SENTINEL_PROXY_SHARED_SECRET must be printable ASCII without spaces. "
++        "Generate one with `openssl rand -hex 32`."
++    )
++
++if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and not settings.SENTINEL_REQUIRE_PROXY_AUTH:
++    raise RuntimeError(
++        "SENTINEL_TRUST_PROXY_CLIENT_IP requires SENTINEL_REQUIRE_PROXY_AUTH, because "
++        "forwarded client IPs are only trustworthy on requests proven to come through the proxy."
++    )
++
++def normalize_frontend_origin(raw_value: str) -> str:
++    """Return the canonical bare origin for `SENTINEL_FRONTEND_ORIGIN`.
++
++    Policy: accept exactly one optional trailing slash and normalize it away.
++
++    Browsers serialize `Origin` without a trailing slash, so an operator who sets
++    `https://app.example.com/` would otherwise configure a value that can never
++    match and every unsafe cross-origin-less request would be rejected. Rejecting
++    the slash outright would be safe but hostile; normalizing it keeps the
++    comparison exact while accepting the obvious intent.
++
++    Everything else that is not a bare origin is a hard startup error:
++    credentials, any path other than "" or "/", query strings, fragments,
++    non-http(s) schemes, and unparseable values. Host and scheme are lowercased
++    because both are case-insensitive and browsers always serialize them that
++    way; the *incoming* Origin is normalized identically before comparison, so
++    this does not loosen the check.
++    """
++    value = (raw_value or "").strip()
++    if not value:
++        return ""
++
++    try:
++        parsed = urlsplit(value)
++    except ValueError as error:
++        raise RuntimeError(
++            "SENTINEL_FRONTEND_ORIGIN is not a parseable URL. "
++            "Use a bare http(s) origin, e.g. https://app.example.com"
++        ) from error
++
++    if parsed.scheme not in {"http", "https"}:
++        raise RuntimeError(
++            "SENTINEL_FRONTEND_ORIGIN must use the http or https scheme, "
++            "e.g. https://app.example.com"
++        )
++    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
++        raise RuntimeError(
++            "SENTINEL_FRONTEND_ORIGIN must not contain embedded credentials."
++        )
++    if not parsed.hostname:
++        raise RuntimeError(
++            "SENTINEL_FRONTEND_ORIGIN must include a hostname, e.g. https://app.example.com"
++        )
++    if parsed.path not in {"", "/"}:
++        raise RuntimeError(
++            "SENTINEL_FRONTEND_ORIGIN must not contain a path. "
++            "Use a bare origin, e.g. https://app.example.com"
++        )
++    if parsed.query or parsed.fragment:
++        raise RuntimeError(
++            "SENTINEL_FRONTEND_ORIGIN must not contain a query string or fragment."
++        )
++
++    # `hostname` strips brackets from IPv6 literals; re-add them so the
++    # reconstructed origin is a valid URL authority.
++    host = parsed.hostname
++    if ":" in host:
++        host = f"[{host}]"
++    port = parsed.port
++    if port is not None:
++        host = f"{host}:{port}"
++    return f"{parsed.scheme.lower()}://{host.lower()}"
++
++
++settings.SENTINEL_FRONTEND_ORIGIN = normalize_frontend_origin(
++    settings.SENTINEL_FRONTEND_ORIGIN
++)
+diff --git a/backend/app/main.py b/backend/app/main.py
+index ccf96c0..1459717 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -1,4 +1,6 @@
+ import uuid
++import hmac
++import ipaddress
+ import hashlib
+ import asyncio
+ import secrets
+@@ -8,10 +10,13 @@ import logging
+ from contextlib import asynccontextmanager
+ from typing import List, Dict, Any, Optional
+ from datetime import datetime
++from urllib.parse import urlsplit
+ 
+ from fastapi import FastAPI, HTTPException, Depends, status, Request, Response
+ from fastapi.responses import JSONResponse
+ from fastapi.middleware.cors import CORSMiddleware
++from starlette.middleware import Middleware
++from starlette.middleware.base import BaseHTTPMiddleware
+ from sqlalchemy.orm import Session
+ from sqlalchemy import func, text
+ from app import telemetry
+@@ -99,6 +104,61 @@ logging.basicConfig(level=logging.INFO)
+ logger = logging.getLogger("sentinel.api")
+ logger.addFilter(SensitiveLogFilter())
+ 
++# ---- Client IP attribution -------------------------------------------------
++#
++# `get_remote_address()` returns `request.client.host`. With no trusted-proxy
++# configuration that is the TCP peer, which behind Vercel is Vercel's egress
++# address, not the visitor — every user would share one rate-limit bucket.
++#
++# Trusting a forwarding header is only safe if two things hold:
++#   1. the request provably arrived through the proxy (so a direct caller cannot
++#      forge the header), and
++#   2. the header's overwrite semantics are known.
++#
++# (1) is satisfied by the proxy shared secret. (2) is NOT yet proven for Vercel's
++# external rewrites, so this stays off unless explicitly enabled and is verified
++# in a Preview. Until then attribution remains an explicit open risk.
++
++def _parse_forwarded_ip(value: Optional[str]) -> Optional[str]:
++    """Parse a single forwarded hop, rejecting anything ambiguous.
++
++    Deliberately strict: exactly one address, no port, no zone, no list. A
++    malformed value yields None rather than a guess.
++    """
++    if not value:
++        return None
++    candidate = value.strip()
++    if not candidate or "," in candidate or ";" in candidate or " " in candidate:
++        return None
++    # Reject "1.2.3.4:5678" and "[::1]:5678" style values.
++    if candidate.startswith("["):
++        if not candidate.endswith("]"):
++            return None
++        candidate = candidate[1:-1]
++    elif candidate.count(":") == 1:
++        return None
++    try:
++        return str(ipaddress.ip_address(candidate))
++    except ValueError:
++        return None
++
++
++def resolve_client_ip(request: Request) -> str:
++    """Best available client IP for rate limiting.
++
++    Default: the TCP peer, exactly as before. When proxy IP trust is enabled AND
++    the request passed proxy authentication, Vercel's documented single-value
++    headers are used. `x-forwarded-for` is used only when it holds exactly one
++    valid address, because a chain would be ambiguous.
++    """
++    if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and _proxy_auth_ok(request):
++        for header in ("x-real-ip", "x-vercel-forwarded-for", "x-forwarded-for"):
++            parsed = _parse_forwarded_ip(request.headers.get(header))
++            if parsed:
++                return parsed
++    return get_remote_address(request)
++
++
+ # Configure Rate Limiter (SlowAPI)
+ def security_rate_limit_key(request: Request) -> str:
+     """
+@@ -106,7 +166,7 @@ def security_rate_limit_key(request: Request) -> str:
+     Authenticated requests are isolated by their opaque server session plus source IP;
+     anonymous requests remain IP-scoped so a new guest cookie cannot reset the limit.
+     """
+-    client_ip = get_remote_address(request)
++    client_ip = resolve_client_ip(request)
+     session = request.cookies.get(settings.AUTH_COOKIE_NAME)
+     if session:
+         return "session:" + hashlib.sha256(
+@@ -175,7 +235,7 @@ def security_daily_analysis_quota_key(request: Request) -> str:
+                 detail="Could not validate credentials or session expired.",
+             )
+ 
+-    client_ip = get_remote_address(request)
++    client_ip = resolve_client_ip(request)
+     return f"ip:{client_ip}"
+ 
+ limiter = Limiter(
+@@ -229,7 +289,184 @@ async def _read_limited_request_body(request: Request) -> bytes:
+     request._body = body
+     return body
+ 
+-@app.middleware("http")
++# ---- Same-origin proxy authentication -------------------------------------
++#
++# When Vercel proxies /api/* to this service it injects a shared secret header
++# via a request-header transform. `set` semantics mean a client-supplied copy is
++# overwritten, so the header cannot be forged from the browser. Enabling
++# `SENTINEL_REQUIRE_PROXY_AUTH` makes the app accept requests only through that
++# proxy, so a direct call to the public Render hostname is refused.
++#
++# Only the health/readiness probes are exempt, because Render's own health check
++# reaches the service directly and cannot know the secret.
++
++PROXY_AUTH_HEADER = "x-sentinel-proxy-auth"
++
++# Paths Render's health check must reach without proxy credentials. Exact match
++# only: a prefix match would exempt /api/health/../auth/me style paths.
++DIRECT_HEALTH_EXEMPT_PATHS = frozenset({"/api/health", "/api/ready"})
++
++
++def _is_direct_health_exempt(request: Request) -> bool:
++    return (
++        request.method in {"GET", "HEAD"}
++        and request.url.path in DIRECT_HEALTH_EXEMPT_PATHS
++    )
++
++
++def _proxy_auth_ok(request: Request) -> bool:
++    """Constant-time check of the proxy shared secret.
++
++    The supplied header is attacker-controlled, so it is treated as opaque bytes:
++
++      * ASGI decodes header values as latin-1, so a raw non-ASCII byte arrives as
++        a `str` with code points >= 0x80. Comparing two `str` objects raises
++        `TypeError` (not a mismatch) when either side is non-ASCII, which would
++        surface as a 500 and let a caller distinguish "malformed" from "wrong".
++      * Both sides are therefore encoded to bytes and compared with
++        `hmac.compare_digest`, which handles arbitrary byte strings and stays
++        constant-time for equal-length inputs.
++
++    The expected side is additionally required to be printable ASCII (enforced
++    at startup in `config.py`, mirroring the frontend validator), so a
++    misconfigured secret fails the build rather than every request.
++    """
++    if not settings.SENTINEL_REQUIRE_PROXY_AUTH:
++        return True
++    expected = settings.SENTINEL_PROXY_SHARED_SECRET
++    # Defence in depth: config.py already refuses to start in this state.
++    if not expected:
++        return False
++    provided = request.headers.get(PROXY_AUTH_HEADER)
++    if not provided:
++        return False
++
++    try:
++        expected_bytes = expected.encode("ascii")
++        provided_bytes = provided.encode("latin-1", "strict")
++    except (UnicodeEncodeError, UnicodeDecodeError):
++        # A secret that is not ASCII, or a header that cannot be represented as
++        # bytes, is a malformed credential — indistinguishable from a mismatch.
++        return False
++
++    return hmac.compare_digest(provided_bytes, expected_bytes)
++
++
++def _origin_permitted(request: Request) -> bool:
++    """Defence-in-depth Origin/Referer check for unsafe browser requests.
++
++    Sits alongside the double-submit token; it does not replace it. A request is
++    permitted when its Origin (or, absent that, the Referer's origin) equals the
++    configured frontend origin.
++
++    No header at all is permitted: browsers always send Origin on cross-site
++    unsafe requests, so a header-less request is a non-browser client that cannot
++    be carrying a victim's cookies. Rejecting those would break legitimate
++    server-to-server and test clients without adding protection.
++    """
++    expected = settings.SENTINEL_FRONTEND_ORIGIN
++    if not expected:
++        return True
++
++    origin = request.headers.get("origin")
++    if origin is not None:
++        return _canonical_origin(origin) == expected
++
++    referer = request.headers.get("referer")
++    if referer:
++        return _canonical_origin(referer) == expected
++
++    return True
++
++
++def _canonical_origin(url: str) -> str:
++    """Reduce a browser-supplied URL to `scheme://host[:port]`, or "" if unusable.
++
++    Browsers serialize `Origin` with a lowercase scheme and host and no trailing
++    slash, and `Referer` as a full URL. Anything that is not a well-formed
++    http(s) URL with an authority yields "", which never equals a configured
++    origin, so malformed input fails closed.
++
++    This does not loosen the comparison: the configured value is normalized by
++    the same rules at startup (see `config.normalize_frontend_origin`), and the
++    final equality check stays exact.
++    """
++    try:
++        parsed = urlsplit(url.strip())
++    except ValueError:
++        return ""
++    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
++        return ""
++    if "@" in parsed.netloc:
++        return ""
++    host = parsed.hostname.lower()
++    if ":" in host:
++        host = f"[{host}]"
++    try:
++        port = parsed.port
++    except ValueError:
++        return ""
++    if port is not None:
++        host = f"{host}:{port}"
++    return f"{parsed.scheme.lower()}://{host}"
++
++
++def secret_safe_equal(left: str, right: str) -> bool:
++    """Constant-time string comparison that tolerates non-ASCII input."""
++    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
++
++
++async def proxy_auth_guard(request: Request, call_next):
++    """Reject requests that did not arrive through the Vercel proxy.
++
++    This is the OUTERMOST application middleware (see the explicit stack near
++    the end of this module), so a direct request is rejected before any
++    database-backed session resolution, CSRF evaluation, rate-limit accounting
++    or route processing happens.
++    """
++    if _is_direct_health_exempt(request) or _proxy_auth_ok(request):
++        return await call_next(request)
++
++    # Deliberately terse and identical for missing/wrong values, so the response
++    # cannot be used to probe the secret. The secret itself is never logged.
++    # The no-store headers are applied by `api_cache_control`, which wraps this.
++    return JSONResponse(
++        status_code=status.HTTP_403_FORBIDDEN,
++        content={"detail": "Request did not originate from the application proxy."},
++    )
++
++
++def _apply_api_cache_control(request: Request, response) -> None:
++    """Force a `private, no-store` contract on every `/api/*` response.
++
++    Handled errors are rendered by Starlette's `ExceptionMiddleware`, which sits
++    *inside* the user middleware stack, so their responses propagate back
++    through `call_next` on the normal path and are covered here. A genuinely
++    unhandled exception is converted to a 500 by `ServerErrorMiddleware`, which
++    sits *outside* the user stack; no user middleware can add headers to that
++    response, so the deployment-level `x-vercel-enable-rewrite-caching: 0` and
++    the proxy's own no-store transform remain the backstop for that case.
++    """
++    if request.url.path.startswith("/api/"):
++        response.headers["Cache-Control"] = "private, no-store"
++        response.headers["CDN-Cache-Control"] = "no-store"
++        response.headers["Vercel-CDN-Cache-Control"] = "no-store"
++
++
++async def api_cache_control(request: Request, call_next):
++    """Mark every /api/* response as unshareable.
++
++    Authenticated JSON must never be stored by a shared cache. This applies to
++    error responses too: a 401 or a 500 is just as user-specific as a 200, and
++    it applies to short-circuit responses produced by middleware *inside* this
++    one (proxy-auth rejection, CSRF rejection, request-size rejection), because
++    those return through `call_next` like any other response.
++    """
++    response = await call_next(request)
++    _apply_api_cache_control(request, response)
++    return response
++
++
+ async def request_size_guard(request: Request, call_next):
+     content_length = request.headers.get("content-length")
+     if content_length:
+@@ -302,7 +539,6 @@ def _clear_auth_cookies(response: Response) -> None:
+     response.delete_cookie(settings.AUTH_COOKIE_NAME, path="/")
+     response.delete_cookie(settings.CSRF_COOKIE_NAME, path="/")
+ 
+-@app.middleware("http")
+ async def auth_context_middleware(request: Request, call_next):
+     """
+     Resolves session authentication once per request lifecycle, precomputing the stable
+@@ -345,9 +581,15 @@ async def auth_context_middleware(request: Request, call_next):
+ 
+     return await call_next(request)
+ 
+-@app.middleware("http")
+ async def csrf_protection(request: Request, call_next):
+     if request.method not in {"GET", "HEAD", "OPTIONS"}:
++        # Defence in depth, evaluated before the token so a cross-site attempt is
++        # rejected on origin alone. Neither check replaces the other.
++        if not _origin_permitted(request):
++            return JSONResponse(
++                status_code=status.HTTP_403_FORBIDDEN,
++                content={"detail": "CSRF validation failed."},
++            )
+         cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME)
+         header_token = request.headers.get("X-CSRF-Token")
+         if not cookie_token or not header_token or not secrets.compare_digest(cookie_token, header_token):
+@@ -368,18 +610,9 @@ async def csrf_protection(request: Request, call_next):
+         )
+     return response
+ 
+-# Configure CORS
+-allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
+-app.add_middleware(
+-    CORSMiddleware,
+-    allow_origins=allowed_origins,
+-    allow_credentials=True,
+-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+-    allow_headers=["Content-Type", "X-CSRF-Token"],
+-)
++    app.add_middleware(_middleware.cls, *_middleware.args, **_middleware.kwargs)
+ 
+ # Security Headers Middleware
+-@app.middleware("http")
+ async def add_security_headers(request: Request, call_next):
+     response = await call_next(request)
+     response.headers["X-Content-Type-Options"] = "nosniff"
+@@ -1102,6 +1335,95 @@ def clear_history(
+     return {"status": "success", "message": "History cleared successfully."}
+ 
+ 
++# ---------------------------------------------------------------------------
++# Middleware stack — explicit, ordered, and declared in ONE place.
++#
++# Semantics that make this easy to get wrong:
++#   * `Starlette.add_middleware()` does `user_middleware.insert(0, ...)`, so the
++#     LAST call becomes the OUTERMOST layer. The previous layout used
++#     `@app.middleware("http")` decorators, which have the same insert-at-front
++#     behaviour but read top-to-bottom in source order; the result was that
++#     `proxy_auth_guard` ended up INNERMOST and therefore ran *after*
++#     database-backed session resolution.
++#   * Starlette wraps the list so that `user_middleware[0]` is outermost, i.e.
++#     requests traverse the list front-to-back.
++#
++# So this list is written in the order a request actually encounters it, and is
++# registered in reverse below. The single `app.add_middleware(Middleware(...))`
++# call keeps the stack atomic: a later `add_middleware` anywhere in this module
++# cannot silently displace it.
++#
++# Why this order:
++#   * `proxy_auth_guard` is outer enough that a direct, uncredentialed request is
++#     rejected before `auth_context_middleware` opens a database session, before
++#     CSRF is evaluated, and before any route handler runs.
++#   * `api_cache_control` sits outside every short-circuit (proxy auth, CORS
++#     preflight, CSRF, size limit) so their responses all carry `no-store`, but
++#     inside `add_security_headers` so the API no-store values are applied last
++#     and cannot be overwritten by the global header layer.
++# ---------------------------------------------------------------------------
++# ---------------------------------------------------------------------------
++# Unhandled-exception contract.
++#
++# Starlette wraps the whole user middleware stack in `ServerErrorMiddleware`, so
++# an unhandled exception is turned into a 500 *outside* every layer above —
++# including `api_cache_control`. Without this handler that 500 carries no cache
++# directives, and Vercel's CDN could store it.
++#
++# A 500/Exception handler is the supported extension point: `ServerErrorMiddleware`
++# calls it to build the response, and then always re-raises so the server still
++# logs the error and test clients can still choose to see it. The response is
++# deliberately generic — no exception text, type or traceback — so nothing
++# internal is exposed.
++# ---------------------------------------------------------------------------
++SERVICE_UNAVAILABLE_DETAIL = "Internal server error."
++
++
++async def _unhandled_exception_response(request: Request, exc: Exception):
++    logger.error(
++        "event=unhandled_exception path=%s method=%s error_type=%s",
++        request.url.path,
++        request.method,
++        type(exc).__name__,
++    )
++    response = JSONResponse(
++        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++        content={"detail": SERVICE_UNAVAILABLE_DETAIL},
++    )
++    if request.url.path.startswith("/api/"):
++        response.headers["Cache-Control"] = "private, no-store"
++        response.headers["CDN-Cache-Control"] = "no-store"
++        response.headers["Vercel-CDN-Cache-Control"] = "no-store"
++    return response
++
++
++app.add_exception_handler(Exception, _unhandled_exception_response)
++
++
++allowed_origins = parse_allowed_origins(settings.ALLOWED_ORIGINS, production=settings.ENVIRONMENT == "production")
++
++# Outermost first — the order a request traverses.
++MIDDLEWARE_STACK = [
++    Middleware(BaseHTTPMiddleware, dispatch=add_security_headers),
++    Middleware(BaseHTTPMiddleware, dispatch=api_cache_control),
++    Middleware(BaseHTTPMiddleware, dispatch=proxy_auth_guard),
++    Middleware(
++        CORSMiddleware,
++        allow_origins=allowed_origins,
++        allow_credentials=True,
++        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
++        allow_headers=["Content-Type", "X-CSRF-Token"],
++    ),
++    Middleware(BaseHTTPMiddleware, dispatch=csrf_protection),
++    Middleware(BaseHTTPMiddleware, dispatch=auth_context_middleware),
++    Middleware(BaseHTTPMiddleware, dispatch=request_size_guard),
++]
++
++# `add_middleware` inserts at index 0, so register in reverse to preserve the
++# declared outermost-first order.
++for _middleware in reversed(MIDDLEWARE_STACK):
++    app.add_middleware(_middleware.cls, *_middleware.args, **_middleware.kwargs)
++
+ app.add_middleware(telemetry.RequestTelemetry, routes=app.routes)
+ 
+ 
+diff --git a/backend/tests/test_middleware_order.py b/backend/tests/test_middleware_order.py
+new file mode 100644
+index 0000000..e259e07
+--- /dev/null
++++ b/backend/tests/test_middleware_order.py
+@@ -0,0 +1,348 @@
++"""Regression tests for middleware ordering and cache-control coverage.
++
++These tests exercise the real ASGI application. They do not assert on source
++text or on `app.user_middleware` alone: ordering is proven by *observable
++behaviour* — which layer short-circuits, and whether a database session is
++opened before the proxy credential is checked.
++
++The defect these lock down: `proxy_auth_guard` was registered with
++`@app.middleware("http")`, and because Starlette's `add_middleware()` does
++`user_middleware.insert(0, ...)`, it became the INNERMOST layer. A direct,
++uncredentialed request therefore reached `auth_context_middleware` — which
++opens a database session and resolves a session cookie — before being rejected.
++
++Every test uses dummy values. No network access, no real secret, no production
++database.
++"""
++
++import os
++
++import pytest
++from fastapi.testclient import TestClient
++
++os.environ.setdefault("ENVIRONMENT", "test")
++
++SECRET = "test-only-secret-0123456789abcdefghijklmnop"
++PROXY_HEADER = "x-sentinel-proxy-auth"
++FRONTEND_ORIGIN = "https://sentinel-preview.sentinel-app.test"
++CSRF_COOKIE = "sentinel_csrf"
++
++NO_STORE = ("Cache-Control", "CDN-Cache-Control", "Vercel-CDN-Cache-Control")
++
++
++@pytest.fixture()
++def proxied(monkeypatch):
++    """Proxy auth on, with a known dummy secret."""
++    from app.config import settings
++
++    monkeypatch.setattr(settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++    monkeypatch.setattr(settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    return settings
++
++
++@pytest.fixture()
++def client():
++    from app.main import app
++
++    return TestClient(app)
++
++
++@pytest.fixture()
++def isolated_db():
++    """Give this module its own database so it never depends on test order.
++
++    Other modules install a session-wide `get_db` override at import time; this
++    fixture keeps the login-path test deterministic regardless of what ran first.
++    """
++    from sqlalchemy import create_engine
++    from sqlalchemy.orm import sessionmaker
++    from sqlalchemy.pool import StaticPool
++
++    from app.db import Base, get_db
++    from app.main import app
++
++    engine = create_engine(
++        "sqlite://",
++        connect_args={"check_same_thread": False},
++        poolclass=StaticPool,
++    )
++    Base.metadata.create_all(bind=engine)
++    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
++
++    def override_get_db():
++        db = SessionLocal()
++        try:
++            yield db
++        finally:
++            db.close()
++
++    previous = app.dependency_overrides.get(get_db)
++    app.dependency_overrides[get_db] = override_get_db
++    try:
++        yield
++    finally:
++        if previous is None:
++            app.dependency_overrides.pop(get_db, None)
++        else:
++            app.dependency_overrides[get_db] = previous
++        Base.metadata.drop_all(bind=engine)
++        engine.dispose()
++
++
++def _assert_no_store(response, label):
++    for header in NO_STORE:
++        value = response.headers.get(header)
++        assert value is not None, f"{label}: missing {header} on a {response.status_code} response"
++        if header == "Cache-Control":
++            assert value == "private, no-store", f"{label}: {header}={value!r}"
++        else:
++            assert value == "no-store", f"{label}: {header}={value!r}"
++
++
++# ---------------------------------------------------------------------------
++# Ordering: proxy auth is an outer gate
++# ---------------------------------------------------------------------------
++
++
++def test_outermost_middleware_order_is_pinned():
++    """Pin the layer order so a future `add_middleware` cannot displace it.
++
++    `user_middleware[0]` is outermost. This complements the behavioural tests
++    below rather than replacing them: it fails loudly on an accidental reorder,
++    while the behaviour tests prove the security consequence.
++    """
++    from app.main import app
++
++    layers = []
++    for middleware in app.user_middleware:
++        dispatch = middleware.kwargs.get("dispatch")
++        layers.append(getattr(dispatch, "__name__", middleware.cls.__name__))
++
++    assert layers.index("proxy_auth_guard") < layers.index("auth_context_middleware"), (
++        "proxy auth must be outside database-backed session resolution"
++    )
++    assert layers.index("proxy_auth_guard") < layers.index("csrf_protection")
++    assert layers.index("api_cache_control") < layers.index("proxy_auth_guard")
++    assert layers.index("add_security_headers") < layers.index("api_cache_control")
++
++
++def test_direct_request_rejected_before_session_resolution(proxied, monkeypatch):
++    """A direct request must not cause a session lookup or a DB call.
++
++    This is the security property, not just the ordering: if the guard ran after
++    `auth_context_middleware`, a session cookie would be resolved (a database
++    round trip) for a request that is about to be rejected.
++    """
++    import app.main as main
++
++    calls = {"session_lookups": 0}
++    original = main.get_user_id_from_session
++
++    def counting_lookup(token, db):
++        calls["session_lookups"] += 1
++        return original(token, db)
++
++    monkeypatch.setattr(main, "get_user_id_from_session", counting_lookup)
++
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.get("/api/auth/me", cookies={"sentinel_session": "a" * 43})
++
++    assert response.status_code == 403
++    assert calls["session_lookups"] == 0, (
++        "session resolution ran for an uncredentialed direct request — "
++        "proxy auth is not an outer gate"
++    )
++
++
++def test_direct_unsafe_request_never_reaches_csrf(proxied):
++    """Without a proxy credential the response must be the proxy's, not CSRF's.
++
++    The two rejections are distinguishable by their detail message, which is how
++    this test proves the proxy layer short-circuited first.
++    """
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.post("/api/auth/login", json={"email": "a@b.test", "password": "x"})
++
++    assert response.status_code == 403
++    assert "proxy" in response.json()["detail"].lower()
++
++
++def test_valid_proxy_credential_reaches_the_next_layer(proxied):
++    """A correct credential must pass through to the route (401 = no session)."""
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.get("/api/auth/me", headers={PROXY_HEADER: SECRET})
++
++    assert response.status_code == 401
++    assert "proxy" not in response.json().get("detail", "").lower()
++
++
++def test_wrong_proxy_credential_is_indistinguishable_from_missing(proxied):
++    from app.main import app
++
++    client = TestClient(app)
++    missing = client.get("/api/auth/me")
++    wrong = client.get("/api/auth/me", headers={PROXY_HEADER: "x" * len(SECRET)})
++
++    assert missing.status_code == wrong.status_code == 403
++    assert missing.json() == wrong.json()
++
++
++# ---------------------------------------------------------------------------
++# Cache-control coverage of short-circuit responses
++# ---------------------------------------------------------------------------
++
++
++def test_proxy_auth_rejection_has_no_store_headers(proxied):
++    from app.main import app
++
++    client = TestClient(app)
++    for path in ("/api/auth/me", "/api/history", "/api/analyze"):
++        _assert_no_store(client.get(path), f"proxy rejection {path}")
++
++
++def test_csrf_rejection_has_no_store_headers(proxied):
++    """CSRF rejects after proxy auth passes, so this exercises the inner path."""
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.post(
++        "/api/auth/login",
++        json={"email": "a@b.test", "password": "x"},
++        headers={PROXY_HEADER: SECRET},
++    )
++    assert response.status_code == 403
++    assert "csrf" in response.json()["detail"].lower()
++    _assert_no_store(response, "csrf rejection")
++
++
++def test_origin_mismatch_rejection_has_no_store_headers(proxied):
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.post(
++        "/api/auth/login",
++        json={"email": "a@b.test", "password": "x"},
++        headers={PROXY_HEADER: SECRET, "origin": "https://evil.example"},
++    )
++    assert response.status_code == 403
++    _assert_no_store(response, "origin rejection")
++
++
++def test_request_size_rejection_has_no_store_headers(proxied):
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.post(
++        "/api/analyze",
++        content=b"{}",
++        headers={
++            PROXY_HEADER: SECRET,
++            "content-type": "application/json",
++            "content-length": "9999999",
++            "x-csrf-token": "t",
++            "origin": FRONTEND_ORIGIN,
++        },
++        cookies={CSRF_COOKIE: "t"},
++    )
++    assert response.status_code == 413
++    _assert_no_store(response, "size rejection")
++
++
++def test_handled_error_has_no_store_headers(proxied):
++    """A 404 raised inside the app is still covered by the cache layer."""
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.get("/api/does-not-exist", headers={PROXY_HEADER: SECRET})
++    assert response.status_code == 404
++    _assert_no_store(response, "handled 404")
++
++
++def test_normal_response_has_no_store_headers(proxied):
++    from app.main import app
++
++    client = TestClient(app)
++    _assert_no_store(client.get("/api/auth/me", headers={PROXY_HEADER: SECRET}), "normal 401")
++
++
++# ---------------------------------------------------------------------------
++# Exemptions and preserved behaviour
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("path", ["/api/health", "/api/ready"])
++def test_health_and_readiness_exempt_without_credential(proxied, path):
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.get(path)
++    assert response.status_code in (200, 503), f"{path} must be reachable without a credential"
++    assert "proxy" not in response.text.lower()
++
++
++@pytest.mark.parametrize(
++    "path",
++    [
++        "/api/health/../auth/me",
++        "/api/health/extra",
++        "/api/ready/../auth/me",
++        "/api/readyz",
++        "/api/healthz",
++    ],
++)
++def test_exemptions_are_exact_not_prefix(proxied, path):
++    """Only the two literal probes are exempt; anything near them is not."""
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.get(path)
++    assert response.status_code == 403, f"{path} must not be exempt"
++
++
++def test_security_headers_still_present(proxied):
++    from app.main import app
++
++    client = TestClient(app)
++    response = client.get("/api/health", headers={PROXY_HEADER: SECRET})
++    for header in (
++        "X-Content-Type-Options",
++        "X-Frame-Options",
++        "Referrer-Policy",
++        "Permissions-Policy",
++    ):
++        assert header in response.headers, f"security header {header} lost"
++
++
++def test_csrf_double_submit_still_enforced(proxied, isolated_db):
++    """A valid token pair plus a matching Origin must get past CSRF."""
++    from app.main import app
++
++    client = TestClient(app)
++    token = "csrf-token-value"
++    response = client.post(
++        "/api/auth/login",
++        json={"email": "a@b.test", "password": "definitely-wrong"},
++        headers={
++            PROXY_HEADER: SECRET,
++            "x-csrf-token": token,
++            "origin": FRONTEND_ORIGIN,
++        },
++        cookies={CSRF_COOKIE: token},
++    )
++    # Passed CSRF: the failure is now authentication, not CSRF.
++    assert response.status_code != 403 or "csrf" not in response.json().get("detail", "").lower()
++
++
++def test_trusted_client_ip_is_still_off_by_default(proxied):
++    from app.config import settings
++
++    assert settings.SENTINEL_TRUST_PROXY_CLIENT_IP is False, (
++        "trusted forwarded client IPs must remain disabled by default"
++    )
+diff --git a/backend/tests/test_phase12_edge_cases.py b/backend/tests/test_phase12_edge_cases.py
+new file mode 100644
+index 0000000..5e51960
+--- /dev/null
++++ b/backend/tests/test_phase12_edge_cases.py
+@@ -0,0 +1,471 @@
++"""Phase 1.2 regression tests: proxy edge cases and deployment contract.
++
++Covers four independently reviewed findings:
++
++  A. A non-ASCII proxy-auth header must be rejected like any other bad
++     credential. Comparing two `str` objects with `hmac.compare_digest()` raises
++     `TypeError` when either side is non-ASCII, which surfaced as a 500 and let
++     a caller distinguish "malformed" from "wrong".
++  C. `SENTINEL_FRONTEND_ORIGIN` must normalize to a canonical bare origin, so a
++     configured trailing slash cannot silently break the exact Origin check.
++  D. An unhandled exception on `/api/*` is converted to a 500 by
++     `ServerErrorMiddleware`, which sits outside the user middleware stack, so
++     `api_cache_control` cannot decorate it. A 500/Exception handler now sets
++     the same no-store contract and returns a generic body.
++
++Finding B is frontend-only and lives in `frontend/scripts/vercel-route-table.test.mjs`.
++
++Every test uses dummy values. No network access, no real secret, no production
++database.
++"""
++
++import asyncio
++import logging
++import os
++
++import pytest
++from fastapi.testclient import TestClient
++
++os.environ.setdefault("ENVIRONMENT", "test")
++
++SECRET = "test-only-secret-0123456789abcdefghijklmnop"
++PROXY_HEADER = "x-sentinel-proxy-auth"
++FRONTEND_ORIGIN = "https://sentinel-preview.sentinel-app.test"
++CSRF_COOKIE = "sentinel_csrf"
++NO_STORE = ("Cache-Control", "CDN-Cache-Control", "Vercel-CDN-Cache-Control")
++
++
++@pytest.fixture()
++def proxied(monkeypatch):
++    from app.config import settings
++
++    monkeypatch.setattr(settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++    monkeypatch.setattr(settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    return settings
++
++
++def _assert_no_store(response, label):
++    for header in NO_STORE:
++        value = response.headers.get(header)
++        assert value is not None, f"{label}: missing {header}"
++        expected = "private, no-store" if header == "Cache-Control" else "no-store"
++        assert value == expected, f"{label}: {header}={value!r}"
++
++
++@pytest.fixture()
++def isolated_db():
++    """Own database, so login-path tests do not depend on test ordering.
++
++    Other modules install a session-wide `get_db` override at import time.
++    """
++    from sqlalchemy import create_engine
++    from sqlalchemy.orm import sessionmaker
++    from sqlalchemy.pool import StaticPool
++
++    from app.db import Base, get_db
++    from app.main import app
++
++    engine = create_engine(
++        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
++    )
++    Base.metadata.create_all(bind=engine)
++    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
++
++    def override_get_db():
++        db = SessionLocal()
++        try:
++            yield db
++        finally:
++            db.close()
++
++    previous = app.dependency_overrides.get(get_db)
++    app.dependency_overrides[get_db] = override_get_db
++    try:
++        yield
++    finally:
++        if previous is None:
++            app.dependency_overrides.pop(get_db, None)
++        else:
++            app.dependency_overrides[get_db] = previous
++        Base.metadata.drop_all(bind=engine)
++        engine.dispose()
++
++
++def call_with_raw_header(raw_value_bytes):
++    """Drive the ASGI app with a raw header byte string, as a server would.
++
++    `TestClient` encodes header values as ASCII and raises before the app runs,
++    so it cannot express a malformed header that a real client can send. ASGI
++    decodes header bytes as latin-1, so writing the scope directly is the only
++    faithful way to reproduce the production input.
++    """
++    from app.main import app
++
++    scope = {
++        "type": "http",
++        "asgi": {"version": "3.0", "spec_version": "2.3"},
++        "http_version": "1.1",
++        "method": "GET",
++        "scheme": "http",
++        "path": "/api/auth/me",
++        "raw_path": b"/api/auth/me",
++        "query_string": b"",
++        "root_path": "",
++        "headers": [
++            (b"host", b"testserver"),
++            (PROXY_HEADER.encode(), raw_value_bytes),
++        ],
++        "client": ("127.0.0.1", 1234),
++        "server": ("testserver", 80),
++    }
++    messages = []
++
++    async def receive():
++        return {"type": "http.request", "body": b"", "more_body": False}
++
++    async def send(message):
++        messages.append(message)
++
++    asyncio.run(app(scope, receive, send))
++
++    start = next(m for m in messages if m["type"] == "http.response.start")
++    headers = {k.decode().lower(): v.decode() for k, v in start["headers"]}
++    body = b"".join(
++        m.get("body", b"") for m in messages if m["type"] == "http.response.body"
++    )
++    return start["status"], headers, body
++
++
++# ---------------------------------------------------------------------------
++# Finding A — non-ASCII proxy credentials
++# ---------------------------------------------------------------------------
++
++
++def test_correct_ascii_credential_is_accepted(proxied):
++    from app.main import app
++
++    response = TestClient(app).get("/api/auth/me", headers={PROXY_HEADER: SECRET})
++    # Accepted by the proxy: the 401 is the absence of a session, not a rejection.
++    assert response.status_code == 401
++    assert "proxy" not in response.json().get("detail", "").lower()
++
++
++def test_wrong_ascii_credential_is_rejected(proxied):
++    from app.main import app
++
++    response = TestClient(app).get(
++        "/api/auth/me", headers={PROXY_HEADER: "x" * len(SECRET)}
++    )
++    assert response.status_code == 403
++    _assert_no_store(response, "wrong ascii")
++
++
++def test_missing_credential_is_rejected(proxied):
++    from app.main import app
++
++    response = TestClient(app).get("/api/auth/me")
++    assert response.status_code == 403
++    _assert_no_store(response, "missing")
++
++
++@pytest.mark.parametrize(
++    "label, raw",
++    [
++        ("latin-1 e-acute", b"caf\xe9"),
++        ("latin-1 high byte", b"\xff\xfe"),
++        ("utf-8 emoji", "\U0001f600".encode("utf-8")),
++        ("utf-8 accented", "sécret".encode("utf-8")),
++        ("valid prefix + utf-8 suffix", SECRET.encode() + "\u00e9".encode("utf-8")),
++    ],
++)
++def test_non_ascii_credential_is_403_not_500(proxied, label, raw):
++    """The defect case: a `str`-vs-`str` compare raised TypeError -> 500."""
++    status, headers, body = call_with_raw_header(raw)
++
++    assert status == 403, f"{label}: expected 403, got {status}"
++    assert headers["cache-control"] == "private, no-store"
++    assert headers["cdn-cache-control"] == "no-store"
++    assert headers["vercel-cdn-cache-control"] == "no-store"
++    assert b"Internal Server Error" not in body
++
++
++def test_non_ascii_rejection_matches_wrong_secret_rejection(proxied):
++    """A malformed credential must be indistinguishable from a wrong one."""
++    bad_status, bad_headers, bad_body = call_with_raw_header(b"caf\xe9")
++    wrong_status, wrong_headers, wrong_body = call_with_raw_header(b"definitely-wrong")
++
++    assert bad_status == wrong_status == 403
++    assert bad_body == wrong_body
++    for header in NO_STORE:
++        assert bad_headers[header.lower()] == wrong_headers[header.lower()]
++
++
++@pytest.mark.parametrize(
++    "label, raw",
++    [
++        ("empty", b""),
++        ("single space", b" "),
++        ("too short", b"abc"),
++        ("extra length", SECRET.encode() + b"EXTRA"),
++        ("secret minus one char", SECRET.encode()[:-1]),
++        ("nul-ish control char", b"abc\x01def"),
++        ("repeated header value", SECRET.encode() + b"," + SECRET.encode()),
++    ],
++)
++def test_other_malformed_credentials_are_403(proxied, label, raw):
++    status, headers, _ = call_with_raw_header(raw)
++    assert status == 403, f"{label}: expected 403, got {status}"
++    assert headers["cache-control"] == "private, no-store"
++
++
++def test_rejection_never_echoes_the_credential(proxied):
++    marker = "LEAK-MARKER-abcdef0123456789"
++    status, headers, body = call_with_raw_header(marker.encode())
++
++    assert status == 403
++    assert marker.encode() not in body
++    assert SECRET.encode() not in body
++    for value in headers.values():
++        assert marker not in value
++        assert SECRET not in value
++
++
++def test_rejection_logs_do_not_contain_the_credential(proxied, caplog):
++    marker = "LEAK-MARKER-abcdef0123456789"
++    with caplog.at_level(logging.DEBUG):
++        call_with_raw_header(marker.encode())
++
++    for record in caplog.records:
++        message = record.getMessage()
++        assert marker not in message
++        assert SECRET not in message
++
++
++# ---------------------------------------------------------------------------
++# Finding C — frontend origin normalization
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    "raw, expected",
++    [
++        ("https://app.example.com", "https://app.example.com"),
++        ("https://app.example.com/", "https://app.example.com"),
++        ("https://App.Example.COM/", "https://app.example.com"),
++        ("https://app.example.com:8443", "https://app.example.com:8443"),
++        ("https://app.example.com:8443/", "https://app.example.com:8443"),
++        ("http://localhost:5173", "http://localhost:5173"),
++        ("  https://app.example.com/  ", "https://app.example.com"),
++        ("", ""),
++    ],
++)
++def test_frontend_origin_normalization(raw, expected):
++    from app.config import normalize_frontend_origin
++
++    assert normalize_frontend_origin(raw) == expected
++
++
++@pytest.mark.parametrize(
++    "raw",
++    [
++        "ftp://app.example.com",
++        "javascript:alert(1)",
++        "https://user:password@app.example.com",
++        "https://user@app.example.com",
++        "https://app.example.com/path",
++        "https://app.example.com/api",
++        "https://app.example.com/?q=1",
++        "https://app.example.com?q=1",
++        "https://app.example.com#fragment",
++        "https://app.example.com/#fragment",
++        "app.example.com",
++    ],
++)
++def test_frontend_origin_rejects_non_origin_forms(raw):
++    from app.config import normalize_frontend_origin
++
++    with pytest.raises(RuntimeError):
++        normalize_frontend_origin(raw)
++
++
++@pytest.mark.parametrize(
++    "raw",
++    ["https://app.example.com", "https://app.example.com/", "https://APP.example.com/"],
++)
++def test_origin_matches_after_normalization(monkeypatch, proxied, isolated_db, raw):
++    """A configured trailing slash must not break the exact comparison."""
++    from app.config import normalize_frontend_origin
++
++    monkeypatch.setattr(
++        proxied, "SENTINEL_FRONTEND_ORIGIN", normalize_frontend_origin(raw)
++    )
++    from app.main import app
++
++    token = "csrf-token-value"
++    response = TestClient(app).post(
++        "/api/auth/login",
++        json={"email": "a@b.test", "password": "x"},
++        headers={
++            PROXY_HEADER: SECRET,
++            "x-csrf-token": token,
++            "origin": "https://app.example.com",
++        },
++        cookies={CSRF_COOKIE: token},
++    )
++    # Not a CSRF/origin rejection: it got through to authentication.
++    assert "csrf" not in response.json().get("detail", "").lower()
++
++
++@pytest.mark.parametrize(
++    "origin",
++    [
++        "https://evil.example",
++        "https://app.example.com.evil.example",
++        "http://app.example.com",
++        "https://app.example.com:9999",
++        "null",
++        "not-a-url",
++        "",
++    ],
++)
++def test_mismatched_or_malformed_origin_is_rejected(monkeypatch, proxied, isolated_db, origin):
++    from app.main import app
++
++    response = TestClient(app).post(
++        "/api/auth/login",
++        json={"email": "a@b.test", "password": "x"},
++        headers={PROXY_HEADER: SECRET, "x-csrf-token": "t", "origin": origin},
++        cookies={CSRF_COOKIE: "t"},
++    )
++    assert response.status_code == 403
++    assert "csrf" in response.json()["detail"].lower()
++
++
++@pytest.mark.parametrize(
++    "referer",
++    [
++        "https://evil.example/steal",
++        f"{FRONTEND_ORIGIN}/",
++        f"{FRONTEND_ORIGIN}/history/42",
++        "not-a-url",
++        "javascript:alert(1)",
++    ],
++)
++def test_referer_is_used_when_origin_absent_and_normalized(monkeypatch, proxied, isolated_db, referer):
++    from app.main import app
++
++    response = TestClient(app).post(
++        "/api/auth/login",
++        json={"email": "a@b.test", "password": "x"},
++        headers={PROXY_HEADER: SECRET, "x-csrf-token": "t", "referer": referer},
++        cookies={CSRF_COOKIE: "t"},
++    )
++    if referer.startswith(FRONTEND_ORIGIN):
++        assert "csrf" not in response.json().get("detail", "").lower()
++    else:
++        assert response.status_code == 403
++
++
++# ---------------------------------------------------------------------------
++# Finding D — unhandled 500 responses
++# ---------------------------------------------------------------------------
++
++
++@pytest.fixture()
++def boom_route(monkeypatch):
++    """Register a route that raises, then remove it so it cannot leak into other tests."""
++    from app.main import app
++
++    marker = "INTERNAL-MARKER-must-not-leak"
++
++    @app.get("/api/__phase12_boom")
++    async def _boom():
++        raise RuntimeError(marker)
++
++    try:
++        yield marker
++    finally:
++        app.router.routes[:] = [
++            route
++            for route in app.router.routes
++            if getattr(route, "path", None) != "/api/__phase12_boom"
++        ]
++
++
++def test_unhandled_api_exception_returns_generic_500(proxied, boom_route):
++    from app.main import app
++
++    client = TestClient(app, raise_server_exceptions=False)
++    response = client.get("/api/__phase12_boom", headers={PROXY_HEADER: SECRET})
++
++    assert response.status_code == 500
++    assert response.json() == {"detail": "Internal server error."}
++
++
++def test_unhandled_api_exception_exposes_nothing_internal(proxied, boom_route):
++    from app.main import app
++
++    client = TestClient(app, raise_server_exceptions=False)
++    response = client.get("/api/__phase12_boom", headers={PROXY_HEADER: SECRET})
++
++    body = response.text
++    assert boom_route not in body
++    assert "RuntimeError" not in body
++    assert "Traceback" not in body
++    assert "app/main.py" not in body
++
++
++def test_unhandled_api_exception_carries_no_store_headers(proxied, boom_route):
++    """The gap: ServerErrorMiddleware sits outside the user middleware stack."""
++    from app.main import app
++
++    client = TestClient(app, raise_server_exceptions=False)
++    _assert_no_store(client.get("/api/__phase12_boom"), "unhandled 500")
++
++
++def test_unhandled_exception_is_still_logged(proxied, boom_route, caplog):
++    """The handler must log, independently of global logging state.
++
++    Another module runs an Alembic migration in a subprocess that calls
++    `fileConfig(disable_existing_loggers=True)`, and an autouse fixture elsewhere
++    only restores loggers for its own module. Sorting this module's tests after
++    that one would otherwise see `sentinel.api` disabled, so the state is
++    normalized here rather than relying on test ordering.
++    """
++    from app.main import app, logger as api_logger
++
++    api_logger.disabled = False
++    with caplog.at_level(logging.ERROR, logger=api_logger.name):
++        TestClient(app, raise_server_exceptions=False).get(
++            "/api/__phase12_boom", headers={PROXY_HEADER: SECRET}
++        )
++
++    assert any(
++        record.name == api_logger.name and "event=unhandled_exception" in record.getMessage()
++        for record in caplog.records
++    )
++
++
++def test_unhandled_exception_still_propagates_for_test_clients(proxied, boom_route):
++    """ServerErrorMiddleware always re-raises; the handler must not swallow it."""
++    from app.main import app
++
++    with pytest.raises(RuntimeError, match="INTERNAL-MARKER-must-not-leak"):
++        TestClient(app).get("/api/__phase12_boom", headers={PROXY_HEADER: SECRET})
++
++
++def test_handled_errors_unchanged(proxied):
++    from app.main import app
++
++    response = TestClient(app).get("/api/does-not-exist", headers={PROXY_HEADER: SECRET})
++    assert response.status_code == 404
++    _assert_no_store(response, "handled 404")
++
++
++def test_normal_response_unchanged(proxied):
++    from app.main import app
++
++    response = TestClient(app).get("/api/auth/me", headers={PROXY_HEADER: SECRET})
++    assert response.status_code == 401
++    _assert_no_store(response, "normal 401")
+diff --git a/backend/tests/test_same_origin_proxy.py b/backend/tests/test_same_origin_proxy.py
+new file mode 100644
+index 0000000..097ffcf
+--- /dev/null
++++ b/backend/tests/test_same_origin_proxy.py
+@@ -0,0 +1,379 @@
++"""Tests for the same-origin API proxy hardening.
++
++Covers proxy authentication, the Origin/Referer defence-in-depth check, the
++no-store cache contract, and client-IP attribution.
++
++Every test uses dummy values. No network access, no real secret, and no
++production database.
++"""
++
++import os
++from urllib.parse import urlsplit
++
++import pytest
++from fastapi.testclient import TestClient
++
++# Applied at import time because `app.config.Settings` reads the environment when
++# the class body is evaluated, not when `settings` is instantiated.
++os.environ.setdefault("ENVIRONMENT", "test")
++
++SECRET = "test-only-secret-0123456789abcdefghijklmnop"
++PROXY_HEADER = "x-sentinel-proxy-auth"
++FRONTEND_ORIGIN = "https://sentinel-preview.sentinel-app.test"
++
++
++@pytest.fixture()
++def proxy_enabled(monkeypatch):
++    """Enable proxy auth + origin checking, then import the app fresh."""
++    from app.config import settings
++
++    monkeypatch.setattr(settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++    monkeypatch.setattr(settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    return settings
++
++
++@pytest.fixture()
++def proxy_disabled(monkeypatch):
++    from app.config import settings
++
++    monkeypatch.setattr(settings, "SENTINEL_REQUIRE_PROXY_AUTH", False)
++    monkeypatch.setattr(settings, "SENTINEL_PROXY_SHARED_SECRET", "")
++    monkeypatch.setattr(settings, "SENTINEL_FRONTEND_ORIGIN", "")
++    return settings
++
++
++@pytest.fixture()
++def client():
++    from app.main import app
++
++    return TestClient(app)
++
++
++# ---------------------------------------------------------------------------
++# Proxy authentication
++# ---------------------------------------------------------------------------
++
++@pytest.mark.parametrize("path", ["/api/auth/me", "/api/history", "/api/admin/metrics"])
++def test_protected_endpoint_rejects_missing_credential(client, proxy_enabled, path):
++    response = client.get(path)
++    assert response.status_code == 403
++    assert "proxy" in response.json()["detail"].lower()
++
++
++def test_protected_endpoint_rejects_wrong_credential(client, proxy_enabled):
++    response = client.get("/api/auth/me", headers={PROXY_HEADER: "x" * len(SECRET)})
++    assert response.status_code == 403
++
++
++def test_protected_endpoint_rejects_malformed_credential(client, proxy_enabled):
++    for value in ["", " ", "short", SECRET + "extra"]:
++        response = client.get("/api/auth/me", headers={PROXY_HEADER: value})
++        assert response.status_code == 403, value
++
++
++def test_protected_endpoint_accepts_correct_credential(client, proxy_enabled):
++    response = client.get("/api/auth/me", headers={PROXY_HEADER: SECRET})
++    # Past the proxy barrier; rejected only because there is no session.
++    assert response.status_code == 401
++    assert "proxy" not in response.json().get("detail", "").lower()
++
++
++def test_direct_access_is_rejected_but_proxied_access_is_not(client, proxy_enabled):
++    """The same request differs only by the proxy header."""
++    direct = client.get("/api/auth/me")
++    proxied = client.get("/api/auth/me", headers={PROXY_HEADER: SECRET})
++    assert direct.status_code == 403
++    assert proxied.status_code != 403
++
++
++def test_comparison_is_constant_time():
++    """`compare_digest` is used rather than `==` for the secret comparison."""
++    import inspect
++
++    from app import main
++
++    source = inspect.getsource(main._proxy_auth_ok)
++    assert "compare_digest" in source
++    assert "== expected" not in source
++
++
++def test_fails_closed_when_secret_missing_while_enabled(monkeypatch):
++    """The module contract refuses to start in this state."""
++    from app.config import settings
++
++    monkeypatch.setattr(settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(settings, "SENTINEL_PROXY_SHARED_SECRET", "")
++
++    from app import main
++
++    request = _fake_request("/api/auth/me", {}, "GET")
++    assert main._proxy_auth_ok(request) is False
++
++
++@pytest.mark.parametrize("method", ["GET", "HEAD"])
++@pytest.mark.parametrize("path", ["/api/health", "/api/ready"])
++def test_health_paths_bypass_proxy_auth_for_render(monkeypatch, method, path):
++    """Render's health check reaches the service directly and cannot know the secret."""
++    from app import main
++
++    # Enable enforcement, otherwise `_proxy_auth_ok` short-circuits to True.
++    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++
++    request = _fake_request(path, {}, method)
++    assert main._is_direct_health_exempt(request) is True
++    # The header is absent, so the normal path would reject it; the exemption is
++    # what keeps Render's probe working.
++    assert main._proxy_auth_ok(request) is False
++
++
++@pytest.mark.parametrize("path", ["/api/healthz", "/api/health/extra", "/api/auth/me"])
++def test_exemption_is_exact_match_only(path):
++    from app import main
++
++    assert main._is_direct_health_exempt(_fake_request(path, {}, "GET")) is False
++
++
++def test_health_endpoint_reachable_without_credential(client, proxy_enabled):
++    response = client.get("/api/health")
++    assert response.status_code == 200
++    assert response.json()["status"] == "healthy"
++
++
++def test_readiness_endpoint_not_blocked_by_proxy_auth(client, proxy_enabled):
++    response = client.get("/api/ready")
++    assert response.status_code != 403
++
++
++def test_proxy_auth_disabled_allows_direct_requests(client, proxy_disabled):
++    response = client.get("/api/auth/me")
++    assert response.status_code == 401  # no session, but not blocked by the proxy
++
++
++# ---------------------------------------------------------------------------
++# Origin / Referer
++# ---------------------------------------------------------------------------
++
++def test_origin_matching_frontend_is_permitted(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    request = _fake_request("/api/analyze", {"origin": FRONTEND_ORIGIN}, "POST")
++    assert main._origin_permitted(request) is True
++
++
++def test_origin_mismatch_is_rejected(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    for origin in ["https://evil.example", "http://sentinel-preview.sentinel-app.test"]:
++        request = _fake_request("/api/analyze", {"origin": origin}, "POST")
++        assert main._origin_permitted(request) is False, origin
++
++
++def test_referer_is_used_when_origin_absent(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    good = _fake_request(
++        "/api/analyze",
++        {"referer": f"{FRONTEND_ORIGIN}/scanner?x=1"},
++        "POST",
++    )
++    bad = _fake_request("/api/analyze", {"referer": "https://evil.example/x"}, "POST")
++    assert main._origin_permitted(good) is True
++    assert main._origin_permitted(bad) is False
++
++
++def test_absent_headers_are_permitted_documented_decision(monkeypatch):
++    """A header-less request is a non-browser client and carries no victim cookies.
++
++    Browsers always send Origin on cross-site unsafe requests, so permitting an
++    absent header does not weaken the check; the double-submit token still
++    applies.
++    """
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    assert main._origin_permitted(_fake_request("/api/analyze", {}, "POST")) is True
++
++
++def test_malformed_referer_is_rejected(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_FRONTEND_ORIGIN", FRONTEND_ORIGIN)
++    for referer in ["not-a-url", "/relative/path", "://missing-scheme"]:
++        request = _fake_request("/api/analyze", {"referer": referer}, "POST")
++        assert main._origin_permitted(request) is False, referer
++
++
++def test_unsafe_request_needs_both_token_pair_and_origin(client, proxy_enabled):
++    """Origin alone is not enough, and the token pair alone is not enough."""
++    body = {"input_type": "url", "content": "https://example.com"}
++
++    # Correct origin, no CSRF pair -> rejected.
++    response = client.post(
++        "/api/analyze",
++        json=body,
++        headers={PROXY_HEADER: SECRET, "origin": FRONTEND_ORIGIN},
++    )
++    assert response.status_code == 403
++
++    # Wrong origin, valid CSRF pair -> rejected.
++    response = client.post(
++        "/api/analyze",
++        json=body,
++        headers={
++            PROXY_HEADER: SECRET,
++            "origin": "https://evil.example",
++            "X-CSRF-Token": "token",
++        },
++        cookies={"sentinel_csrf": "token"},
++    )
++    assert response.status_code == 403
++
++
++def test_wrong_csrf_token_still_rejected(client, proxy_enabled):
++    response = client.post(
++        "/api/analyze",
++        json={"input_type": "url", "content": "https://example.com"},
++        headers={
++            PROXY_HEADER: SECRET,
++            "origin": FRONTEND_ORIGIN,
++            "X-CSRF-Token": "mismatch",
++        },
++        cookies={"sentinel_csrf": "token"},
++    )
++    assert response.status_code == 403
++
++
++# ---------------------------------------------------------------------------
++# Cache control
++# ---------------------------------------------------------------------------
++
++@pytest.mark.parametrize(
++    "path",
++    ["/api/health", "/api/auth/me", "/api/history", "/api/does-not-exist"],
++)
++def test_api_responses_are_no_store(client, proxy_disabled, path):
++    response = client.get(path)
++    assert response.headers["cache-control"] == "private, no-store"
++    assert response.headers["cdn-cache-control"] == "no-store"
++    assert response.headers["vercel-cdn-cache-control"] == "no-store"
++
++
++def test_error_responses_are_no_store(client, proxy_enabled):
++    """A 403 from the proxy guard must not be cached either."""
++    response = client.get("/api/auth/me")
++    assert response.status_code == 403
++    assert response.headers["cache-control"] == "private, no-store"
++
++
++def test_no_public_cache_directive_on_api(client, proxy_disabled):
++    for path in ["/api/health", "/api/nonexistent"]:
++        response = client.get(path)
++        assert "public" not in response.headers.get("cache-control", "")
++
++
++# ---------------------------------------------------------------------------
++# Client IP attribution
++# ---------------------------------------------------------------------------
++
++def test_forwarded_headers_ignored_by_default(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_TRUST_PROXY_CLIENT_IP", False)
++    request = _fake_request(
++        "/api/analyze",
++        {"x-forwarded-for": "1.2.3.4", "x-real-ip": "5.6.7.8"},
++        "POST",
++    )
++    assert main.resolve_client_ip(request) == "10.9.9.9"
++
++
++def test_spoofed_forwarded_headers_rejected_without_proxy_credential(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_TRUST_PROXY_CLIENT_IP", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++
++    request = _fake_request(
++        "/api/analyze",
++        {"x-forwarded-for": "1.2.3.4", "x-real-ip": "5.6.7.8"},
++        "POST",
++    )
++    # No proxy credential, so the forwarded values are not trusted.
++    assert main.resolve_client_ip(request) == "10.9.9.9"
++
++
++def test_trusted_forwarded_ip_used_with_valid_proxy_credential(monkeypatch):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_TRUST_PROXY_CLIENT_IP", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++
++    request = _fake_request(
++        "/api/analyze",
++        {"x-real-ip": "203.0.113.9", PROXY_HEADER: SECRET},
++        "POST",
++    )
++    assert main.resolve_client_ip(request) == "203.0.113.9"
++
++
++@pytest.mark.parametrize(
++    "value",
++    ["1.1.1.1, 2.2.2.2", "1.2.3.4:5678", "[::1]:443", "not-an-ip", "  ", "1.2.3.4;5.6.7.8"],
++)
++def test_ambiguous_or_malformed_forwarded_values_are_rejected(monkeypatch, value):
++    from app import main
++
++    monkeypatch.setattr(main.settings, "SENTINEL_TRUST_PROXY_CLIENT_IP", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_REQUIRE_PROXY_AUTH", True)
++    monkeypatch.setattr(main.settings, "SENTINEL_PROXY_SHARED_SECRET", SECRET)
++
++    request = _fake_request(
++        "/api/analyze",
++        {"x-forwarded-for": value, PROXY_HEADER: SECRET},
++        "POST",
++    )
++    assert main.resolve_client_ip(request) == "10.9.9.9"
++
++
++def test_rate_limit_keys_cover_spoofing_resistance():
++    """Both rate-limit keys derive from the same resolver."""
++    import inspect
++
++    from app import main
++
++    for func in (main.security_rate_limit_key, main.security_daily_analysis_quota_key):
++        source = inspect.getsource(func)
++        assert "get_remote_address(request)" not in source or "resolve_client_ip" in source
++
++
++# ---------------------------------------------------------------------------
++# Helpers
++# ---------------------------------------------------------------------------
++
++def _fake_request(path, headers, method):
++    """Minimal Starlette Request for unit-testing middleware helpers."""
++    from starlette.requests import Request
++
++    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
++    return Request(
++        {
++            "type": "http",
++            "method": method,
++            "path": path,
++            "headers": raw,
++            "query_string": b"",
++            "root_path": "",
++            "version": "3.0",
++            "scheme": "http",
++            "server": ("testserver", 80),
++            "client": ("10.9.9.9", 12345),
++            "url": f"http://testserver{path}",
++        }
++    )
+diff --git a/docs/deployment.md b/docs/deployment.md
+index 96b3528..4881914 100644
+--- a/docs/deployment.md
++++ b/docs/deployment.md
+@@ -570,9 +570,169 @@ must stay `true`: `backend/app/config.py` refuses to start when `SameSite=None`
+ is combined with `Secure=false`.
+ 
+ Third-party cookie restrictions in some browsers can still drop these cookies and
+-break authenticated flows. Serving both the frontend and the API from the same
+-registrable domain (for example `app.example.com` + `api.example.com`) avoids the
+-problem entirely. This is an infrastructure decision, not a code defect.
++break authenticated flows. Section 10.5 describes the same-origin proxy that
++removes the third-party problem; serving both from the same registrable domain
++(for example `app.example.com` + `api.example.com`) is the alternative.
++
++## 10.5 Same-origin API proxy (spike branch — NOT deployed)
++
++> **Status: code-only spike.** Nothing in this section has been deployed. The
++> live `Set-Cookie` propagation and browser-cookie behaviour through a Vercel
++> external rewrite remain **UNVERIFIED** until an authorized Preview deployment
++> is tested. See 10.5.7.
++
++### 10.5.1 Architecture
++
++The browser talks only to its own origin. Vercel proxies `/api/*` to Render
++server-side, so no backend hostname ever reaches JavaScript.
++
++```text
++Browser ──/api/*──> Vercel (same origin) ──authenticated rewrite──> Render ──> PostgreSQL
++```
++
++Consequences:
++
++| Property | Split-site (before) | Same-origin proxy (this spike) |
++| --- | --- | --- |
++| API cookie party | third-party | **first-party** |
++| `SameSite` | `none` (required) | **`lax`** |
++| CORS | required | not required |
++| `document.cookie` sees the CSRF token | **no** | **yes** |
++| Backend hostname in browser | yes | **never** |
++| SPA fallback vs API | n/a | rewrite order matters |
++
++### 10.5.2 Vercel configuration
++
++`frontend/vercel.json` is replaced by `frontend/vercel.mjs`, because two things
++need code: the CSP value and the request-header transform carrying the proxy
++secret. Vercel accepts only one configuration file.
++
++Two **server-side** variables are required. Neither is `VITE_*`, so neither can
++be inlined into the bundle:
++
++| Variable | Purpose |
++| --- | --- |
++| `SENTINEL_API_ORIGIN` | Backend origin the proxy forwards to |
++| `SENTINEL_PROXY_SHARED_SECRET` | Secret injected as `X-Sentinel-Proxy-Auth` |
++
++Importing `vercel.mjs` validates both and **throws** if either is missing or
++invalid, so a bad configuration fails the Vercel build rather than deploying a
++proxy pointed at the wrong place. Validation rejects non-HTTPS schemes,
++credentials, paths, queries, fragments, trailing slashes, placeholder text,
++reserved hostnames and non-public IP literals.
++
++Emitted route order is significant — Vercel applies the first match:
++
++1. `/api/:path*` → `SENTINEL_API_ORIGIN/api/:path*`, with a
++   `request.headers` transform setting `X-Sentinel-Proxy-Auth` to
++   `$SENTINEL_PROXY_SHARED_SECRET`. The transform uses `set`, so a
++   client-supplied copy of the header is **overwritten**, not appended.
++2. SPA fallback, anchored as `^((?!\/api(?:\/|$)).*)$` so `/api` and `/api/...`
++   never return the HTML shell.
++3. Global security headers (the original five, plus the CSP).
++4. `/api/*` no-store cache headers.
++
++A bare `/((?!api/).*)` fallback is **wrong** here: it is unanchored, so it
++matches the suffix of `/api/health` and would serve `index.html` for unmatched
++API requests. Tests assert the anchored shape.
++
++### 10.5.3 Client
++
++`frontend/src/context/csrfHeaders.js` centralises every API path and the
++double-submit header construction. All call sites use relative `/api/...` paths;
++`VITE_API_BASE_URL` is no longer read anywhere in `src/`.
++
++A deployment build **fails** if `VITE_API_BASE_URL` is set at all, via the
++`sameOriginOnly` Vite plugin. The PR #12 validator remains in place and its 40
++tests are unchanged; it is retained as the reference implementation for any
++future direct-origin deployment.
++
++### 10.5.4 Cache isolation
++
++Vercel began honouring upstream `cache-control` on external rewrites by default
++for projects created on or after 2026-04-06, so an API response can be stored on
++the CDN unless told otherwise. Three things are set:
++
++* `Cache-Control: private, no-store` on every `/api/*` response, including errors.
++* `CDN-Cache-Control` and `Vercel-CDN-Cache-Control: no-store`.
++* `x-vercel-enable-rewrite-caching: 0`, plus
++  `respectOriginCacheControl: false` on the rewrite itself.
++
++### 10.5.5 Backend proxy authentication
++
++| Variable | Default | Effect |
++| --- | --- | --- |
++| `SENTINEL_REQUIRE_PROXY_AUTH` | `false` | Reject requests lacking the proxy secret |
++| `SENTINEL_PROXY_SHARED_SECRET` | — | Value compared with `hmac.compare_digest` |
++| `SENTINEL_FRONTEND_ORIGIN` | — | Exact origin required on unsafe requests |
++
++Fail-closed rules enforced at import time: enabling proxy auth without a secret
++is a startup error, and a secret shorter than 32 characters is a startup error.
++
++`GET`/`HEAD` on `/api/health` and `/api/ready` are exempt by **exact path match**,
++because Render's health check reaches the service directly and cannot know the
++secret. Everything else requires the secret when enabled.
++
++The middleware order places `proxy_auth_guard` before the CSRF, auth-context and
++route handlers, so an unauthenticated direct request never reaches a route
++handler. Response headers are attached by `api_cache_control`, which wraps the
++whole chain and therefore covers the 403 the guard itself returns.
++
++**Observed behaviour:** FastAPI registers the health routes for `GET` only, so
++`HEAD /api/health` returns `405` rather than `200`. The exemption logic itself
++does accept `HEAD`; the 405 comes from the route declaration and is unchanged
++from `main`.
++
++### 10.5.6 Client IP and rate limiting — UNRESOLVED RISK
++
++`security_rate_limit_key()` and `security_daily_analysis_quota_key()` derive
++from `request.client.host`. Behind any proxy that is the proxy's address, so
++every visitor shares one bucket. `render.yaml` does not set
++`--forwarded-allow-ips`, and there is no `ProxyHeadersMiddleware`, so today
++`client.host` is Render's edge peer.
++
++`resolve_client_ip()` was added as a **default-off** hook:
++
++* Default (`SENTINEL_TRUST_PROXY_CLIENT_IP` unset): returns
++  `get_remote_address(request)` exactly as before. No behaviour change.
++* Enabled **and** the request passed proxy authentication: uses `x-real-ip`,
++  then `x-vercel-forwarded-for`, then `x-forwarded-for`.
++* Enabled without the proxy credential: forwarded headers are ignored, so a
++  direct caller cannot spoof them.
++* Malformed, multi-valued (`a, b`) and `host:port` forms are rejected, falling
++  back to the TCP peer.
++* Enabling it without `SENTINEL_REQUIRE_PROXY_AUTH` is a startup error.
++
++**Why it is off:** Vercel documents that it overwrites `x-forwarded-for` for
++Functions, but the overwrite semantics for an **external rewrite** to a
++third-party origin are not documented and could not be verified without a
++deployment. Whether the header arrives as a single value, whether the client's
++own copy is replaced, and whether Render's edge appends a hop are all unknown.
++Enabling this without that evidence would risk either collapsing every user into
++one bucket or trusting an attacker-controlled value. **This must be resolved by
++measurement in an authorized Preview, not by inference.**
++
++### 10.5.7 What still requires an authorized Preview
++
++These cannot be verified by local tests and are **not** claimed to pass:
++
++1. `Set-Cookie` from Render surviving the Vercel rewrite to the browser.
++2. `sentinel_csrf` being stored against the Vercel Preview host and readable by
++   `document.cookie`.
++3. `sentinel_session` / `sentinel_guest` being `HttpOnly` in the browser.
++4. Full register → login → `/auth/me` → history read/delete → logout flow.
++5. Cross-site unsafe request rejection end to end.
++6. Direct Render access rejection with proxy auth enabled.
++7. Actual `x-forwarded-for` / `x-real-ip` values arriving at Render, and whether
++   spoofed copies survive (10.5.6).
++8. Real cache behaviour of `/api/*` responses at the CDN.
++9. `405` vs `200` for `HEAD` health probes from Render's checker.
++
++### 10.5.8 Local development
++
++`vite.config.ts` proxies `/api` to `SENTINEL_DEV_API_ORIGIN`, defaulting to
++`http://127.0.0.1:8000`. The variable is read with a `SENTINEL_DEV_` prefix, so
++`loadEnv` does not expose it and it cannot reach `import.meta.env`.
+ 
+ ## 11. Production configuration matrix & release checklist
+ 
+@@ -658,3 +818,194 @@ this section.
+   deployment that omits them is not. Enforcing this at import time would change
+   a startup contract that existing tests assert, so it is tracked as separate
+   work rather than bundled here.
++
++### 10.6 Review remediation (phase 1.1)
++
++Two confirmed defects from independent review were corrected on branch
++`fix/phase-1-proxy-review-findings`. Nothing here was deployed or merged.
++
++#### 10.6.1 Vercel route table: continuation and filesystem phase
++
++In Vercel's `routes` format the **first matching entry terminates routing unless
++it sets `continue: true`**; the higher-level `headers` property instead applies
++every match by default. The spike's first configuration converted header rules
++into `routes` entries without `continue`, and omitted the implicit filesystem
++phase that `rewrites` performs automatically. Consequences, reproduced by
++`scripts/vercel-route-table.test.mjs` against the emitted table:
++
++| Request | Before | After |
++| --- | --- | --- |
++| `/` | stopped at the header rule (no CSP applied), page never served | CSP + 5 headers applied, then served `index.html` |
++| `/dashboard` | same | served `index.html` with headers |
++| `/assets/index-abc123.js` | rewritten to `index.html` — app would not boot | served the real asset |
++| `/api/health` | proxied, but the no-store header rule was never reached | proxied **and** no-store applied |
++| `/api/auth/login` | proxied, no no-store | proxied and no-store |
++| `/api/unknown` | proxied (correct), no no-store | proxied, no-store, never the shell |
++
++Emitted order (outermost concerns first, matching a request's traversal):
++
++1. `^/(.*)$` — CSP + existing security headers, `continue: true`
++2. `^\/api(?:\/(.*))?$` — `Cache-Control: private, no-store`,
++   `CDN-Cache-Control: no-store`, `Vercel-CDN-Cache-Control: no-store`,
++   `x-vercel-enable-rewrite-caching: 0`, `continue: true`
++3. `{ "handle": "filesystem" }`
++4. `^\/api(?:\/((?:[^\/]+?)(?:\/(?:[^\/]+?))*))?$` → `${SENTINEL_API_ORIGIN}/api/$1`,
++   with the `x-sentinel-proxy-auth` request transform (`op: "set"`), terminal
++   and `respectOriginCacheControl: false`
++5. `^((?!\/api(?:\/|$)).*)$` → `/index.html`, terminal
++
++`src` is a PCRE-style regex, and Vercel matches it case-insensitively when the
++configuration uses only `routes`, so `src` is written in escaped-regex form.
++
++`handle` is a deprecated-but-supported route property. It is required here
++because `rewrites` (which performs the filesystem check) cannot carry the
++request-header transform the proxy needs, and `routes` cannot be mixed with
++`rewrites`. `Router#route()` refuses a bare `{handle}` entry, so the entry is
++placed into the emitted table at the exact position it must occupy.
++
++#### 10.6.2 FastAPI middleware order
++
++`Starlette.add_middleware()` does `user_middleware.insert(0, ...)`, so the *last*
++registration is the *outermost* layer. The spike registered everything with
++`@app.middleware("http")`, which produced this order (outermost first):
++
++`RequestTelemetry → add_security_headers → CORS → csrf_protection →
++auth_context_middleware → request_size_guard → api_cache_control → proxy_auth_guard`
++
++`proxy_auth_guard` was therefore **innermost**: a direct, uncredentialed request
++reached database-backed session resolution and CSRF evaluation before being
++rejected, and the 403 it returned carried **no** `Cache-Control` headers.
++Corrected order (declared outermost-first in one place, `MIDDLEWARE_STACK`):
++
++`RequestTelemetry → add_security_headers → api_cache_control → proxy_auth_guard →
++CORS → csrf_protection → auth_context_middleware → request_size_guard`
++
++`api_cache_control` now sits outside every short-circuit (proxy auth, CORS
++preflight, CSRF, size limit) so their responses all carry the no-store contract,
++while remaining inside `add_security_headers` so the API values are applied last
++and cannot be overwritten. Measured effect on short-circuit responses:
++
++| Response | Before | After |
++| --- | --- | --- |
++| proxy-auth rejection | no cache headers | `private, no-store` + both CDN headers |
++| CSRF rejection | no cache headers | same |
++| request-size rejection | no cache headers | same |
++| handled 404 | covered | covered |
++
++Note: a genuinely *unhandled* exception is converted to a 500 by
++`ServerErrorMiddleware`, which sits outside the entire user middleware stack, so
++no user middleware can decorate that response. The deployment-level
++`x-vercel-enable-rewrite-caching: 0`, `respectOriginCacheControl: false` and the
++proxy's own no-store transform remain the backstop for that case.
++
++#### 10.6.3 Separate follow-up finding — IPv6 documentation range accepted
++
++`validateApiUpstreamOrigin()` restricts IPv6 hosts to global unicast
++(`2000::/3`), which correctly rejects loopback, link-local, unique-local and
++multicast. It does **not** exclude `2001:db8::/32`, the RFC 3849
++documentation range, so `https://[2001:db8::1]` is accepted as a valid upstream.
++Analogous IPv4 documentation ranges are already rejected via the IANA table.
++
++Impact is low: a documentation-range host does not resolve, so the failure is a
++build-configuration error rather than a security hole. Recorded as a **separate
++follow-up**, deliberately not fixed here to keep this remediation's scope to the
++two confirmed findings.
++
++### 10.7 Phase 1.2 — proxy edge cases and deployment contract
++
++Four independently reviewed findings. Local source verification only; nothing
++deployed or merged.
++
++#### 10.7.1 Proxy credential is now byte-compared
++
++`_proxy_auth_ok()` previously called `hmac.compare_digest(provided, expected)`
++on two `str` objects. ASGI decodes header values as **latin-1**, so a raw
++non-ASCII byte arrives as a `str` containing code points ≥ 0x80. Comparing two
++`str` objects in that case raises `TypeError` — not a mismatch — which surfaced
++as an HTTP 500. That let a caller distinguish "malformed header" from "wrong
++credential", and produced an error path that bypassed the normal rejection.
++
++Both sides are now encoded to bytes and compared with `hmac.compare_digest`,
++which accepts arbitrary byte strings and remains constant-time for equal-length
++inputs. A secret that cannot be encoded as ASCII, or a header that cannot be
++represented as bytes, returns `False` — indistinguishable from a mismatch.
++
++Startup validation now also requires `SENTINEL_PROXY_SHARED_SECRET` to be
++printable ASCII without whitespace, mirroring `validateProxySecret()` in the
++frontend. A header cannot carry non-ASCII bytes, so such a secret could never
++authenticate a real request; failing at startup turns a silent "everything is
++rejected" into an actionable error.
++
++#### 10.7.2 Build contract preserved
++
++The superseded `vercel.json` pinned `buildCommand`, `outputDirectory` and
++`framework`. The programmatic configuration initially omitted them, which would
++have handed build control back to the dashboard's Project Settings. They are now
++exported as `BUILD_CONTRACT` and merged into the emitted config:
++
++```js
++{ buildCommand: "npm run build", outputDirectory: "dist", framework: "vite" }
++```
++
++All three are top-level `VercelConfig` fields in `@vercel/config@0.16.0`
++(`buildCommand?: string | null`, `outputDirectory?: string | null`,
++`framework?: Framework`). `@vercel/config validate` reports them back, so the
++tooling accepts them rather than silently ignoring them.
++
++#### 10.7.3 `SENTINEL_FRONTEND_ORIGIN` configuration contract
++
++**Policy: normalize, do not reject.** Exactly one optional trailing slash is
++accepted and removed. Browsers never serialize a trailing slash in `Origin`, so
++an operator writing `https://app.example.com/` would otherwise configure a value
++that can never match and every unsafe request would fail the Origin check.
++
++Canonical form is always `scheme://host[:port]` with scheme and host lowercased.
++
++| Input | Result |
++| --- | --- |
++| `https://app.example.com` | `https://app.example.com` |
++| `https://app.example.com/` | `https://app.example.com` |
++| `https://App.Example.COM/` | `https://app.example.com` |
++| `https://app.example.com:8443` | `https://app.example.com:8443` |
++| `https://user:pw@app.example.com` | **startup error** (credentials) |
++| `https://app.example.com/path` | **startup error** (path) |
++| `https://app.example.com?q=1` | **startup error** (query) |
++| `https://app.example.com#f` | **startup error** (fragment) |
++| `ftp://app.example.com` | **startup error** (scheme) |
++| `app.example.com` | **startup error** (no scheme/host) |
++
++Incoming `Origin` and `Referer` values are reduced by the same rules
++(`_canonical_origin`) before an **exact** string comparison. Unparseable input
++yields `""`, which never matches, so malformed headers fail closed. The
++comparison is not loosened: both sides go through identical normalization.
++
++#### 10.7.4 Unhandled API 500 responses
++
++`Starlette.build_middleware_stack()` places `ServerErrorMiddleware` **outside**
++`user_middleware`, so an unhandled exception is converted to a 500 above every
++layer including `api_cache_control`. Measured before the fix: the served 500
++carried no `Cache-Control`, `CDN-Cache-Control` or `Vercel-CDN-Cache-Control`.
++
++The supported extension point is a 500/`Exception` handler: `ServerErrorMiddleware`
++calls it to build the response and **always re-raises** afterwards, so server-side
++logging and test-client propagation are unchanged. `_unhandled_exception_response`
++logs `event=unhandled_exception` with the path, method and exception *type* only
++(never the message or traceback), and returns a generic
++`{"detail": "Internal server error."}` with the no-store contract applied to
++`/api/*`.
++
++This closes the gap for the application boundary. It does **not** prove Vercel's
++CDN behaviour for external rewrites — see 10.7.5.
++
++#### 10.7.5 Still requiring Preview verification (unchanged)
++
++1. IPv6 documentation range `2001:db8::/32` is still accepted by
++   `validateApiUpstreamOrigin()`; recorded as a separate follow-up, not fixed.
++2. Real Vercel external-rewrite filesystem (`handle: "filesystem"`) and
++   header-transform behaviour.
++3. Upstream `Set-Cookie` propagation and the full browser auth flow.
++4. Forwarded client-IP trust — remains **disabled** until measured.
++
++A route-table simulation is not evidence of real CDN caching behaviour. The
++no-store contract must be observed on an authorized Preview before it can be
++claimed.
+diff --git a/frontend/.env.example b/frontend/.env.example
+index 9ba6735..25039ea 100644
+--- a/frontend/.env.example
++++ b/frontend/.env.example
+@@ -3,21 +3,64 @@
+ # Copy to `.env.local` (git-ignored) for local overrides, or set these in the
+ # hosting provider's build environment for deployed builds.
+ #
+-# Everything in this file is PUBLIC. Vite inlines VITE_* variables into the
+-# JavaScript bundle that every visitor downloads. Never put an API key, token,
+-# password, or any other secret in a VITE_* variable.
+-
+-# Public origin of the SENTINEL backend, used for every API call
+-# (/api/health, /api/auth/*, /api/analyze, /api/history).
++# SECURITY MODEL (same-origin API proxy)
++# --------------------------------------
++# The browser talks only to its own origin. `/api/*` is an external rewrite that
++# Vercel forwards server-side to the Render backend, so **no backend hostname is
++# ever shipped to the browser** and there is no VITE_* API variable.
+ #
+-#   - BUILD-TIME: changing it requires a rebuild and redeploy of the frontend.
+-#   - Format: scheme + host only. No path, query, fragment, or trailing slash.
+-#     The client appends the `/api/...` prefix itself.
+-#   - Must be https and non-loopback for a deployment build.
+-#   - REQUIRED for a deployable build. If unset, the app falls back to
+-#     http://127.0.0.1:8000, which only works on a developer machine.
++# Variables in this file fall into two groups:
++#   * `SENTINEL_DEV_*`  — local development only, read by vite.config.ts.
++#   * `SENTINEL_*`      — server-side Vercel configuration, read by vercel.mjs.
++# Neither group is exposed through `import.meta.env`.
+ #
+-# Validated at build time by scripts/validate-api-base-url.mjs: placeholders,
+-# malformed origins and non-origin URL components fail every build; missing,
+-# loopback, or non-https values warn locally and fail deployment builds.
+-VITE_API_BASE_URL=http://127.0.0.1:8000
++# Anything prefixed `VITE_` would be inlined into the public bundle. Never put an
++# API key, token, password, or any other secret in a `VITE_*` variable.
++
++# ---------------------------------------------------------------------------
++# Local development
++# ---------------------------------------------------------------------------
++
++# Backend the Vite dev server proxies `/api` to. Development only.
++# The `SENTINEL_DEV_` prefix means `loadEnv` will not expose it to the browser.
++# Default when unset: http://127.0.0.1:8000
++SENTINEL_DEV_API_ORIGIN=http://127.0.0.1:8000
++
++# ---------------------------------------------------------------------------
++# Vercel deployment configuration (server-side — DO NOT commit real values)
++# ---------------------------------------------------------------------------
++# Read only by `vercel.mjs` at configuration build time. The Vercel build fails
++# if either is missing or invalid.
++
++# Backend origin the /api/* rewrite forwards to. Must be an absolute https origin
++# with no path, query, fragment, trailing slash, credentials, placeholder text or
++# non-public IP literal.
++# SENTINEL_API_ORIGIN=https://<service>.onrender.com
++
++# Shared secret injected as the `X-Sentinel-Proxy-Auth` request header. The
++# backend verifies it with a constant-time comparison when
++# SENTINEL_REQUIRE_PROXY_AUTH is enabled. Generate with: openssl rand -hex 32
++# Must be printable ASCII with no spaces/whitespace (32+ chars); both the
++# frontend validator and the backend startup check reject anything else, because
++# an HTTP header cannot carry non-ASCII bytes.
++# It is never written into browser assets: the emitted configuration contains
++# only the `$SENTINEL_PROXY_SHARED_SECRET` placeholder Vercel resolves at runtime.
++# SENTINEL_PROXY_SHARED_SECRET=<openssl rand -hex 32>
++
++# ---------------------------------------------------------------------------
++# Deprecated
++# ---------------------------------------------------------------------------
++# `VITE_API_BASE_URL` must NOT be set for a same-origin deployment. A deployment
++# build fails if it is present, because an absolute value would embed the backend
++# hostname in the browser bundle. The validator in
++# scripts/validate-api-base-url.mjs is retained for reference and is still
++# exercised by its tests, but it no longer gates the build.
++
++# ---------------------------------------------------------------------------
++# Backend-only: expected browser Origin
++# ---------------------------------------------------------------------------
++# Optional. When set, unsafe requests carrying a mismatched Origin (or Referer)
++# are rejected as defence in depth alongside the CSRF double-submit token.
++# Must be a bare http(s) origin. A single trailing slash is normalized away;
++# credentials, paths, queries and fragments are rejected at startup.
++# SENTINEL_FRONTEND_ORIGIN=https://<preview-deployment>.vercel.app
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index cffe9de..337569a 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -20,6 +20,7 @@
+         "@types/node": "^24.12.3",
+         "@types/react": "^19.2.14",
+         "@types/react-dom": "^19.2.3",
++        "@vercel/config": "0.16.0",
+         "@vitejs/plugin-react": "^6.0.1",
+         "eslint": "^10.17.0",
+         "eslint-plugin-react-hooks": "^7.1.1",
+@@ -1444,6 +1445,35 @@
+         "url": "https://opencollective.com/typescript-eslint"
+       }
+     },
++    "node_modules/@vercel/config": {
++      "version": "0.16.0",
++      "resolved": "https://registry.npmjs.org/@vercel/config/-/config-0.16.0.tgz",
++      "integrity": "sha512-fNnyP8D/gLTzugBS4NKSk9NEs6+WQ8EcEyO96C1PSJRIdqHO6mElNLcKyGbOtz6TLjgCwXHBxTyLpB2AgFRpwQ==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@vercel/routing-utils": "6.6.2",
++        "pretty-cache-header": "^1.0.0",
++        "zod": "^4.6.7"
++      },
++      "bin": {
++        "config": "dist/cli.js"
++      }
++    },
++    "node_modules/@vercel/routing-utils": {
++      "version": "6.6.2",
++      "resolved": "https://registry.npmjs.org/@vercel/routing-utils/-/routing-utils-6.6.2.tgz",
++      "integrity": "sha512-1oc/cxtSf8v/LXxvHhdMGCqSXSBLhkyCxd2fXNoGYJ/nk9VRtyQvfFkREYdUU+C4Dyi5rgcx6+Kznv6ooGndZg==",
++      "dev": true,
++      "license": "Apache-2.0",
++      "dependencies": {
++        "path-to-regexp": "6.1.0",
++        "path-to-regexp-updated": "npm:path-to-regexp@6.3.0"
++      },
++      "optionalDependencies": {
++        "ajv": "^6.12.3"
++      }
++    },
+     "node_modules/@vitejs/plugin-react": {
+       "version": "6.0.2",
+       "resolved": "https://registry.npmjs.org/@vitejs/plugin-react/-/plugin-react-6.0.2.tgz",
+@@ -2679,6 +2709,21 @@
+         "node": ">=8"
+       }
+     },
++    "node_modules/path-to-regexp": {
++      "version": "6.3.0",
++      "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-6.3.0.tgz",
++      "integrity": "sha512-Yhpw4T9C6hPpgPeA28us07OJeqZ5EzQTkbfwuhsUg0c237RomFoETJgmp2sa3F/41gfLE6G5cqcYwznmeEeOlQ==",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/path-to-regexp-updated": {
++      "name": "path-to-regexp",
++      "version": "6.3.0",
++      "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-6.3.0.tgz",
++      "integrity": "sha512-Yhpw4T9C6hPpgPeA28us07OJeqZ5EzQTkbfwuhsUg0c237RomFoETJgmp2sa3F/41gfLE6G5cqcYwznmeEeOlQ==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -2735,6 +2780,19 @@
+         "node": ">= 0.8.0"
+       }
+     },
++    "node_modules/pretty-cache-header": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/pretty-cache-header/-/pretty-cache-header-1.0.0.tgz",
++      "integrity": "sha512-xtXazslu25CdnGnUkByU1RoOjK55TqwatJkjjJLg5ZAdz2Lngko/mmaUgeET36P2GMlNwh3fdM7FWBO717pNcw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "timestring": "^6.0.0"
++      },
++      "engines": {
++        "node": ">=12.13"
++      }
++    },
+     "node_modules/punycode": {
+       "version": "2.3.1",
+       "resolved": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz",
+@@ -2887,6 +2945,16 @@
+         "url": "https://opencollective.com/webpack"
+       }
+     },
++    "node_modules/timestring": {
++      "version": "6.0.0",
++      "resolved": "https://registry.npmjs.org/timestring/-/timestring-6.0.0.tgz",
++      "integrity": "sha512-wMctrWD2HZZLuIlchlkE2dfXJh7J2KDI9Dwl+2abPYg0mswQHfOAyQW3jJg1pY5VfttSINZuKcXoB3FGypVklA==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/tinyglobby": {
+       "version": "0.2.17",
+       "resolved": "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz",
+diff --git a/frontend/package.json b/frontend/package.json
+index 73a0ccd..2ed9d3a 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -8,8 +8,11 @@
+     "build": "tsc -b && vite build",
+     "lint": "eslint .",
+     "preview": "vite preview",
+-    "test": "node --test src/components/consentLifecycle.test.mjs scripts/validate-api-base-url.test.mjs",
+-    "test:build-guard": "node --test scripts/validate-api-base-url.test.mjs"
++    "test": "node --test src/components/consentLifecycle.test.mjs src/context/csrfHeaders.test.mjs scripts/validate-api-base-url.test.mjs scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs scripts/vercel-route-table.test.mjs",
++    "test:build-guard": "node --test scripts/validate-api-base-url.test.mjs",
++    "test:proxy": "node --test scripts/api-upstream-origin.test.mjs scripts/vercel-config.test.mjs",
++    "test:csrf": "node --test src/context/csrfHeaders.test.mjs",
++    "test:routes": "node --test scripts/vercel-route-table.test.mjs"
+   },
+   "dependencies": {
+     "@tailwindcss/vite": "^4.3.0",
+@@ -24,6 +27,7 @@
+     "@types/node": "^24.12.3",
+     "@types/react": "^19.2.14",
+     "@types/react-dom": "^19.2.3",
++    "@vercel/config": "0.16.0",
+     "@vitejs/plugin-react": "^6.0.1",
+     "eslint": "^10.17.0",
+     "eslint-plugin-react-hooks": "^7.1.1",
+@@ -32,5 +36,8 @@
+     "typescript": "~6.0.2",
+     "typescript-eslint": "^8.75.0",
+     "vite": "^8.4.2"
++  },
++  "overrides": {
++    "path-to-regexp": "6.3.0"
+   }
+ }
+diff --git a/frontend/scripts/api-upstream-origin.mjs b/frontend/scripts/api-upstream-origin.mjs
+new file mode 100644
+index 0000000..64f6195
+--- /dev/null
++++ b/frontend/scripts/api-upstream-origin.mjs
+@@ -0,0 +1,272 @@
++/**
++ * SENTINEL AI — validation of the server-side API upstream origin.
++ *
++ * Why this is separate from `validate-api-base-url.mjs`
++ * ----------------------------------------------------
++ * Its predecessor validated `VITE_API_BASE_URL`, a **public** value that Vite
++ * inlined into the browser bundle. Under the same-origin proxy architecture the
++ * browser no longer knows any backend origin at all: every request goes to
++ * `/api/*` on the app's own origin, and Vercel forwards it server-side.
++ *
++ * The upstream origin therefore moves to `SENTINEL_API_ORIGIN`, which is:
++ *   * read only at Vercel configuration build time;
++ *   * never prefixed `VITE_`, so Vite cannot inline it;
++ *   * never referenced by application code.
++ *
++ * This module deliberately does **not** import the old validator. That module's
++ * job was partly about *browser reachability* — which is meaningless for a
++ * server-side rewrite — and it carries hundreds of lines of IPv4/IPv6
++ * special-purpose-registry logic that is still needed for the local-development
++ * build path. Keeping the two apart means this one can be strict and small, and
++ * it cannot accidentally weaken or be weakened by the PR #12 hardening.
++ *
++ * Node built-ins only: no dependency, no DNS lookup, fully offline.
++ */
++
++/**
++ * Hostnames that can never be a production backend.
++ *
++ * Note this is a *server-side* destination, so RFC1918/loopback are not merely
++ * unreachable — a misconfiguration that pointed the proxy at them would make
++ * every API call fail or, worse, turn the deployment into an open relay to an
++ * internal service. All of them are rejected outright rather than warned about,
++ * because there is no local-development mode for this value.
++ */
++const FORBIDDEN_HOST_PATTERNS = Object.freeze([
++  "localhost",
++  ".localhost",
++  ".example",
++  ".invalid",
++  ".test",
++  ".local",
++]);
++
++/** Placeholder text that indicates an unreplaced template value. */
++const PLACEHOLDER_MARKERS = Object.freeze([
++  "your-render-backend-url",
++  "your-domain",
++  "your-backend",
++  "changeme",
++  "change-me",
++  "placeholder",
++  "<",
++  ">",
++]);
++
++const IPV4_PATTERN = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
++
++/** Non-globally-routable IPv4 blocks that must never be a proxy destination. */
++const NON_PUBLIC_IPV4 = Object.freeze([
++  ["0.0.0.0", 8, "this-network"],
++  ["10.0.0.0", 8, "RFC1918 private"],
++  ["100.64.0.0", 10, "shared address space (CGNAT)"],
++  ["127.0.0.0", 8, "loopback"],
++  ["169.254.0.0", 16, "link-local"],
++  ["172.16.0.0", 12, "RFC1918 private"],
++  ["192.0.0.0", 24, "IETF protocol assignments"],
++  ["192.0.2.0", 24, "documentation"],
++  ["192.88.99.0", 24, "6to4 relay anycast (deprecated)"],
++  ["192.168.0.0", 16, "RFC1918 private"],
++  ["198.18.0.0", 15, "benchmarking"],
++  ["198.51.100.0", 24, "documentation"],
++  ["203.0.113.0", 24, "documentation"],
++  ["224.0.0.0", 4, "multicast"],
++  ["240.0.0.0", 4, "reserved"],
++]);
++
++function ipv4ToInt(octets) {
++  return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
++}
++
++function classifyIpv4(host) {
++  const match = IPV4_PATTERN.exec(host);
++  if (!match) return null;
++  const octets = match.slice(1).map(Number);
++  if (octets.some((octet) => octet > 255)) return null;
++
++  const value = ipv4ToInt(octets);
++  for (const [network, prefix, label] of NON_PUBLIC_IPV4) {
++    const base = ipv4ToInt(network.split(".").map(Number));
++    const shift = 32 - prefix;
++    // >>> 0 keeps the comparison in unsigned 32-bit space.
++    if (value >>> shift === base >>> shift) return label;
++  }
++  return null;
++}
++
++/**
++ * Validate a configured upstream origin.
++ *
++ * Returns `{ ok: true, origin }` with a canonical origin, or
++ * `{ ok: false, code, message }`. Never throws, so the caller decides how to
++ * fail the build.
++ *
++ * @param {string | undefined | null} rawValue
++ * @returns {{ ok: true, origin: string } | { ok: false, code: string, message: string }}
++ */
++export function validateApiUpstreamOrigin(rawValue) {
++  const raw = typeof rawValue === "string" ? rawValue.trim() : "";
++
++  if (raw === "") {
++    return {
++      ok: false,
++      code: "missing",
++      message:
++        "SENTINEL_API_ORIGIN is not set. Set it to the backend origin this deployment's " +
++        "/api/* requests should be proxied to (for example https://<service>.onrender.com).",
++    };
++  }
++
++  const lowered = raw.toLowerCase();
++  const marker = PLACEHOLDER_MARKERS.find((candidate) => lowered.includes(candidate));
++  if (marker) {
++    return {
++      ok: false,
++      code: "placeholder",
++      message: `SENTINEL_API_ORIGIN still contains the placeholder text "${marker}". Set the real backend origin.`,
++    };
++  }
++
++  // Reject a trailing slash before parsing: `new URL` tolerates it, but the
++  // rewrite concatenates `/api/:path*`, so an origin ending in "/" can produce a
++  // double slash in the proxied path.
++  if (raw.endsWith("/")) {
++    return {
++      ok: false,
++      code: "trailing-slash",
++      message: "SENTINEL_API_ORIGIN must not end with a slash. Supply only scheme + host.",
++    };
++  }
++
++  let parsed;
++  try {
++    parsed = new URL(raw);
++  } catch {
++    return {
++      ok: false,
++      code: "malformed",
++      message: `SENTINEL_API_ORIGIN is not an absolute URL: "${raw}".`,
++    };
++  }
++
++  if (parsed.protocol !== "https:") {
++    return {
++      ok: false,
++      code: "scheme",
++      message: `SENTINEL_API_ORIGIN must use https, got "${parsed.protocol}". The proxy forwards credentials.`,
++    };
++  }
++
++  if (parsed.username || parsed.password) {
++    return {
++      ok: false,
++      code: "credentials",
++      message: "SENTINEL_API_ORIGIN must not embed credentials.",
++    };
++  }
++
++  if (parsed.pathname !== "/" || parsed.search !== "" || parsed.hash !== "") {
++    return {
++      ok: false,
++      code: "not-an-origin",
++      message:
++        `SENTINEL_API_ORIGIN must be a bare origin, got path "${parsed.pathname}". ` +
++        "The /api/* path is appended by the rewrite.",
++    };
++  }
++
++  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
++
++  if (FORBIDDEN_HOST_PATTERNS.some((suffix) => host === suffix.replace(/^\./, "") || host.endsWith(suffix))) {
++    return {
++      ok: false,
++      code: "reserved-host",
++      message: `SENTINEL_API_ORIGIN points at the reserved host "${host}", which cannot serve a real backend.`,
++    };
++  }
++
++  const privateLabel = classifyIpv4(host);
++  if (privateLabel) {
++    return {
++      ok: false,
++      code: "non-public-ip",
++      message: `SENTINEL_API_ORIGIN points at a ${privateLabel} address ("${host}").`,
++    };
++  }
++
++  if (host.includes(":")) {
++    // IPv6 literal. Only a global-unicast address is acceptable; loopback,
++    // link-local, unique-local and multicast all live outside 2000::/3.
++    const normalized = host.startsWith("[") ? host : `[${host}]`;
++    let firstGroup = 0;
++    const expanded = normalized.replace(/^\[|\]$/g, "");
++    if (!/^[0-9a-f:]+$/i.test(expanded)) {
++      return {
++        ok: false,
++        code: "malformed",
++        message: `SENTINEL_API_ORIGIN has an unparseable IPv6 host "${host}".`,
++      };
++    }
++    const head = expanded.split(":")[0];
++    firstGroup = head === "" ? 0 : parseInt(head, 16);
++    if ((firstGroup & 0xe000) !== 0x2000) {
++      return {
++        ok: false,
++        code: "non-public-ip",
++        message: `SENTINEL_API_ORIGIN points at "${host}", which is outside IPv6 global-unicast space (2000::/3).`,
++      };
++    }
++  }
++
++  // `URL.origin` drops the default port and lowercases the host, so the emitted
++  // destination is canonical and cannot smuggle anything the parser normalised.
++  return { ok: true, origin: parsed.origin };
++}
++
++/**
++ * Validate the proxy shared secret.
++ *
++ * The value is never returned in messages and never included in the config
++ * output beyond the opaque `$NAME` placeholder Vercel resolves at request time.
++ *
++ * @param {string | undefined | null} rawValue
++ */
++export function validateProxySecret(rawValue) {
++  const secret = typeof rawValue === "string" ? rawValue : "";
++
++  if (secret.trim() === "") {
++    return {
++      ok: false,
++      code: "missing",
++      message:
++        "SENTINEL_PROXY_SHARED_SECRET is not set. The proxy cannot be identified to the " +
++        "backend without it, so the deployment would be rejected by the backend anyway.",
++    };
++  }
++  if (secret.length < 32) {
++    return {
++      ok: false,
++      code: "too-short",
++      message:
++        "SENTINEL_PROXY_SHARED_SECRET must be at least 32 characters. Generate one with " +
++        "`openssl rand -hex 32`.",
++    };
++  }
++  if (/[\s]/.test(secret)) {
++    return {
++      ok: false,
++      code: "whitespace",
++      message: "SENTINEL_PROXY_SHARED_SECRET must not contain whitespace.",
++    };
++  }
++  // Header values cannot contain control characters or non-ASCII bytes.
++  if (!/^[\x21-\x7e]+$/.test(secret)) {
++    return {
++      ok: false,
++      code: "charset",
++      message: "SENTINEL_PROXY_SHARED_SECRET must be printable ASCII without spaces.",
++    };
++  }
++
++  return { ok: true };
++}
+diff --git a/frontend/scripts/api-upstream-origin.test.mjs b/frontend/scripts/api-upstream-origin.test.mjs
+new file mode 100644
+index 0000000..9c36d07
+--- /dev/null
++++ b/frontend/scripts/api-upstream-origin.test.mjs
+@@ -0,0 +1,159 @@
++/**
++ * Tests for the server-side API upstream origin validator.
++ *
++ * Uses only dummy hostnames. Nothing here contacts a network or references a
++ * real provider host.
++ */
++
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import {
++  validateApiUpstreamOrigin,
++  validateProxySecret,
++} from "./api-upstream-origin.mjs";
++
++const VALID_ORIGIN = "https://sentinel-api.backend-infra.net";
++
++test("accepts a well-formed https origin", () => {
++  const outcome = validateApiUpstreamOrigin(VALID_ORIGIN);
++  assert.equal(outcome.ok, true);
++  assert.equal(outcome.origin, VALID_ORIGIN);
++});
++
++test("accepts an origin with an explicit port", () => {
++  const outcome = validateApiUpstreamOrigin("https://api.example-backend.net:8443");
++  assert.equal(outcome.ok, true);
++  assert.equal(outcome.origin, "https://api.example-backend.net:8443");
++});
++
++test("rejects a missing value", () => {
++  for (const value of [undefined, null, "", "   "]) {
++    const outcome = validateApiUpstreamOrigin(value);
++    assert.equal(outcome.ok, false);
++    assert.equal(outcome.code, "missing");
++  }
++});
++
++test("rejects plain http, because the proxy forwards credentials", () => {
++  const outcome = validateApiUpstreamOrigin("http://sentinel-api.backend-infra.net");
++  assert.equal(outcome.ok, false);
++  assert.equal(outcome.code, "scheme");
++});
++
++test("rejects embedded credentials", () => {
++  const outcome = validateApiUpstreamOrigin("https://user:pass@backend-infra.net");
++  assert.equal(outcome.ok, false);
++  assert.equal(outcome.code, "credentials");
++});
++
++test("rejects a path, query or fragment", () => {
++  for (const value of [
++    "https://backend-infra.net/api",
++    "https://backend-infra.net/?x=1",
++    "https://backend-infra.net/#frag",
++  ]) {
++    const outcome = validateApiUpstreamOrigin(value);
++    assert.equal(outcome.ok, false, value);
++    assert.equal(outcome.code, "not-an-origin", value);
++  }
++});
++
++test("rejects a trailing slash", () => {
++  const outcome = validateApiUpstreamOrigin("https://backend-infra.net/");
++  assert.equal(outcome.ok, false);
++  assert.equal(outcome.code, "trailing-slash");
++});
++
++test("rejects placeholder text", () => {
++  for (const value of [
++    "https://your-render-backend-url.onrender.example",
++    "https://changeme.backend.net",
++    "https://<backend>.net",
++  ]) {
++    const outcome = validateApiUpstreamOrigin(value);
++    assert.equal(outcome.ok, false, value);
++    assert.equal(outcome.code, "placeholder", value);
++  }
++});
++
++test("rejects loopback and reserved hostnames", () => {
++  for (const value of [
++    "https://localhost",
++    "https://api.localhost",
++    "https://example.test",
++    "https://service.invalid",
++    "https://backend.local",
++  ]) {
++    const outcome = validateApiUpstreamOrigin(value);
++    assert.equal(outcome.ok, false, value);
++    assert.equal(outcome.code, "reserved-host", value);
++  }
++});
++
++test("rejects non-public IPv4 literals", () => {
++  const cases = [
++    ["https://10.0.0.5", "RFC1918 private"],
++    ["https://172.16.3.4", "RFC1918 private"],
++    ["https://192.168.1.10", "RFC1918 private"],
++    ["https://127.0.0.1", "loopback"],
++    ["https://100.64.0.1", "shared address space (CGNAT)"],
++    ["https://169.254.1.1", "link-local"],
++    ["https://192.0.2.1", "documentation"],
++    ["https://224.0.0.1", "multicast"],
++  ];
++  for (const [value, label] of cases) {
++    const outcome = validateApiUpstreamOrigin(value);
++    assert.equal(outcome.ok, false, value);
++    assert.equal(outcome.code, "non-public-ip", value);
++    assert.match(outcome.message, new RegExp(label.replace(/[()]/g, "\\$&")), value);
++  }
++});
++
++test("accepts a public IPv4 literal", () => {
++  const outcome = validateApiUpstreamOrigin("https://8.8.8.8");
++  assert.equal(outcome.ok, true);
++});
++
++test("rejects IPv6 literals outside global unicast", () => {
++  for (const value of [
++    "https://[::1]",
++    "https://[fe80::1]",
++    "https://[fc00::1]",
++    "https://[ff02::1]",
++    "https://[4000::1]",
++  ]) {
++    const outcome = validateApiUpstreamOrigin(value);
++    assert.equal(outcome.ok, false, value);
++    assert.equal(outcome.code, "non-public-ip", value);
++  }
++});
++
++test("accepts a global-unicast IPv6 literal", () => {
++  const outcome = validateApiUpstreamOrigin("https://[2606:4700:4700::1111]");
++  assert.equal(outcome.ok, true);
++});
++
++test("rejects a malformed value", () => {
++  const outcome = validateApiUpstreamOrigin("not a url");
++  assert.equal(outcome.ok, false);
++  assert.equal(outcome.code, "malformed");
++});
++
++test("secret must be present, long enough and header-safe", () => {
++  const longEnough = "a".repeat(48);
++  assert.equal(validateProxySecret(longEnough).ok, true);
++
++  assert.equal(validateProxySecret(undefined).code, "missing");
++  assert.equal(validateProxySecret("   ").code, "missing");
++  assert.equal(validateProxySecret("short").code, "too-short");
++  assert.equal(validateProxySecret(`${"a".repeat(40)} b`).code, "whitespace");
++  assert.equal(validateProxySecret(`${"a".repeat(40)}é`).code, "charset");
++});
++
++test("the secret is never echoed in a failure message", () => {
++  const secret = "s".repeat(10); // too short, so it fails
++  const outcome = validateProxySecret(secret);
++  assert.equal(outcome.ok, false);
++  assert.ok(!outcome.message.includes(secret), "message must not contain the secret");
++});
+diff --git a/frontend/scripts/content-security-policy.mjs b/frontend/scripts/content-security-policy.mjs
+new file mode 100644
+index 0000000..a0ee5e0
+--- /dev/null
++++ b/frontend/scripts/content-security-policy.mjs
+@@ -0,0 +1,135 @@
++/**
++ * SENTINEL AI — Content Security Policy for a same-origin deployment.
++ *
++ * Why this exists
++ * ---------------
++ * The frontend talks to its own Vercel origin. `/api/*` is an external rewrite
++ * to the Render backend, so from the browser's point of view the API *is* the
++ * app origin. Before this module the deployment had no CSP at all, so a
++ * successful script injection could exfiltrate session data to any origin.
++ *
++ * Because the API is same-origin, `connect-src` is exactly `'self'`. There is no
++ * need for — and no way to express — the Render hostname here, which is the
++ * point of the architecture: the upstream origin is never named in a policy that
++ * ships to the browser.
++ *
++ * Design rules
++ * ------------
++ *   1. **No upstream origin in the policy.** The Render hostname must not appear
++ *      in any browser asset. Anything that would put it here is a design error.
++ *   2. **Exact origins, never patterns.** The only external origins permitted are
++ *      the two Google Fonts hosts the UI actually loads from. Wildcards such as
++ *      `https://*.onrender.com` are never emitted.
++ *   3. **Fail closed.** Anything not named below is denied. No `*`, no bare
++ *      `https:`, no `'unsafe-inline'`, no `'unsafe-eval'`, no `blob:`.
++ *
++ * The policy is delivered as an HTTP response header by `vercel.mjs`. It is not
++ * injected as a `<meta>` tag: `frame-ancestors` is ignored in meta, and a header
++ * also covers responses that are not HTML.
++ */
++
++/** Fonts are the only third-party resources the UI loads. */
++export const FONT_STYLESHEET_ORIGIN = "https://fonts.googleapis.com";
++export const FONT_FILE_ORIGIN = "https://fonts.gstatic.com";
++
++/**
++ * Exact external origins permitted anywhere in the policy. Kept as an explicit
++ * list so tests can assert the policy never grows an unaccounted origin.
++ */
++export const ALLOWED_EXTERNAL_ORIGINS = Object.freeze([
++  FONT_STYLESHEET_ORIGIN,
++  FONT_FILE_ORIGIN,
++]);
++
++/** Directive order is stable so the header is deterministic and diffable. */
++const DIRECTIVE_ORDER = Object.freeze([
++  "default-src",
++  "script-src",
++  "script-src-attr",
++  "script-src-elem",
++  "style-src",
++  "font-src",
++  "img-src",
++  "connect-src",
++  "object-src",
++  "base-uri",
++  "form-action",
++  "frame-ancestors",
++  "manifest-src",
++  "worker-src",
++]);
++
++/**
++ * Build the policy object. Directive names map to space-separated source lists.
++ *
++ * There is deliberately no parameter: the policy is a constant function of the
++ * architecture, not of the environment. Nothing configured per-deployment —
++ * least of all the backend origin — can reach it.
++ *
++ * @returns {Record<string, string[]>}
++ */
++export function buildCspDirectives() {
++  return {
++    // Anything not named below is denied. No `*`, no bare `https:`.
++    "default-src": ["'self'"],
++
++    // Vite emits a single external module script. There is no inline script and
++    // no eval, so neither `'unsafe-inline'` nor `'unsafe-eval'` appears.
++    "script-src": ["'self'"],
++    // Belt and braces: event-handler attributes and `<script>` elements are
++    // denied separately, so a future `script-src` edit cannot silently permit an
++    // inline handler.
++    "script-src-attr": ["'none'"],
++    "script-src-elem": ["'self'"],
++
++    // Google Fonts serves the stylesheet; the app has no other external CSS.
++    //
++    // No `style-src-attr` relaxation is declared. React/Framer Motion JSX
++    // `style` props are applied through the CSSOM, not through a `style`
++    // attribute, and CSP does not govern CSSOM writes. See docs/deployment.md.
++    "style-src": ["'self'", FONT_STYLESHEET_ORIGIN],
++
++    // Self-hosted fonts plus the gstatic files Google Fonts CSS points at.
++    "font-src": ["'self'", FONT_FILE_ORIGIN],
++
++    // `data:` is required because GlassSurface assigns an SVG data URL to an
++    // <feImage href> (src/components/GlassSurface.jsx). The Markdown export uses
++    // a Blob URL only as an <a download> target, which is a navigation rather
++    // than a fetch, so `blob:` is not needed.
++    "img-src": ["'self'", "data:"],
++
++    // Same-origin by construction: `/api/*` is proxied by this same origin, so
++    // the backend host never appears here.
++    "connect-src": ["'self'"],
++
++    "object-src": ["'none'"],
++    "base-uri": ["'self'"],
++    "form-action": ["'self'"],
++    // Must be delivered as a header to have any effect.
++    "frame-ancestors": ["'none'"],
++    "manifest-src": ["'self'"],
++    "worker-src": ["'self'"],
++  };
++}
++
++/**
++ * Serialise directives in a stable order.
++ *
++ * @param {Record<string, string[]>} directives
++ * @returns {string}
++ */
++export function serializeCsp(directives) {
++  const names = [
++    ...DIRECTIVE_ORDER.filter((name) => name in directives),
++    ...Object.keys(directives).filter((name) => !DIRECTIVE_ORDER.includes(name)),
++  ];
++
++  return names
++    .map((name) => `${name} ${directives[name].join(" ")}`)
++    .join("; ");
++}
++
++/** Full pipeline: directive object in, header value out. */
++export function buildContentSecurityPolicy() {
++  return { policy: serializeCsp(buildCspDirectives()) };
++}
+diff --git a/frontend/scripts/validate-api-base-url.d.mts b/frontend/scripts/validate-api-base-url.d.mts
+index 847eb7f..a79a3b8 100644
+--- a/frontend/scripts/validate-api-base-url.d.mts
++++ b/frontend/scripts/validate-api-base-url.d.mts
+@@ -37,3 +37,12 @@ export declare function apiBaseUrlGuard(options?: {
+   apply: "build";
+   buildStart(this: { error: (message: string) => never; warn: (message: string) => void }): void;
+ };
++
++export declare function sameOriginOnly(options?: {
++  env?: Record<string, string | undefined>;
++  isBuild?: boolean;
++}): {
++  name: string;
++  apply: "build";
++  configResolved(): void;
++};
+diff --git a/frontend/scripts/validate-api-base-url.mjs b/frontend/scripts/validate-api-base-url.mjs
+index c5e3a7a..68f5294 100644
+--- a/frontend/scripts/validate-api-base-url.mjs
++++ b/frontend/scripts/validate-api-base-url.mjs
+@@ -643,3 +643,61 @@ export function apiBaseUrlGuard(options = {}) {
+     },
+   };
+ }
++
++/**
++ * Forbidden patterns for a browser-reachable absolute API origin.
++ *
++ * Under the same-origin proxy architecture the browser must never be told a
++ * backend hostname, so a *deployment* build that still embeds one is a
++ * misconfiguration. These patterns detect one without needing to parse the
++ * build output.
++ */
++const BROWSER_ABSOLUTE_API_PATTERNS = Object.freeze([
++  /^\s*https?:\/\//i,
++]);
++
++/**
++ * Vite plugin enforcing the same-origin API invariant on a deployment build.
++ *
++ * This replaces {@link apiBaseUrlGuard} for the proxied architecture. The old
++ * guard existed because `VITE_API_BASE_URL` had to be a public origin; now the
++ * variable must be absent, because `/api/*` is same-origin. The PR #12 validator
++ * is deliberately kept intact above — its IP-literal classifications are still
++ * exercised by this file's own tests and remain the reference implementation for
++ * any future direct-origin deployment — but it no longer gates the build.
++ *
++ * @param {{
++ *   env?: Record<string, string | undefined>,
++ *   isBuild?: boolean,
++ * }} [options]
++ */
++export function sameOriginOnly(options = {}) {
++  const env = options.env ?? {};
++  const isBuild = options.isBuild !== false;
++
++  return {
++    name: "sentinel:same-origin-api-guard",
++    apply: "build",
++    configResolved() {
++      if (!isBuild) return;
++
++      const legacy = env.VITE_API_BASE_URL;
++      if (typeof legacy === "string" && legacy.trim() !== "") {
++        const looksAbsolute = BROWSER_ABSOLUTE_API_PATTERNS.some((pattern) =>
++          pattern.test(legacy),
++        );
++        // A relative value such as "/api" is harmless but pointless: every call
++        // site already uses an API_PATHS constant.
++        throw new Error(
++          "VITE_API_BASE_URL must not be set for a deployment build. The browser reaches the " +
++            "API through its own origin at /api/*, which Vercel proxies to the backend. " +
++            (looksAbsolute
++              ? "The configured value is an absolute URL, so it would embed the backend " +
++                "hostname in the browser bundle. "
++              : "") +
++            "Configure the backend origin in Vercel as SENTINEL_API_ORIGIN instead.",
++        );
++      }
++    },
++  };
++}
+diff --git a/frontend/scripts/vercel-config.test.mjs b/frontend/scripts/vercel-config.test.mjs
+new file mode 100644
+index 0000000..d0da3ad
+--- /dev/null
++++ b/frontend/scripts/vercel-config.test.mjs
+@@ -0,0 +1,284 @@
++/**
++ * Tests for the Vercel configuration and the derived CSP.
++ *
++ * These run the real configuration builder with dummy server-side variables, so
++ * they assert the exact emitted `routes` — ordering, transform shape, secret
++ * handling and header presence — without deploying anything.
++ */
++
++import assert from "node:assert/strict";
++import { readFile } from "node:fs/promises";
++import path from "node:path";
++import test from "node:test";
++import { fileURLToPath } from "node:url";
++
++// `vercel.mjs` evaluates `buildVercelConfig(process.env)` at module scope and
++// throws when configuration is invalid — that fail-closed behaviour is exactly
++// what Vercel must see, so it is preserved. Tests therefore satisfy the contract
++// before importing, instead of weakening it. ---------------------------------------------------------------------------
++const DUMMY_ORIGIN_EARLY = "https://sentinel-api.backend-infra.net";
++process.env.SENTINEL_API_ORIGIN = DUMMY_ORIGIN_EARLY;
++process.env.SENTINEL_PROXY_SHARED_SECRET = "test-secret-value-not-real-0123456789abcdef";
++
++const { buildVercelConfig } = await import("../vercel.mjs");
++import {
++  ALLOWED_EXTERNAL_ORIGINS,
++  buildContentSecurityPolicy,
++  buildCspDirectives,
++  FONT_FILE_ORIGIN,
++  FONT_STYLESHEET_ORIGIN,
++  serializeCsp,
++} from "./content-security-policy.mjs";
++
++const DUMMY_ORIGIN = "https://sentinel-api.backend-infra.net";
++const DUMMY_SECRET = "test-secret-value-not-real-0123456789abcdef";
++
++const here = path.dirname(fileURLToPath(import.meta.url));
++const frontendRoot = path.resolve(here, "..");
++
++function env(overrides = {}) {
++  return {
++    SENTINEL_API_ORIGIN: DUMMY_ORIGIN,
++    SENTINEL_PROXY_SHARED_SECRET: DUMMY_SECRET,
++    ...overrides,
++  };
++}
++
++function routesFor(config) {
++  assert.ok(Array.isArray(config.routes), "config must use the routes format");
++  return config.routes;
++}
++
++// ---------------------------------------------------------------------------
++// CSP
++// ---------------------------------------------------------------------------
++
++test("CSP uses connect-src 'self' only", () => {
++  const directives = buildCspDirectives();
++  assert.deepEqual(directives["connect-src"], ["'self'"]);
++});
++
++test("CSP never names the upstream origin", () => {
++  const { policy } = buildContentSecurityPolicy();
++  assert.ok(!policy.includes("onrender"), "policy must not mention Render");
++  assert.ok(!policy.includes("backend-infra.net"), "policy must not name the backend");
++  assert.ok(!/https:\/\/(?!fonts\.)/.test(policy), "no external https origin except fonts");
++});
++
++test("CSP has no wildcard, unsafe-inline, unsafe-eval or blob:", () => {
++  const { policy } = buildContentSecurityPolicy();
++  for (const forbidden of ["*", "unsafe-inline", "unsafe-eval", "blob:"]) {
++    assert.ok(!policy.includes(forbidden), `policy must not contain ${forbidden}`);
++  }
++});
++
++test("CSP keeps the Google Fonts allowances and nothing else", () => {
++  const directives = buildCspDirectives();
++  assert.deepEqual(directives["style-src"], ["'self'", FONT_STYLESHEET_ORIGIN]);
++  assert.deepEqual(directives["font-src"], ["'self'", FONT_FILE_ORIGIN]);
++  assert.deepEqual([...ALLOWED_EXTERNAL_ORIGINS].sort(), [
++    FONT_FILE_ORIGIN,
++    FONT_STYLESHEET_ORIGIN,
++  ].sort());
++
++  // Every https origin appearing anywhere must be an audited font origin.
++  const { policy } = buildContentSecurityPolicy();
++  const origins = policy.match(/https:\/\/[^\s;]+/g) ?? [];
++  for (const origin of origins) {
++    assert.ok(ALLOWED_EXTERNAL_ORIGINS.includes(origin), `unaudited origin: ${origin}`);
++  }
++});
++
++test("CSP serialisation is deterministic", () => {
++  assert.equal(serializeCsp(buildCspDirectives()), serializeCsp(buildCspDirectives()));
++});
++
++// ---------------------------------------------------------------------------
++// Configuration: failure modes
++// ---------------------------------------------------------------------------
++
++test("build fails when the API origin is missing", () => {
++  assert.throws(
++    () => buildVercelConfig(env({ SENTINEL_API_ORIGIN: undefined })),
++    /SENTINEL_API_ORIGIN is not set/,
++  );
++});
++
++test("build fails when the proxy secret is missing", () => {
++  assert.throws(
++    () => buildVercelConfig(env({ SENTINEL_PROXY_SHARED_SECRET: undefined })),
++    /SENTINEL_PROXY_SHARED_SECRET is not set/,
++  );
++});
++
++test("build fails on an invalid API origin", () => {
++  assert.throws(
++    () => buildVercelConfig(env({ SENTINEL_API_ORIGIN: "http://backend.example" })),
++    /Refusing to build Vercel configuration/,
++  );
++});
++
++test("build failure messages never contain the secret", () => {
++  try {
++    buildVercelConfig(env({ SENTINEL_API_ORIGIN: "http://insecure.example" }));
++    assert.fail("expected a throw");
++  } catch (error) {
++    assert.ok(!error.message.includes(DUMMY_SECRET));
++  }
++});
++
++// ---------------------------------------------------------------------------
++// Configuration: routing
++// ---------------------------------------------------------------------------
++
++test("the API proxy rewrite precedes the SPA fallback", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const apiIndex = routes.findIndex((route) => route.dest?.startsWith(DUMMY_ORIGIN));
++  const spaIndex = routes.findIndex((route) => route.dest === "/index.html");
++
++  assert.ok(apiIndex >= 0, "an API rewrite must exist");
++  assert.ok(spaIndex >= 0, "the SPA fallback must exist");
++  assert.ok(apiIndex < spaIndex, "the API rewrite must be applied first");
++});
++
++test("the SPA fallback excludes /api/", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const spa = routes.find((route) => route.dest === "/index.html");
++  assert.ok(spa, "SPA fallback present");
++
++  const pattern = new RegExp(spa.src);
++  assert.equal(pattern.test("/dashboard"), true, "app routes must fall back to index.html");
++  assert.equal(pattern.test("/history/42"), true);
++  assert.equal(pattern.test("/api/health"), false, "/api must not return the HTML shell");
++  assert.equal(pattern.test("/api/nonexistent"), false, "/api 404s must reach the backend");
++});
++
++test("the API rewrite targets /api/:path* on the configured origin", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const api = routes.find((route) => route.dest?.startsWith(DUMMY_ORIGIN));
++  assert.equal(api.dest, `${DUMMY_ORIGIN}/api/$1`);
++
++  // The source regex must match every API path the client uses.
++  const pattern = new RegExp(api.src);
++  for (const apiPath of [
++    "/api/health",
++    "/api/ready",
++    "/api/auth/me",
++    "/api/auth/login",
++    "/api/auth/register",
++    "/api/auth/logout",
++    "/api/analyze",
++    "/api/history",
++    "/api/history/abc-123",
++  ]) {
++    assert.equal(pattern.test(apiPath), true, `must proxy ${apiPath}`);
++  }
++  assert.equal(pattern.test("/dashboard"), false);
++});
++
++test("the API rewrite captures the path for forwarding", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const api = routes.find((route) => route.dest?.startsWith(DUMMY_ORIGIN));
++  const match = new RegExp(api.src).exec("/api/history/abc-123");
++  assert.ok(match, "path must match");
++  assert.equal(match[1], "history/abc-123", "capture group forwards the subpath");
++});
++
++// ---------------------------------------------------------------------------
++// Configuration: secret handling
++// ---------------------------------------------------------------------------
++
++test("the proxy transform sets the auth header from a deployment variable", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const api = routes.find((route) => route.dest?.startsWith(DUMMY_ORIGIN));
++
++  const transform = api.transforms.find(
++    (entry) => entry.target?.key === "x-sentinel-proxy-auth",
++  );
++  assert.ok(transform, "proxy auth transform must exist");
++  assert.equal(transform.type, "request.headers");
++  // `set` overwrites a client-supplied copy rather than appending to it.
++  assert.equal(transform.op, "set");
++  assert.equal(transform.args, "$SENTINEL_PROXY_SHARED_SECRET");
++  assert.deepEqual(transform.env, ["SENTINEL_PROXY_SHARED_SECRET"]);
++});
++
++test("the emitted config never contains the secret value", () => {
++  const serialised = JSON.stringify(buildVercelConfig(env()));
++  assert.ok(!serialised.includes(DUMMY_SECRET), "secret must not appear in the config");
++  assert.ok(serialised.includes("$SENTINEL_PROXY_SHARED_SECRET"), "only the placeholder");
++});
++
++test("the rewrite opts out of origin cache control", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const api = routes.find((route) => route.dest?.startsWith(DUMMY_ORIGIN));
++  assert.equal(api.respectOriginCacheControl, false);
++});
++
++// ---------------------------------------------------------------------------
++// Configuration: headers
++// ---------------------------------------------------------------------------
++
++/** Collect response headers a route sets, as a plain object. */
++function responseHeaders(route) {
++  const out = {};
++  for (const transform of route.transforms ?? []) {
++    if (transform.type === "response.headers" && transform.op === "set") {
++      out[transform.target.key] = transform.args;
++    }
++  }
++  return out;
++}
++
++test("all five original security headers are preserved", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const global = routes.find((route) => route.src === "^/(.*)$");
++  assert.ok(global, "a catch-all header route must exist");
++
++  const headers = responseHeaders(global);
++  assert.equal(headers["X-Content-Type-Options"], "nosniff");
++  assert.equal(headers["X-Frame-Options"], "DENY");
++  assert.equal(headers["Referrer-Policy"], "strict-origin-when-cross-origin");
++  assert.equal(
++    headers["Permissions-Policy"],
++    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
++  );
++  assert.equal(
++    headers["Strict-Transport-Security"],
++    "max-age=31536000; includeSubDomains",
++  );
++  assert.ok(headers["Content-Security-Policy"]?.includes("connect-src 'self'"));
++});
++
++test("API routes carry no-store cache directives", () => {
++  const routes = routesFor(buildVercelConfig(env()));
++  const apiHeaders = routes.filter((route) => route.src?.includes("api"));
++  const withNoStore = apiHeaders
++    .map(responseHeaders)
++    .find((headers) => headers["Cache-Control"] === "private, no-store");
++
++  assert.ok(withNoStore, "an /api/* header rule must set no-store");
++  assert.equal(withNoStore["CDN-Cache-Control"], "no-store");
++  assert.equal(withNoStore["Vercel-CDN-Cache-Control"], "no-store");
++  assert.equal(withNoStore["x-vercel-enable-rewrite-caching"], "0");
++});
++
++test("no route emits a public cache directive", () => {
++  const serialised = JSON.stringify(buildVercelConfig(env()));
++  assert.ok(!serialised.includes("public,"), "no public cache directive");
++  assert.ok(!serialised.includes("\"public\""), "no public cache directive");
++});
++
++// ---------------------------------------------------------------------------
++// Repository invariants
++// ---------------------------------------------------------------------------
++
++test("vercel.json is gone so only one configuration file exists", async () => {
++  let exists = true;
++  try {
++    await readFile(path.join(frontendRoot, "vercel.json"));
++  } catch {
++    exists = false;
++  }
++  assert.equal(exists, false, "vercel.json must not coexist with vercel.mjs");
++});
+diff --git a/frontend/scripts/vercel-route-table.test.mjs b/frontend/scripts/vercel-route-table.test.mjs
+new file mode 100644
+index 0000000..d3bf374
+--- /dev/null
++++ b/frontend/scripts/vercel-route-table.test.mjs
+@@ -0,0 +1,269 @@
++/**
++ * Regression tests for the emitted Vercel route table.
++ *
++ * Why these tests exist
++ * ---------------------
++ * The previous configuration registered its rules in an order that *looked*
++ * correct but was not: in Vercel's `routes` format the first match terminates
++ * routing unless the rule sets `continue: true`, and `@vercel/config` silently
++ * drops the implicit filesystem phase. The result was that `/` never received
++ * its CSP, `/assets/*.js` was rewritten to `index.html`, and no API response
++ * ever reached the no-store transform.
++ *
++ * Asserting that header transforms merely *exist* cannot catch any of that, so
++ * these tests do not do that. They interpret the emitted table with the routing
++ * semantics Vercel documents and assert the outcome for specific request paths:
++ *
++ *   * `routes` are evaluated top to bottom;
++ *   * a matching entry stops routing unless it sets `continue: true`;
++ *   * the first matching *terminal* entry wins;
++ *   * a `{ handle: "filesystem" }` entry serves an existing static file and
++ *     otherwise falls through to the next route.
++ *
++ * The simulator below is deliberately small and explicit rather than clever: it
++ * encodes exactly the documented rules, so a future change to the real config
++ * that breaks continuation fails here with a readable diff.
++ */
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++
++process.env.SENTINEL_API_ORIGIN = "https://api.sentinel-demo.example.org";
++process.env.SENTINEL_PROXY_SHARED_SECRET = "A".repeat(48);
++
++// Imported after the environment is set: `vercel.mjs` evaluates its own
++// configuration at module scope and throws when the environment is invalid.
++const { default: config } = await import("../vercel.mjs");
++
++const API_ORIGIN = "https://api.sentinel-demo.example.org";
++const PROXY_HEADER = "x-sentinel-proxy-auth";
++
++/** Built artefacts that would exist after `npm run build`. */
++const STATIC_FILES = new Set([
++  "/index.html",
++  "/assets/index-abc123.js",
++  "/assets/index-abc123.css",
++  "/favicon.ico",
++]);
++
++/**
++ * Interpret the emitted `routes` table the way Vercel documents it.
++ *
++ * @param {string} path
++ * @returns {{
++ *   served: string | null,       // static file served, if any
++ *   rewrite: string | null,      // terminal destination, if any
++ *   responseHeaders: Record<string, string>,
++ *   requestHeaders: Record<string, string>,
++ *   outcome: string,             // human-readable terminal outcome
++ * }}
++ */
++function simulate(path) {
++  const result = {
++    served: null,
++    rewrite: null,
++    responseHeaders: {},
++    requestHeaders: {},
++    outcome: "fallthrough",
++  };
++
++  for (const route of config.routes) {
++    // The filesystem phase: serve a real file if one exists, else continue.
++    if (route.handle === "filesystem") {
++      if (STATIC_FILES.has(path)) {
++        result.served = path;
++        result.outcome = `static:${path}`;
++        return result;
++      }
++      continue;
++    }
++
++    // `src` is a PCRE-style regex. Vercel treats `src` as case-insensitive when
++    // the configuration uses only `routes` (no rewrites/redirects/headers).
++    const match = new RegExp(route.src, "i").exec(path);
++    if (!match) continue;
++
++    for (const transform of route.transforms ?? []) {
++      const bucket =
++        transform.type === "response.headers"
++          ? result.responseHeaders
++          : result.requestHeaders;
++      // `set` is an assignment, which is what makes the proxy-auth transform
++      // overwrite a client-supplied copy of the header.
++      bucket[transform.target.key] = transform.args;
++    }
++
++    if (route.dest) {
++      result.rewrite = route.dest.replace(/\$(\d+)/g, (_, index) => match[index] ?? "");
++      result.outcome = `rewrite:${result.rewrite}`;
++      return result; // terminal
++    }
++
++    if (route.continue === true) continue;
++
++    result.outcome = "stopped-without-serving";
++    return result;
++  }
++
++  return result;
++}
++
++const NO_STORE_KEYS = ["Cache-Control", "CDN-Cache-Control", "Vercel-CDN-Cache-Control"];
++const SECURITY_KEYS = [
++  "Content-Security-Policy",
++  "X-Content-Type-Options",
++  "X-Frame-Options",
++  "Referrer-Policy",
++  "Permissions-Policy",
++  "Strict-Transport-Security",
++];
++
++test("route table has exactly the intended order and continuation flags", () => {
++  const shape = config.routes.map((route) =>
++    route.handle ? `handle:${route.handle}` : `${route.src}|continue=${route.continue === true}`,
++  );
++
++  assert.deepEqual(shape, [
++    `^/(.*)$|continue=true`, // 1 security headers
++    `^\\/api(?:\\/(.*))?$|continue=true`, // 2 API no-store
++    "handle:filesystem", // 3 serve built assets
++    `^\\/api(?:\\/((?:[^\\/]+?)(?:\\/(?:[^\\/]+?))*))?$|continue=false`, // 4 API proxy
++    `^((?!\\/api(?:\\/|$)).*)$|continue=false`, // 5 SPA fallback
++  ]);
++});
++
++test("every response-header rule continues, so it cannot terminate routing", () => {
++  const headerRules = config.routes.filter(
++    (route) =>
++      typeof route.dest !== "string" &&
++      Array.isArray(route.transforms) &&
++      route.transforms.every((t) => t.type === "response.headers"),
++  );
++  assert.ok(headerRules.length >= 2);
++  for (const rule of headerRules) {
++    assert.equal(
++      rule.continue,
++      true,
++      `header rule ${rule.src} must continue or it stops the request before the page is served`,
++    );
++  }
++});
++
++test("terminal rules never continue, so nothing falls through to the SPA shell", () => {
++  const terminal = config.routes.filter((route) => typeof route.dest === "string");
++  assert.ok(terminal.length >= 2);
++  for (const rule of terminal) {
++    assert.notEqual(rule.continue, true, `${rule.src} must be terminal`);
++  }
++});
++
++test("/ receives the CSP and is served index.html, not stopped at a header rule", () => {
++  const result = simulate("/");
++  assert.equal(result.outcome, "rewrite:/index.html");
++  for (const key of SECURITY_KEYS) {
++    assert.ok(result.responseHeaders[key], `/ must carry ${key}`);
++  }
++  // The no-store contract is for API responses only.
++  for (const key of NO_STORE_KEYS) {
++    assert.equal(result.responseHeaders[key], undefined, `/ must not carry ${key}`);
++  }
++});
++
++test("/dashboard is served the SPA shell with security headers", () => {
++  const result = simulate("/dashboard");
++  assert.equal(result.outcome, "rewrite:/index.html");
++  assert.ok(result.responseHeaders["Content-Security-Policy"]);
++  assert.equal(result.responseHeaders["Cache-Control"], undefined);
++});
++
++test("/assets/example.js resolves to the built asset, not index.html", () => {
++  const result = simulate("/assets/index-abc123.js");
++  assert.equal(result.served, "/assets/index-abc123.js");
++  assert.equal(result.rewrite, null, "a built asset must never be rewritten to the SPA shell");
++  assert.ok(result.responseHeaders["Content-Security-Policy"]);
++});
++
++test("/api/health reaches the backend with proxy auth and no-store headers", () => {
++  const result = simulate("/api/health");
++  assert.equal(result.rewrite, `${API_ORIGIN}/api/health`);
++  assert.equal(result.requestHeaders[PROXY_HEADER], "$SENTINEL_PROXY_SHARED_SECRET");
++  for (const key of NO_STORE_KEYS) {
++    assert.ok(result.responseHeaders[key], `/api/health must carry ${key}`);
++  }
++  assert.equal(result.responseHeaders["x-vercel-enable-rewrite-caching"], "0");
++});
++
++test("/api/auth/login reaches the backend with proxy auth and no-store headers", () => {
++  const result = simulate("/api/auth/login");
++  assert.equal(result.rewrite, `${API_ORIGIN}/api/auth/login`);
++  assert.equal(result.requestHeaders[PROXY_HEADER], "$SENTINEL_PROXY_SHARED_SECRET");
++  assert.equal(result.responseHeaders["Cache-Control"], "private, no-store");
++});
++
++test("/api/unknown reaches the backend rather than the SPA shell", () => {
++  const result = simulate("/api/unknown");
++  assert.equal(result.rewrite, `${API_ORIGIN}/api/unknown`);
++  assert.notEqual(result.outcome, "rewrite:/index.html");
++  assert.equal(result.responseHeaders["Cache-Control"], "private, no-store");
++});
++
++test("bare /api also reaches the backend", () => {
++  const result = simulate("/api");
++  assert.ok(result.rewrite && result.rewrite.startsWith(API_ORIGIN), "bare /api must proxy");
++  assert.equal(result.responseHeaders["Cache-Control"], "private, no-store");
++});
++
++test("/apix is an app route, not an API path", () => {
++  const result = simulate("/apix");
++  assert.equal(result.outcome, "rewrite:/index.html");
++});
++
++test("proxy-auth transform uses `set` so a client-supplied value is overwritten", () => {
++  const apiRoute = config.routes.find(
++    (route) => typeof route.dest === "string" && route.dest.startsWith(API_ORIGIN),
++  );
++  assert.ok(apiRoute, "API rewrite must exist");
++  const transform = apiRoute.transforms.find((t) => t.target?.key === PROXY_HEADER);
++  assert.ok(transform, "proxy-auth transform must exist");
++  assert.equal(transform.op, "set", "`set` overwrites; `append` would let a client forge identity");
++  assert.equal(transform.type, "request.headers");
++  assert.deepEqual(transform.env, ["SENTINEL_PROXY_SHARED_SECRET"]);
++  assert.equal(transform.args, "$SENTINEL_PROXY_SHARED_SECRET");
++});
++
++test("the upstream origin is server-side only and never a literal in the table", () => {
++  const serialised = JSON.stringify(config);
++  assert.ok(!serialised.includes("SENTINEL_PROXY_SHARED_SECRET="), "secret value must not be serialised");
++  assert.ok(!/[A-Za-z0-9_-]{48,}/.test(serialised.replace(/"A{48}"/g, "")), "no long literal secrets");
++});
++
++// ---------------------------------------------------------------------------
++// Phase 1.2 Finding B — build contract preserved from the superseded vercel.json
++// ---------------------------------------------------------------------------
++
++test("build contract from the original vercel.json is preserved verbatim", () => {
++  // The original `vercel.json` pinned all three explicitly. Replacing it with a
++  // programmatic config must not silently hand build control back to the
++  // dashboard's Project Settings, or a deployment could build the wrong command
++  // or publish the wrong directory.
++  assert.equal(config.buildCommand, "npm run build");
++  assert.equal(config.outputDirectory, "dist");
++  assert.equal(config.framework, "vite");
++});
++
++test("build contract is exported so it can be asserted without a deployment", async () => {
++  const module = await import("../vercel.mjs");
++  assert.deepEqual(
++    { ...module.BUILD_CONTRACT },
++    { buildCommand: "npm run build", outputDirectory: "dist", framework: "vite" },
++  );
++});
++
++test("build contract survives alongside the route table", () => {
++  // Guards against a future refactor returning `router.getConfig()` directly and
++  // dropping the top-level properties.
++  assert.equal(config.routes.length, 5);
++  assert.equal(config.buildCommand, "npm run build");
++  assert.equal(config.outputDirectory, "dist");
++  assert.equal(config.framework, "vite");
++});
+diff --git a/frontend/src/components/Header.tsx b/frontend/src/components/Header.tsx
+index 0a2a6a7..f6a6c21 100644
+--- a/frontend/src/components/Header.tsx
++++ b/frontend/src/components/Header.tsx
+@@ -1,6 +1,7 @@
+ import React, { useCallback, useState, useEffect } from "react";
+ import { ShieldCheck, Settings, Wifi, WifiOff, Sparkles, User as UserIcon, LogOut, Cpu } from "lucide-react";
+ import { useAuth } from "../context/useAuth";
++import { API_PATHS } from "../context/csrfHeaders.js";
+ 
+ interface HeaderProps {
+   onOpenSettings: () => void;
+@@ -20,8 +21,7 @@ export const Header: React.FC<HeaderProps> = ({
+ 
+   const checkHealth = useCallback(async () => {
+     try {
+-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+-      const res = await fetch(`${API_BASE}/api/health`, { credentials: "include" });
++      const res = await fetch(API_PATHS.health, { credentials: "include" });
+       if (res.ok) {
+         const data: { gemini_configured?: boolean } = await res.json();
+         setBackendStatus("connected");
+diff --git a/frontend/src/context/AuthContext.tsx b/frontend/src/context/AuthContext.tsx
+index b400aeb..dd66ad0 100644
+--- a/frontend/src/context/AuthContext.tsx
++++ b/frontend/src/context/AuthContext.tsx
+@@ -1,32 +1,25 @@
+ import React, { useCallback, useState, useEffect } from "react";
+ import type { User } from "../types";
+ import { AuthContext } from "./authContextDefinition";
+-
+-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+-
+-function getCookie(name: string): string | null {
+-  const prefix = `${name}=`;
+-  const entry = document.cookie
+-    .split("; ")
+-    .find((cookie) => cookie.startsWith(prefix));
+-  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
+-}
+-
++import {
++  API_PATHS,
++  buildAuthRequestInit,
++  buildCsrfHeaders,
++  buildSameOriginRequestInit,
++  getCookie,
++  CSRF_COOKIE_NAME,
++} from "./csrfHeaders.js";
++
++/**
++ * Bootstrap the double-submit CSRF cookie.
++ *
++ * The backend's `csrf_protection` middleware sets `sentinel_csrf` on any request
++ * that does not already carry one, so a same-origin GET is enough. No backend
++ * origin is involved: this is a relative path, proxied by the app's own origin.
++ */
+ async function ensureCsrfCookie(): Promise<void> {
+-  if (getCookie("sentinel_csrf")) return;
+-  await fetch(`${API_BASE_URL}/api/health`, { credentials: "include" });
+-}
+-
+-function csrfHeaders(options: RequestInit): Headers {
+-  const headers = new Headers(options.headers || {});
+-  const method = (options.method || "GET").toUpperCase();
+-  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+-    const csrf = getCookie("sentinel_csrf");
+-    if (csrf) {
+-      headers.set("X-CSRF-Token", csrf);
+-    }
+-  }
+-  return headers;
++  if (getCookie(CSRF_COOKIE_NAME)) return;
++  await fetch(API_PATHS.health, { credentials: "include" });
+ }
+ 
+ function getErrorMessage(error: unknown, fallback: string): string {
+@@ -41,9 +34,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
+   useEffect(() => {
+     const fetchMe = async () => {
+       try {
+-        const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+-          credentials: "include",
+-        });
++        const res = await fetch(API_PATHS.me, { credentials: "include" });
+ 
+         if (res.ok) {
+           setUser(await res.json());
+@@ -63,12 +54,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
+   const login = async (email: string, password: string) => {
+     try {
+       await ensureCsrfCookie();
+-      const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+-        method: "POST",
+-        headers: { "Content-Type": "application/json", ...csrfHeaders({ method: "POST" }) },
+-        credentials: "include",
+-        body: JSON.stringify({ email, password }),
+-      });
++      // The request init is passed to fetch as a whole, so its Headers instance
++      // reaches fetch untouched. Spreading a Headers object into an object
++      // literal would silently drop X-CSRF-Token: Headers entries are not
++      // enumerable own properties. buildAuthRequestInit keeps Content-Type:
++      // application/json and X-CSRF-Token together in one place.
++      const res = await fetch(API_PATHS.login, buildAuthRequestInit({ email, password }));
+ 
+       const data = await res.json();
+       if (!res.ok) {
+@@ -86,12 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
+   const register = async (email: string, password: string) => {
+     try {
+       await ensureCsrfCookie();
+-      const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
+-        method: "POST",
+-        headers: { "Content-Type": "application/json", ...csrfHeaders({ method: "POST" }) },
+-        credentials: "include",
+-        body: JSON.stringify({ email, password }),
+-      });
++      const res = await fetch(API_PATHS.register, buildAuthRequestInit({ email, password }));
+ 
+       const data = await res.json();
+       if (!res.ok) {
+@@ -108,21 +94,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
+ 
+   const logout = async () => {
+     try {
+-      await fetch(`${API_BASE_URL}/api/auth/logout`, {
+-        method: "POST",
+-        credentials: "include",
+-        headers: csrfHeaders({ method: "POST" }),
+-      });
++      await fetch(API_PATHS.logout, buildSameOriginRequestInit({ method: "POST" }));
+     } finally {
+       setUser(null);
+     }
+   };
+ 
++  /**
++   * Same-origin fetch for authenticated API calls.
++   *
++   * `url` is always a relative `/api/...` path; a browser never receives the
++   * backend hostname.
++   */
+   const authFetch = useCallback(async (url: string, options: RequestInit = {}) => {
++    const method = String(options.method || "GET").toUpperCase();
+     return fetch(url, {
+       ...options,
+       credentials: "include",
+-      headers: csrfHeaders(options),
++      headers: buildCsrfHeaders({ ...options, method }),
+     });
+   }, []);
+ 
+diff --git a/frontend/src/context/csrfHeaders.js b/frontend/src/context/csrfHeaders.js
+new file mode 100644
+index 0000000..c9457e6
+--- /dev/null
++++ b/frontend/src/context/csrfHeaders.js
+@@ -0,0 +1,175 @@
++/**
++ * CSRF header construction for the browser client.
++ *
++ * The backend implements double-submit CSRF protection: a state-changing request
++ * is accepted only when the `X-CSRF-Token` header equals the readable
++ * `sentinel_csrf` cookie (backend/app/main.py, csrf_protection middleware).
++ *
++ * The token therefore has to be read from `document.cookie` and echoed back as a
++ * header on every unsafe request. That echo is what this module builds.
++ *
++ * Why this works here and did not before
++ * --------------------------------------
++ * The previous deployment called the Render backend directly, so the browser
++ * stored `sentinel_csrf` against `<service>.onrender.com`. `document.cookie`
++ * returns cookies for *this document's origin* only, so the token was
++ * structurally invisible and every unsafe request failed with 403.
++ *
++ * Under the same-origin proxy every request goes to `/api/*` on the app's own
++ * origin, and the backend's `Set-Cookie` arrives on that same origin (host-only,
++ * no `Domain` attribute). `document.cookie` therefore sees `sentinel_csrf`, and
++ * this module works exactly as designed.
++ *
++ * Why this is a separate module
++ * -----------------------------
++ * These helpers used to live inside `AuthContext.tsx`, which is a `.tsx` React
++ * component that `node --test` cannot import. Keeping the logic here — with the
++ * cookie reader injectable — makes header construction directly testable without
++ * adding a DOM test framework or any new dependency.
++ *
++ * Using `Headers` correctly matters. A `Headers` instance stores its entries
++ * internally, so it has no enumerable own properties:
++ *
++ *     { ...new Headers({ "X-CSRF-Token": "t" }) }   // -> {}   (token lost)
++ *
++ * Spreading a `Headers` object into a plain object therefore silently drops
++ * every header. Always pass the `Headers` instance to `fetch` as-is, or build on
++ * top of it with `new Headers(...)`. Never spread it.
++ */
++
++/** Cookie name set by the backend for double-submit verification. */
++export const CSRF_COOKIE_NAME = "sentinel_csrf";
++
++/** Header the backend compares against the cookie. */
++export const CSRF_HEADER_NAME = "X-CSRF-Token";
++
++/**
++ * Every API path the browser is allowed to use, relative to its own origin.
++ *
++ * The browser must never be given an absolute backend URL: the Render hostname
++ * is a server-side deployment detail, held only in Vercel's configuration.
++ */
++export const API_PATHS = Object.freeze({
++  health: "/api/health",
++  ready: "/api/ready",
++  me: "/api/auth/me",
++  login: "/api/auth/login",
++  register: "/api/auth/register",
++  logout: "/api/auth/logout",
++  analyze: "/api/analyze",
++  history: "/api/history",
++  historyItem: (id) => `/api/history/${encodeURIComponent(id)}`,
++});
++
++/**
++ * Methods the backend exempts from CSRF verification
++ * (`request.method not in {"GET", "HEAD", "OPTIONS"}` in app/main.py).
++ */
++const CSRF_EXEMPT_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
++
++/**
++ * @typedef {(name: string) => string | null} CookieReader
++ */
++
++/**
++ * Default reader: the current document's cookies.
++ *
++ * @type {CookieReader}
++ */
++export function readDocumentCookie(name) {
++  const prefix = `${name}=`;
++  // `document.cookie` is serialised by the user agent with "; " separators.
++  const entry = document.cookie
++    .split("; ")
++    .find((cookie) => cookie.startsWith(prefix));
++
++  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
++}
++
++/**
++ * Read a single cookie value.
++ *
++ * @param {string} name
++ * @param {CookieReader} [readCookie]
++ * @returns {string | null} `null` when the cookie is not readable.
++ */
++export function getCookie(name, readCookie = readDocumentCookie) {
++  return readCookie(name);
++}
++
++/**
++ * Build the headers for a request, adding `X-CSRF-Token` when required.
++ *
++ * Returns a `Headers` instance that can be handed straight to `fetch`. Caller
++ * headers are preserved by copying them into the new instance rather than by
++ * spreading.
++ *
++ * A missing or unreadable cookie yields no header. No token is ever fabricated:
++ * sending a made-up value would fail the backend comparison anyway, and would
++ * hide the real problem.
++ *
++ * @param {RequestInit} [options]
++ * @param {CookieReader} [readCookie]
++ * @returns {Headers}
++ */
++export function buildCsrfHeaders(options = {}, readCookie = readDocumentCookie) {
++  const headers = new Headers(options.headers || {});
++  const method = String(options.method || "GET").toUpperCase();
++
++  if (!CSRF_EXEMPT_METHODS.has(method)) {
++    const token = getCookie(CSRF_COOKIE_NAME, readCookie);
++    if (token) {
++      headers.set(CSRF_HEADER_NAME, token);
++    }
++  }
++
++  return headers;
++}
++
++/**
++ * Build a complete `RequestInit` for a same-origin JSON request.
++ *
++ * `credentials: "include"` is preserved: the session cookie is host-only on this
++ * origin, and including it is what carries the session.
++ *
++ * @param {{ method?: string, body?: unknown, headers?: HeadersInit }} [options]
++ * @param {CookieReader} [readCookie]
++ * @returns {RequestInit}
++ */
++export function buildSameOriginRequestInit(options = {}, readCookie = readDocumentCookie) {
++  const method = String(options.method || "GET").toUpperCase();
++  const init = {
++    method,
++    headers: buildCsrfHeaders(
++      { method, headers: options.headers },
++      readCookie,
++    ),
++    credentials: "include",
++  };
++
++  if (options.body !== undefined) {
++    init.headers.set("Content-Type", "application/json");
++    init.body = JSON.stringify(options.body);
++  }
++
++  return init;
++}
++
++/**
++ * Build the complete `RequestInit` for the JSON auth endpoints
++ * (`/api/auth/login` and `/api/auth/register`).
++ *
++ * Both endpoints have identical transport requirements, so building the init in
++ * one place keeps `Content-Type` and `X-CSRF-Token` together and prevents the two
++ * call sites from drifting apart.
++ *
++ * @param {{ email: string, password: string }} credentials
++ * @param {CookieReader} [readCookie]
++ * @returns {RequestInit}
++ */
++export function buildAuthRequestInit(credentials, readCookie = readDocumentCookie) {
++  return buildSameOriginRequestInit(
++    { method: "POST", body: credentials },
++    readCookie,
++  );
++}
+diff --git a/frontend/src/context/csrfHeaders.test.mjs b/frontend/src/context/csrfHeaders.test.mjs
+new file mode 100644
+index 0000000..c5d4064
+--- /dev/null
++++ b/frontend/src/context/csrfHeaders.test.mjs
+@@ -0,0 +1,191 @@
++/**
++ * Tests for same-origin CSRF header construction.
++ *
++ * The cookie reader is injected, so no DOM is needed and no test depends on
++ * browser state.
++ */
++
++import assert from "node:assert/strict";
++import { readFile } from "node:fs/promises";
++import path from "node:path";
++import test from "node:test";
++import { fileURLToPath } from "node:url";
++
++import {
++  API_PATHS,
++  buildAuthRequestInit,
++  buildCsrfHeaders,
++  buildSameOriginRequestInit,
++  CSRF_COOKIE_NAME,
++  CSRF_HEADER_NAME,
++  getCookie,
++  readDocumentCookie,
++} from "./csrfHeaders.js";
++
++const here = path.dirname(fileURLToPath(import.meta.url));
++const srcRoot = path.resolve(here, "..");
++
++/** A reader that returns a fixed map of cookies. */
++const readerWith = (cookies) => (name) => cookies[name] ?? null;
++
++test("API paths are all relative /api/* paths", () => {
++  const staticPaths = [
++    API_PATHS.health,
++    API_PATHS.ready,
++    API_PATHS.me,
++    API_PATHS.login,
++    API_PATHS.register,
++    API_PATHS.logout,
++    API_PATHS.analyze,
++    API_PATHS.history,
++    API_PATHS.historyItem("abc"),
++  ];
++  for (const value of staticPaths) {
++    assert.ok(value.startsWith("/api/"), `${value} must be a relative /api path`);
++    assert.ok(!/^https?:/i.test(value), `${value} must not be absolute`);
++    assert.ok(!value.includes("//"), `${value} must not contain a double slash`);
++  }
++});
++
++test("historyItem encodes the id so it cannot escape the path", () => {
++  assert.equal(API_PATHS.historyItem("a b"), "/api/history/a%20b");
++  assert.equal(API_PATHS.historyItem("../auth/me"), "/api/history/..%2Fauth%2Fme");
++  assert.ok(!API_PATHS.historyItem("../auth/me").startsWith("//"));
++});
++
++test("readDocumentCookie is injectable and returns null when absent", () => {
++  assert.equal(getCookie("missing", readerWith({})), null);
++  assert.equal(getCookie("present", readerWith({ present: "v" })), "v");
++});
++
++test("unsafe methods carry X-CSRF-Token from the cookie", () => {
++  const read = readerWith({ [CSRF_COOKIE_NAME]: "token-123" });
++  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
++    const headers = buildCsrfHeaders({ method, headers: { "Content-Type": "application/json" } }, read);
++    assert.equal(headers.get(CSRF_HEADER_NAME), "token-123", method);
++    // Caller headers survive.
++    assert.equal(headers.get("Content-Type"), "application/json", method);
++  }
++});
++
++test("safe methods do not carry the token", () => {
++  const read = readerWith({ [CSRF_COOKIE_NAME]: "token-123" });
++  for (const method of ["GET", "HEAD", "OPTIONS"]) {
++    const headers = buildCsrfHeaders({ method }, read);
++    assert.equal(headers.get(CSRF_HEADER_NAME), null, method);
++  }
++});
++
++test("no token is fabricated when the cookie is unreadable", () => {
++  const headers = buildCsrfHeaders({ method: "POST" }, readerWith({}));
++  assert.equal(headers.get(CSRF_HEADER_NAME), null);
++});
++
++test("method matching is case-insensitive", () => {
++  const read = readerWith({ [CSRF_COOKIE_NAME]: "t" });
++  assert.equal(buildCsrfHeaders({ method: "post" }, read).get(CSRF_HEADER_NAME), "t");
++  assert.equal(buildCsrfHeaders({ method: "get" }, read).get(CSRF_HEADER_NAME), null);
++});
++
++test("buildAuthRequestInit keeps Content-Type and the CSRF token together", () => {
++  const read = readerWith({ [CSRF_COOKIE_NAME]: "token-abc" });
++  const init = buildAuthRequestInit({ email: "e@example.com", password: "pw" }, read);
++
++  assert.equal(init.method, "POST");
++  assert.equal(init.credentials, "include");
++  // The critical regression: the Headers instance must reach fetch unflattened,
++  // so both headers are present on the very object passed to fetch.
++  assert.ok(init.headers instanceof Headers);
++  assert.equal(init.headers.get(CSRF_HEADER_NAME), "token-abc");
++  assert.equal(init.headers.get("Content-Type"), "application/json");
++  assert.equal(init.body, JSON.stringify({ email: "e@example.com", password: "pw" }));
++});
++
++test("spreading a Headers instance is what loses the token (regression guard)", () => {
++  const read = readerWith({ [CSRF_COOKIE_NAME]: "token-abc" });
++  const init = buildAuthRequestInit({ email: "e", password: "p" }, read);
++
++  // The old bug: `{ ...headers }` yields an empty object.
++  assert.deepEqual({ ...init.headers }, {});
++
++  // The correct path preserves it.
++  assert.equal(new Headers(init.headers).get(CSRF_HEADER_NAME), "token-abc");
++});
++
++test("buildSameOriginRequestInit omits a body for bodiless methods", () => {
++  const init = buildSameOriginRequestInit({ method: "POST" }, readerWith({}));
++  assert.equal(init.body, undefined);
++  assert.equal(init.headers.get("Content-Type"), null);
++  assert.equal(init.credentials, "include");
++});
++
++test("buildSameOriginRequestInit JSON-encodes a supplied body", () => {
++  const init = buildSameOriginRequestInit(
++    { method: "POST", body: { a: 1 } },
++    readerWith({ [CSRF_COOKIE_NAME]: "t" }),
++  );
++  assert.equal(init.body, '{"a":1}');
++  assert.equal(init.headers.get("Content-Type"), "application/json");
++  assert.equal(init.headers.get(CSRF_HEADER_NAME), "t");
++});
++
++test("the complete helper-to-fetch path reaches fetch unflattened", async () => {
++  // Stand in for fetch and assert on exactly what it receives.
++  const seen = [];
++  const fakeFetch = async (url, init) => {
++    seen.push({ url, init });
++    return { ok: true, json: async () => ({}) };
++  };
++
++  const read = readerWith({ [CSRF_COOKIE_NAME]: "end-to-end" });
++  const init = buildAuthRequestInit({ email: "e", password: "p" }, read);
++  await fakeFetch(API_PATHS.login, init);
++
++  assert.equal(seen.length, 1);
++  assert.equal(seen[0].url, "/api/auth/login");
++  const received = seen[0].init.headers;
++  // Support both a Headers instance and a plain record, as fetch does.
++  const value =
++    received instanceof Headers
++      ? received.get(CSRF_HEADER_NAME)
++      : received[CSRF_HEADER_NAME] ?? received["x-csrf-token"];
++  assert.equal(value, "end-to-end");
++});
++
++test("readDocumentCookie parses a real document.cookie string", () => {
++  const saved = globalThis.document;
++  try {
++    globalThis.document = { cookie: "a=1; sentinel_csrf=tok%20en; b=2" };
++    assert.equal(readDocumentCookie("sentinel_csrf"), "tok en");
++    assert.equal(readDocumentCookie("absent"), null);
++  } finally {
++    if (saved === undefined) delete globalThis.document;
++    else globalThis.document = saved;
++  }
++});
++
++test("no source file embeds a backend URL or reads VITE_API_BASE_URL", async () => {
++  const files = [
++    "context/AuthContext.tsx",
++    "context/csrfHeaders.js",
++    "hooks/usePhishingScanner.ts",
++    "components/Header.tsx",
++  ];
++  for (const relative of files) {
++    const source = await readFile(path.join(srcRoot, relative), "utf8");
++    assert.ok(!source.includes("VITE_API_BASE_URL"), `${relative} must not read VITE_API_BASE_URL`);
++    assert.ok(!/https?:\/\/[^\s"'`]*onrender/i.test(source), `${relative} must not embed a backend URL`);
++    assert.ok(!source.includes("127.0.0.1:8000"), `${relative} must not hardcode a backend`);
++  }
++});
++
++test("every authenticated call site uses a relative API path", async () => {
++  const authContext = await readFile(path.join(srcRoot, "context/AuthContext.tsx"), "utf8");
++  // No template interpolation building an absolute URL.
++  assert.ok(!/\$\{[^}]*\}\/api\//.test(authContext), "call sites must not interpolate a base URL");
++  assert.ok(authContext.includes("API_PATHS.login"));
++  assert.ok(authContext.includes("API_PATHS.register"));
++  assert.ok(authContext.includes("API_PATHS.logout"));
++  assert.ok(authContext.includes("API_PATHS.me"));
++  assert.ok(authContext.includes("API_PATHS.health"));
++});
+diff --git a/frontend/src/hooks/usePhishingScanner.ts b/frontend/src/hooks/usePhishingScanner.ts
+index f88b10c..1dc82b6 100644
+--- a/frontend/src/hooks/usePhishingScanner.ts
++++ b/frontend/src/hooks/usePhishingScanner.ts
+@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
+ import { usePhishingContext } from "../context/usePhishingContext";
+ import { useAuth } from "../context/useAuth";
+ import type { AnalysisResponse } from "../types";
++import { API_PATHS } from "../context/csrfHeaders.js";
+ 
+ export interface ScanStep {
+   label: string;
+@@ -30,8 +31,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
+   // Load history from backend whenever auth status changes
+   const fetchHistory = useCallback(async () => {
+     try {
+-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+-      const res = await authFetch(`${API_BASE}/api/history`);
++      const res = await authFetch(API_PATHS.history);
+       if (res.ok) {
+         const data = await res.json();
+         setHistory(data);
+@@ -62,8 +62,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
+     progressSteps(0);
+ 
+     try {
+-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+-      const response = await authFetch(`${API_BASE}/api/analyze`, {
++      const response = await authFetch(API_PATHS.analyze, {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({
+@@ -102,8 +101,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
+ 
+   const handleClearHistory = async () => {
+     try {
+-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+-      const res = await authFetch(`${API_BASE}/api/history`, { method: "DELETE" });
++      const res = await authFetch(API_PATHS.history, { method: "DELETE" });
+       if (res.ok) {
+         setHistory([]);
+         addToast("Threat scan vault history cleared.", "info");
+@@ -115,8 +113,7 @@ export function usePhishingScanner(addToast: (msg: string, type: "success" | "er
+ 
+   const handleDeleteSingle = async (id: string) => {
+     try {
+-      const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+-      const res = await authFetch(`${API_BASE}/api/history/${id}`, { method: "DELETE" });
++      const res = await authFetch(API_PATHS.historyItem(id), { method: "DELETE" });
+       if (res.ok) {
+         setHistory(history.filter(item => item.id !== id));
+         addToast("Record deleted from vault.", "info");
+diff --git a/frontend/vercel.json b/frontend/vercel.json
+deleted file mode 100644
+index aeb842a..0000000
+--- a/frontend/vercel.json
++++ /dev/null
+@@ -1,38 +0,0 @@
+-{
+-  "buildCommand": "npm run build",
+-  "outputDirectory": "dist",
+-  "framework": "vite",
+-  "rewrites": [
+-    {
+-      "source": "/(.*)",
+-      "destination": "/index.html"
+-    }
+-  ],
+-  "headers": [
+-    {
+-      "source": "/(.*)",
+-      "headers": [
+-        {
+-          "key": "X-Content-Type-Options",
+-          "value": "nosniff"
+-        },
+-        {
+-          "key": "X-Frame-Options",
+-          "value": "DENY"
+-        },
+-        {
+-          "key": "Referrer-Policy",
+-          "value": "strict-origin-when-cross-origin"
+-        },
+-        {
+-          "key": "Permissions-Policy",
+-          "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+-        },
+-        {
+-          "key": "Strict-Transport-Security",
+-          "value": "max-age=31536000; includeSubDomains"
+-        }
+-      ]
+-    }
+-  ]
+-}
+diff --git a/frontend/vercel.mjs b/frontend/vercel.mjs
+new file mode 100644
+index 0000000..f22797a
+--- /dev/null
++++ b/frontend/vercel.mjs
+@@ -0,0 +1,305 @@
++/**
++ * SENTINEL AI — Vercel project configuration (programmatic).
++ *
++ * Why `vercel.mjs` instead of `vercel.json`
++ * -----------------------------------------
++ * Two things are needed that a static JSON file cannot express:
++ *
++ *   1. The Content-Security-Policy is computed in code (see
++ *      `scripts/content-security-policy.mjs`), so the header value is not a
++ *      literal.
++ *   2. The `/api/*` external rewrite must carry a **request-header transform**
++ *      that injects the proxy secret from a server-side deployment variable.
++ *      That is only expressible through `routes[].transforms`, which the
++ *      `@vercel/config` helpers generate, and `routes` cannot be mixed with a
++ *      plain `rewrites` array.
++ *
++ * Vercel accepts exactly one configuration file, so this replaces
++ * `vercel.json` in full. Everything the old file described is preserved: build
++ * command, Vite framework preset, `dist` output directory, the SPA catch-all,
++ * and the five security headers.
++ *
++ * Secret handling
++ * ---------------
++ * `deploymentEnv("SENTINEL_PROXY_SHARED_SECRET")` emits the literal placeholder
++ * `$SENTINEL_PROXY_SHARED_SECRET`, which Vercel resolves **at request time** from
++ * the deployment's server-side environment. The secret is therefore:
++ *   * never present in this file's emitted JSON;
++ *   * never in the client bundle (it is not a `VITE_*` variable);
++ *   * never logged by this module.
++ *
++ * The upstream origin is likewise server-side: `SENTINEL_API_ORIGIN` is read here
++ * once, at configuration build time, and appears only as the rewrite `dest`.
++ * That destination is consumed by Vercel's routing layer, not shipped to the
++ * browser.
++ *
++ * Failure behaviour
++ * -----------------
++ * Importing this module runs validation. If either required variable is missing
++ * or invalid, the import throws and the deployment build stops. There is no
++ * fallback origin: a proxy that silently forwards to the wrong place is worse
++ * than a failed build.
++ *
++ * Note: this file only *describes* configuration. Changing it does not modify
++ * Project Settings, environment variables, domains, or any deployed project.
++ */
++
++import { createRoutes, deploymentEnv } from "@vercel/config/v1";
++
++import { buildContentSecurityPolicy } from "./scripts/content-security-policy.mjs";
++import {
++  validateApiUpstreamOrigin,
++  validateProxySecret,
++} from "./scripts/api-upstream-origin.mjs";
++
++/** Header the backend verifies to prove a request arrived through this proxy. */
++export const PROXY_AUTH_HEADER = "x-sentinel-proxy-auth";
++
++/** Server-side variable holding the proxy shared secret. */
++export const PROXY_SECRET_ENV = "SENTINEL_PROXY_SHARED_SECRET";
++
++/** Server-side variable holding the backend origin. */
++export const API_ORIGIN_ENV = "SENTINEL_API_ORIGIN";
++
++/**
++ * Build contract carried over verbatim from the superseded `vercel.json`.
++ *
++ * These three properties are top-level `VercelConfig` fields (confirmed against
++ * `@vercel/config@0.16.0` types: `buildCommand?: string | null`,
++ * `outputDirectory?: string | null`, `framework?: Framework`). They are stated
++ * explicitly rather than relying on project settings, because replacing
++ * `vercel.json` with `vercel.mjs` must not silently hand build control back to
++ * the dashboard: if the project's Build Command or Output Directory ever
++ * diverges, the deployment would fail in a way that is hard to diagnose.
++ */
++export const BUILD_CONTRACT = Object.freeze({
++  buildCommand: "npm run build",
++  outputDirectory: "dist",
++  framework: "vite",
++});
++
++/**
++ * Headers that were already present in `vercel.json`, unchanged.
++ *
++ * They are applied to `/(.*)` exactly as before. `/api/*` responses additionally
++ * receive the no-store headers below, because they are user-specific.
++ */
++const EXISTING_SECURITY_HEADERS = [
++  { key: "X-Content-Type-Options", value: "nosniff" },
++  { key: "X-Frame-Options", value: "DENY" },
++  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
++  {
++    key: "Permissions-Policy",
++    value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
++  },
++  {
++    key: "Strict-Transport-Security",
++    value: "max-age=31536000; includeSubDomains",
++  },
++];
++
++/**
++ * Cache directives applied to every `/api/*` response.
++ *
++ * Vercel honours `cache-control` from external origins by default for projects
++ * created on or after 2026-04-06, so an API response *can* be stored on the CDN
++ * unless told otherwise. Authenticated, per-user JSON must never be shared
++ * between visitors, so three headers are set (Vercel's own CDN directive takes
++ * precedence over the origin's, and the rewrite is also opted out below).
++ */
++const API_NO_STORE_HEADERS = [
++  { key: "Cache-Control", value: "private, no-store" },
++  { key: "CDN-Cache-Control", value: "no-store" },
++  { key: "Vercel-CDN-Cache-Control", value: "no-store" },
++  // Opt this rewrite out of Vercel's 2026 default of honouring upstream caching.
++  { key: "x-vercel-enable-rewrite-caching", value: "0" },
++];
++
++/**
++ * SPA fallback pattern.
++ *
++ * Anchored, and excluding `/api` and `/api/...`, so an unmatched API path can
++ * never be answered with the HTML shell.
++ */
++export const SPA_FALLBACK_SRC = "^((?!\\/api(?:\\/|$)).*)$";
++
++/**
++ * Build the complete Vercel configuration.
++ *
++ * Exported for tests: they assert ordering, transform shape, secret handling and
++ * header presence without needing a deployment.
++ *
++ * @param {Record<string, string | undefined>} env
++ */
++export function buildVercelConfig(env = {}) {
++  const originOutcome = validateApiUpstreamOrigin(env[API_ORIGIN_ENV]);
++  if (!originOutcome.ok) {
++    throw new Error(`Refusing to build Vercel configuration: ${originOutcome.message}`);
++  }
++
++  const secretOutcome = validateProxySecret(env[PROXY_SECRET_ENV]);
++  if (!secretOutcome.ok) {
++    throw new Error(`Refusing to build Vercel configuration: ${secretOutcome.message}`);
++  }
++
++  const { policy } = buildContentSecurityPolicy();
++  const router = createRoutes();
++
++  // -------------------------------------------------------------------------
++  // Route table — order is the priority mechanism, and each rule's
++  // continuation behaviour is load-bearing:
++  //
++  //   * In `routes`, the FIRST matching entry ends routing unless it sets
++  //     `continue: true` (Vercel docs: "you use `continue: true` to prevent
++  //     stopping at the first match"). The previous layout registered the API
++  //     rewrite first, so it terminated routing before the header rules could
++  //     run, and the SPA fallback terminated `/` before its security headers
++  //     were ever reached.
++  //   * Response-header rules must therefore CONTINUE, otherwise they stop a
++  //     request at the header rule and the page is never served.
++  //   * The rewrite and the SPA fallback must NOT continue: each is terminal.
++  //
++  // Declared order (and why):
++  //   1. Security headers + CSP, all paths, `continue: true`.
++  //   2. API no-store headers, /api/*, `continue: true`. Registered after (1) so
++  //      these win for API responses; no key overlaps with (1).
++  //   3. `handle: "filesystem"` — serve real files (built JS/CSS, favicon)
++  //      before any fallback. Without it, the SPA fallback would rewrite
++  //      `/assets/index-abc123.js` to `index.html` and the app would not boot.
++  //   4. API proxy rewrite (terminal). Reached only for paths with no static
++  //      file, so `/api`, `/api/health`, `/api/unknown` all reach the backend
++  //      and an unknown API path returns the backend's error, never the shell.
++  //   5. SPA fallback (terminal), excluding /api.
++  // -------------------------------------------------------------------------
++
++  // 1. Security headers, including the CSP. `continue: true` is essential: this
++  //    rule must decorate the response without terminating routing.
++  registerResponseHeaders(
++    router,
++    "/(.*)",
++    [{ key: "Content-Security-Policy", value: policy }, ...EXISTING_SECURITY_HEADERS],
++    { continue: true },
++  );
++
++  // 2. API no-store contract. Also continues, so the request still reaches the
++  //    proxy rewrite below. These are response-header transforms, so they apply
++  //    to the rewritten response as well as to backend error responses.
++  registerResponseHeaders(router, "/api/(.*)", API_NO_STORE_HEADERS, { continue: true });
++
++  // 4. API proxy. Terminal. `respectOriginCacheControl: false` is the
++  //    programmatic equivalent of the `x-vercel-enable-rewrite-caching: 0`
++  //    header above; both are set.
++  router.route(
++    router.rewrite("/api/:path*", `${originOutcome.origin}/api/:path*`, {
++      requestHeaders: {
++        // `set` overwrites any client-supplied copy of this header, so a browser
++        // cannot forge proxy identity. `deploymentEnv` returns the opaque `$NAME`
++        // placeholder resolved by Vercel at request time.
++        [PROXY_AUTH_HEADER]: deploymentEnv(PROXY_SECRET_ENV),
++      },
++      respectOriginCacheControl: false,
++    }),
++  );
++
++  // 5. SPA fallback, excluding /api so an unmatched API path returns the
++  //    backend's error rather than the HTML shell.
++  //
++  //    The source is a fully anchored regex on purpose. A bare lookahead such as
++  //    `/((?!api/).*)` compiles to an *unanchored* pattern, so it also matches the
++  //    suffix of `/api/health` (the `health` segment) and would serve the HTML
++  //    shell for exactly the requests this rule must not capture. Anchoring with
++  //    `^`/`$` and using `(?!api(?:/|$))` keeps `/api` and `/api/...` out while
++  //    still matching every app route, including the bare `/`.
++  //    The library requires lookaheads to be wrapped in a group, hence
++  //    `((?!...).*)` rather than a bare `(?!...)`, and the whole thing is
++  //    anchored with `^...$`. It is registered as an explicit `src` route rather
++  //    than through `rewrite()`, because without transforms `rewrite()` emits a
++  //    path-to-regexp `source` (which Vercel compiles with its own anchoring and
++  //    which did not reproduce these semantics when checked).
++  router.route({
++    src: SPA_FALLBACK_SRC,
++    dest: "/index.html",
++  });
++
++  // 3. Filesystem handling. `Router#route()` refuses a bare `{handle}` entry
++  //    ("Route must define either `src` or `source`") and `getConfig()` offers
++  //    no way to add one, so it is placed into the emitted table at the exact
++  //    position it must occupy: after the header rules, before the rewrite.
++  return withFilesystemHandle({ ...BUILD_CONTRACT, ...router.getConfig() });
++}
++
++/**
++ * Insert the filesystem routing phase into an emitted `routes` table.
++ *
++ * Position: immediately after the leading `continue: true` header rules and
++ * before the first terminal rewrite/fallback. That is what lets a built asset
++ * resolve to itself while an unmatched app route still falls through to
++ * `index.html`.
++ *
++ * @param {Record<string, unknown> & { routes?: Array<Record<string, unknown>> }} config
++ */
++function withFilesystemHandle(config) {
++  const routes = Array.isArray(config.routes) ? [...config.routes] : [];
++  if (routes.some((route) => route && route.handle === "filesystem")) {
++    throw new Error("Refusing to build Vercel configuration: duplicate filesystem handle.");
++  }
++  const firstTerminal = routes.findIndex((route) => typeof route.dest === "string");
++  const insertAt = firstTerminal === -1 ? routes.length : firstTerminal;
++  routes.splice(insertAt, 0, { handle: "filesystem" });
++  return { ...config, routes };
++}
++
++/**
++ * Register response headers as a `routes`-format rule.
++ *
++ * Why this helper exists: in `@vercel/config@0.16.0`, `Router#header()` is only a
++ * *builder* — it validates and returns a `HeaderRule`, but never appends to the
++ * internal `headerRules` array, so `getConfig()` drops it. `getConfig()` also
++ * refuses to mix `headers` with `routes`, and the API rewrite needs `routes`
++ * because it carries transforms. The library's own conversion turns a header rule
++ * into `{ src, transforms: [{ type: 'response.headers', op: 'set', ... }] }`, so
++ * this helper reproduces exactly that mapping and registers it via `route()`.
++ *
++ * @param {import("@vercel/config/v1").Router} router
++ * @param {string} source
++ * @param {{ key: string, value: string }[]} headers
++ * @param {{ continue?: boolean }} [options]
++ */
++function registerResponseHeaders(router, source, headers, options = {}) {
++  router.route({
++    src: toRouteRegex(source),
++    transforms: headers.map((header) => ({
++      type: "response.headers",
++      op: "set",
++      target: { key: header.key },
++      args: header.value,
++    })),
++    // Header rules must not terminate routing, or the request would stop here
++    // and the page/rewrite would never be reached.
++    ...(options.continue ? { continue: true } : {}),
++  });
++}
++
++/**
++ * Convert a path-to-regexp source pattern into the regex form `routes` expects.
++ *
++ * `header()` validates the pattern but does not compile it, and a `routes` entry
++ * is matched as a regular expression, so `/(.*)` must become `^/(.*)$`. Only the
++ * two literal patterns used above are supported, deliberately: this is not a
++ * general-purpose compiler and silently mishandling a pattern would be worse than
++ * throwing.
++ *
++ * @param {string} source
++ */
++function toRouteRegex(source) {
++  if (source === "/(.*)") return "^/(.*)$";
++  if (source === "/api/(.*)") return "^\\/api(?:\\/(.*))?$";
++  throw new Error(`Unsupported header source pattern: ${source}`);
++}
++
++/**
++ * @type {import("@vercel/config/v1").VercelConfig}
++ */
++export const config = buildVercelConfig(process.env);
++
++export default config;
+diff --git a/frontend/vite.config.ts b/frontend/vite.config.ts
+index 7aa7bcc..f9f7a82 100644
+--- a/frontend/vite.config.ts
++++ b/frontend/vite.config.ts
+@@ -1,25 +1,52 @@
+ import { defineConfig, loadEnv } from 'vite'
+ import react from '@vitejs/plugin-react'
+ import tailwindcss from '@tailwindcss/vite'
+-import { apiBaseUrlGuard } from './scripts/validate-api-base-url.mjs'
++import { sameOriginOnly } from './scripts/validate-api-base-url.mjs'
++
++/**
++ * Default loopback backend for `npm run dev`.
++ *
++ * This is a *development-server* default only. It is read by Vite's Node
++ * process, never inlined into the browser bundle, and never used by a deployment
++ * build — production traffic reaches the backend through the Vercel `/api/*`
++ * rewrite instead.
++ */
++const DEFAULT_DEV_API_ORIGIN = 'http://127.0.0.1:8000'
+ 
+ // https://vite.dev/config/
+ export default defineConfig(({ mode }) => {
+-  // Only VITE_* variables are read here: they are the ones Vite inlines into the
+-  // public browser bundle. `loadEnv` merges the resolved .env files with any
+-  // real environment variables (process.env wins), which is exactly the value
+-  // Vite substitutes for `import.meta.env.VITE_API_BASE_URL`.
+-  const env = loadEnv(mode, process.cwd(), 'VITE_')
++  // `mode === 'development'` is the dev server; anything else (`production`,
++  // and the implicit mode a `vite build` uses) is a build.
++  const isDevServer = mode === 'development'
++
++  // Deliberately prefixed `SENTINEL_DEV_`, not `VITE_`: the `''` prefix here
++  // means `loadEnv` will not expose it under `import.meta.env`, so it cannot
++  // leak into the bundle. It is server-side configuration for the dev proxy.
++  const devEnv = loadEnv(mode, process.cwd(), 'SENTINEL_DEV_')
++  const devApiOrigin = devEnv.SENTINEL_DEV_API_ORIGIN || DEFAULT_DEV_API_ORIGIN
+ 
+   return {
+     plugins: [
+       react(),
+       tailwindcss(),
+-      apiBaseUrlGuard({ value: env.VITE_API_BASE_URL, env: process.env })
++      // The browser now talks only to its own origin, so the old
++      // `VITE_API_BASE_URL` placeholder guard no longer applies. This guard
++      // enforces the invariant that replaced it: a deployment build must not
++      // contain any absolute backend origin at all.
++      sameOriginOnly({ env: process.env, isBuild: !isDevServer }),
+     ],
+     server: {
+       host: true,
+-      port: 5173
+-    }
++      port: 5173,
++      proxy: {
++        // Same-origin in development too: the app always calls `/api/...`, and
++        // Vite forwards it to the developer's chosen backend.
++        '/api': {
++          target: devApiOrigin,
++          changeOrigin: false,
++          secure: false,
++        },
++      },
++    },
+   }
+ })
