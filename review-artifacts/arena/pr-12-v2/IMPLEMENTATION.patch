@@ -1,0 +1,1780 @@
+diff --git a/.github/workflows/security.yml b/.github/workflows/security.yml
+index 306710d..98fac73 100644
+--- a/.github/workflows/security.yml
++++ b/.github/workflows/security.yml
+@@ -106,7 +106,16 @@ jobs:
+       - name: Run frontend unit tests
+         run: npm test
+ 
+-      - name: Type-check and build
++      # Compile verification only. This job does NOT produce a deployable
++      # artifact, so the API-origin guard runs in compile-only mode
++      # (SENTINEL_COMPILE_ONLY=1) and an absent VITE_API_BASE_URL only warns.
++      # Placeholders, malformed values and non-origin URL components still
++      # fail the build here. A real deployment provider signal (VERCEL,
++      # NETLIFY, CF_PAGES, RENDER) always overrides this flag and enforces the
++      # full deployment contract, so a provider build can never be weakened.
++      - name: Type-check and build (compile-only)
++        env:
++          SENTINEL_COMPILE_ONLY: "1"
+         run: npm run build
+ 
+       - name: Dependency audit
+diff --git a/README.md b/README.md
+index 636025f..5c7870c 100644
+--- a/README.md
++++ b/README.md
+@@ -117,8 +117,10 @@ configuration: its API origin is compiled into the bundle from
+ environment for the production deployment (scheme + host only — the client
+ appends `/api/...`). It is **build-time and public**, never a secret, and a
+ change requires a rebuild. A placeholder always fails the build; missing,
+-loopback, or non-HTTPS values fail deployment builds, while local builds warn
+-when the origin is unset or loopback — see the
++non-public, reserved-name, or non-HTTPS values fail deployment builds, while
++local builds warn. A real provider signal (`VERCEL`, `NETLIFY`, `CF_PAGES`,
++`RENDER`) always enforces deployment rules and cannot be overridden; CI
++compile checks opt in explicitly via `SENTINEL_COMPILE_ONLY=1` — see the
+ [frontend build & API origin contract](docs/deployment.md#10-frontend-build--api-origin-contract)
+ and the [production configuration matrix](docs/deployment.md#111-variable-and-configuration-matrix).
+ 
+diff --git a/docs/deployment.md b/docs/deployment.md
+index 34a10cf..241e4f4 100644
+--- a/docs/deployment.md
++++ b/docs/deployment.md
+@@ -409,39 +409,166 @@ There is no same-origin/proxy mode: the frontend and backend are deployed on
+ different origins and are joined only by this variable plus the backend's
+ `ALLOWED_ORIGINS` CORS allowlist.
+ 
+-### 10.2 Placeholder protection (build-time fail-fast)
++### 10.2 Build modes and the API-origin guard
+ 
+ `frontend/scripts/validate-api-base-url.mjs` is wired into
+ `frontend/vite.config.ts` as the `sentinel:api-base-url-guard` plugin. It runs
+-before the bundle is written.
+-
+-It **fails the build** when the configured value:
+-
+-- still contains a placeholder marker (`your-render-backend-url`, `your-domain`,
+-  `changeme`, `placeholder`, …);
+-- points at a reserved host (`.example`, `.invalid`, `.test`, `example.com`);
+-- is not an absolute `http(s)` URL, or embeds credentials;
+-- contains a path, query, fragment, or explicit trailing slash (the client appends
+-  `/api/...` itself, so a path can produce a duplicated prefix and a trailing
+-  slash can create a double-slash request path).
+-
+-It additionally fails when the build is known to be a **deployment build** and
+-the value is missing, loopback (`localhost`, subdomains of `.localhost`,
+-`127.0.0.0/8`, or `::1`), or plain `http`. Loopback detection also normalizes
+-trailing DNS dots. An explicit trailing slash is rejected in every build mode.
+-A build is treated as a deployment build when `VERCEL=1` (set by Vercel) or
+-`SENTINEL_REQUIRE_API_BASE_URL=1` is present, so ordinary local and CI builds
+-that intentionally use the loopback default still succeed with a warning
+-instead of an error.
+-
+-An unset variable in a non-deployment build emits a prominent warning stating
+-that the artifact is **not deployable**.
++before the bundle is written and resolves one of two build modes.
+ 
+-```bash
+-cd frontend
+-npm test                 # includes scripts/validate-api-base-url.test.mjs
+-npm run test:build-guard # guard unit tests only
+-```
++| Mode | Meaning | Behaviour for a missing or non-public origin |
++| --- | --- | --- |
++| `deployment` | The artifact will be published to users | **Fails the build** |
++| `local` | A developer build, or a CI *compile* check | **Warns**, build succeeds |
++
++**Values that can never be correct fail in every mode** — placeholder markers,
++reserved or special-use hostnames, malformed URLs, embedded credentials, and a
++path, query, fragment, empty `?`/`#` delimiter or trailing slash. Compile-only
++mode does not create an escape hatch for these.
++
++#### Mode resolution and override precedence
++
++`resolveBuildMode(env)` applies the following order, highest first:
++
++| # | Signal | Result | Can be overridden? |
++| --- | --- | --- | --- |
++| 1 | `VERCEL`, `NETLIFY`, `CF_PAGES`, `RENDER` | `deployment` | **No — never** |
++| 2 | `SENTINEL_BUILD_MODE=deployment` / `=local` | that mode | — |
++| 3 | `SENTINEL_COMPILE_ONLY=1` | `local` (only when no provider signal) | — |
++| 4 | `SENTINEL_DEPLOYMENT_BUILD=1` (legacy) | `deployment` | — |
++| 5 | `SENTINEL_REQUIRE_API_BASE_URL=1` (legacy) | `deployment` | — |
++| 6 | `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS`, `BUILDKITE`, `TF_BUILD`, `BUILD_BUILDID` | `deployment` | — |
++| 7 | nothing recognised | `local` | — |
++
++The critical property is row 1: **an actual deployment-provider signal always
++wins, and no opt-out can weaken it.** `SENTINEL_BUILD_MODE=local` or
++`SENTINEL_COMPILE_ONLY=1` alongside `VERCEL=1` still yields `deployment`, so a
++provider build that forgot `VITE_API_BASE_URL` fails rather than shipping a
++bundle aimed at `127.0.0.1`.
++
++Generic CI signals (row 6) also default to `deployment`, so CI stays fail-closed
++unless it explicitly opts into compile-only mode.
++
++`"0"`, `"false"`, `"no"`, `"off"` and the empty string count as unset. An
++unrecognised `SENTINEL_BUILD_MODE` value is **not** trusted to weaken
++validation — it resolves to `deployment`.
++
++The guard appends `(build mode: <mode>, <reason>)` to its message so a failing
++build states which signal decided the mode.
++
++#### CI compile verification
++
++`.github/workflows/security.yml` builds the frontend to prove it compiles; it
++does not publish that artifact. That step therefore sets
++`SENTINEL_COMPILE_ONLY: "1"`, which downgrades a missing origin to a warning
++while still failing on placeholders and malformed values. See 10.4.
++
++### 10.2.1 Hostname policy
++
++Hostnames are classified from their literal text. No DNS lookup is performed
++(10.2.4), so a name that *resolves* to a private address is not detected — only
++special-use names and literal addresses are.
++
++**Reserved and special-use names** (`host-*` codes) are rejected in both modes
++as destinations, though in `local` mode they only warn:
++
++| Code | Matches | Basis |
++| --- | --- | --- |
++| `host-loopback` | `localhost`, `*.localhost` | RFC 6761 |
++| `host-special-use` | `.localhost`, `.local`, `.home.arpa`, `.example`, `.invalid`, `.test`, `.onion`, `.alt` | RFC 6761 / 6762 / 8375 / 2606 / 7686 / 9476 |
++| `host-reserved-domain` | `example.com`, `example.net`, `example.org` and any subdomain | RFC 2606 |
++| `host-single-label` | any name with no dot (`intranet`, `backend`, `local`) | product policy — cannot be a public FQDN |
++
++Matching is on a **dot-delimited suffix boundary**, so `printer.local` is
++rejected while `mylocal.host`, `example.org.uk` and `api.localhost-x.com` are
++not. Trailing DNS dots are normalized first, so `api.example.com.` behaves
++exactly like `api.example.com`.
++
++> **Policy vs IANA classification.** `.local` and the single-label rule are
++> **local product policy**, not IANA special-use registrations in the strict
++> sense: RFC 6762 designates `.local` for multicast DNS on the local link, which
++> still cannot name a public API. They are reported under distinct `host-*`
++> codes so an operator can tell a standards-based rejection from a policy one.
++
++### 10.2.2 IP address policy (IANA special-purpose registries)
++
++Addresses are checked against the authoritative registries — IPv4 last updated
++2026-12-08, IPv6 last updated 2025-10-09 — using the **"Globally Reachable =
++False"** column. Ranges are matched most-specific-prefix-first so that registry
++**exceptions override their parent block**, rather than blocking an entire
++parent range blindly.
++
++**IPv4 (`ip-*` codes)**
++
++| Code | Range |
++| --- | --- |
++| `ip-unspecified` | `0.0.0.0/8` |
++| `ip-private` | `10/8`, `172.16/12`, `192.168/16` |
++| `ip-shared` | `100.64/10` (CGNAT) |
++| `ip-loopback` | `127/8` |
++| `ip-link-local` | `169.254/16` |
++| `ip-special-purpose` | `192.0.0.0/24` (IETF Protocol Assignments) |
++| `ip-documentation` | `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` |
++| `ip-benchmarking` | `198.18.0.0/15` |
++| `ip-reserved` | `240.0.0.0/4`, `255.255.255.255/32` |
++
++**IPv4 exceptions that stay reachable:** `192.0.0.9/32` (PCP anycast) and
++`192.0.0.10/32` (TURN anycast) inside `192.0.0.0/24`; plus `192.31.196.0/24`,
++`192.52.193.0/24` and `192.175.48.0/24`, which sit outside every blocked parent.
++
++`192.88.99.0/24` (deprecated 6to4 relay anycast) is **not** blocked: the registry
++no longer asserts non-reachability for it, so it is treated as public.
++
++**IPv6 (`ip-*` codes)**
++
++| Code | Range |
++| --- | --- |
++| `ip-loopback` | `::1/128` |
++| `ip-unspecified` | `::/128`, and the rest of the reserved `::/8` |
++| `ip-mapped` | `::ffff:0:0/96`, `64:ff9b::/96` |
++| `ip-special-purpose` | `64:ff9b:1::/48`, `100::/64`, `100:0:0:1::/64`, `2001::/23`, `2001::/32` (Teredo), `5f00::/16` |
++| `ip-benchmarking` | `2001:2::/48` |
++| `ip-documentation` | `2001:db8::/32`, `3fff::/20` |
++| `ip-private` | `fc00::/7` |
++| `ip-link-local` | `fe80::/10` |
++| `ip-multicast` | `ff00::/8` |
++
++**IPv6 exceptions inside `2001::/23` that stay reachable:** `2001:1::1/128`,
++`2001:1::2/128`, `2001:1::3/128`, `2001:3::/32`, `2001:4:112::/48`,
++`2001:20::/28`, `2001:30::/28`. Everything else in that block — including
++`2001:2::/48` — stays blocked.
++
++**Transition forms are unwrapped, not trusted.** `::ffff:0:0/96` (IPv4-mapped),
++`64:ff9b::/96` (NAT64) and `2002::/16` (6to4) are classified by their embedded
++IPv4 address, so `[::ffff:192.168.1.1]` and `[2002:c0a8:0101::1]` are rejected
++as private. Teredo `2001::/32` is blocked directly.
++
++### 10.2.3 Alternate IPv4 spellings
++
++The WHATWG URL parser canonicalizes `0x7f.0.0.1`, `2130706433` and `0177.0.0.1`
++to `127.0.0.1` before validation sees them, so all three are correctly rejected
++as loopback. Hex, octal and integer forms need no handling in this module.
++
++### 10.2.4 DNS limitation
++
++**No DNS resolution is performed at build time, by design.** A build-time lookup
++would be non-deterministic, would make a third-party resolver a build
++dependency, and would not constitute a security boundary — the name could
++resolve differently at runtime anyway. Consequences:
++
++- A hostname that *resolves* to a private address is accepted.
++- A hostname that does not yet resolve is accepted.
++- Only literal addresses and special-use names are enforced.
++
++This is a deliberate trade-off, not an oversight. Any change to it should be a
++conscious decision, because it would make the build depend on live DNS.
++
++### 10.2.5 Error message safety
++
++Messages never echo the supplied value. They name only the offending
++*component* — a placeholder marker, a scheme, a hostname — and always state the
++corrective action. This matters because the configured value can accidentally
++contain credentials, and CI logs and build output are frequently pasted into
++issues.
+ 
+ ### 10.3 Verifying the built bundle
+ 
+@@ -462,7 +589,41 @@ The production API origin must be confirmed from the *deployed* artifact or from
+ the hosting provider's production build variables — not guessed from a filename
+ or a similar-looking domain.
+ 
+-### 10.4 Cross-origin session cookies
++### 10.4 Building inside CI
++
++Generic CI signals resolve to `deployment` mode (10.2), so a CI job that only
++needs to prove the frontend compiles must say so explicitly.
++
++`.github/workflows/security.yml` does exactly that — its build step is:
++
++```yaml
++- name: Type-check and build (compile-only)
++  env:
++    SENTINEL_COMPILE_ONLY: "1"
++  run: npm run build
++```
++
++This is a **compile verification, not a deployable artifact**: a missing
++`VITE_API_BASE_URL` warns instead of failing, while placeholders, malformed
++values and non-origin URL components still fail the job.
++
++Equivalents for other contexts:
++
++```bash
++# compile proof only
++SENTINEL_COMPILE_ONLY=1 npm run build
++
++# or supply the real origin, which exercises the deployment contract
++VITE_API_BASE_URL=https://<verified-backend-origin> npm run build
++```
++
++A CI job that builds the artifact actually shipped to users should not use
++compile-only mode at all — it should set `VITE_API_BASE_URL`, so CI enforces the
++same contract as production. Note that on a real hosting provider the signal
++outranks `SENTINEL_COMPILE_ONLY`, so the flag cannot accidentally weaken a
++production build.
++
++### 10.5 Cross-origin session cookies
+ 
+ The session, CSRF, and guest cookies are issued by the backend origin. When the
+ frontend and backend are on different sites (for example a `*.vercel.app`
+diff --git a/frontend/.env.example b/frontend/.env.example
+index 9ba6735..fa18cf0 100644
+--- a/frontend/.env.example
++++ b/frontend/.env.example
+@@ -18,6 +18,9 @@
+ #     http://127.0.0.1:8000, which only works on a developer machine.
+ #
+ # Validated at build time by scripts/validate-api-base-url.mjs: placeholders,
+-# malformed origins and non-origin URL components fail every build; missing,
+-# loopback, or non-https values warn locally and fail deployment builds.
++# malformed origins, reserved/special-use hostnames and non-origin URL
++# components fail every build; missing, non-public (IANA special-purpose
++# ranges, loopback, private, documentation, benchmarking) and non-https values
++# warn locally and fail deployment builds. Deployment mode is forced by a real
++# provider signal (VERCEL/NETLIFY/CF_PAGES/RENDER). Docs: docs/deployment.md 10.2
+ VITE_API_BASE_URL=http://127.0.0.1:8000
+diff --git a/frontend/scripts/validate-api-base-url.d.mts b/frontend/scripts/validate-api-base-url.d.mts
+index 7f83988..b3f5682 100644
+--- a/frontend/scripts/validate-api-base-url.d.mts
++++ b/frontend/scripts/validate-api-base-url.d.mts
+@@ -1,27 +1,75 @@
+ export type ApiBaseUrlLevel = "ok" | "warning" | "error";
+ 
++/** Build strictness. */
++export type BuildMode = "deployment" | "local";
++
++/** Host kind, derived from the literal text only (no DNS). */
++export type HostKind = "ipv4" | "ipv6" | "name";
++
++export interface HostClassification {
++  kind: HostKind;
++  /** False for reserved/special-use names and non-globally-reachable IANA ranges. */
++  reachable: boolean;
++  /** Stable failure code, or "ok". */
++  code: string;
++  /** Human-readable registry or policy entry name. */
++  name: string;
++  /** Set when an IPv6 transition form was classified by its embedded IPv4. */
++  viaEmbedded?: boolean;
++}
++
++export interface BuildModeResolution {
++  mode: BuildMode;
++  reason: string;
++  providerSignal?: string;
++}
++
+ export interface ApiBaseUrlValidation {
+   level: ApiBaseUrlLevel;
+   code: string;
+   message: string;
++  /** Present for destination failures; mirrors {@link HostClassification.code}. */
++  scope?: string;
++}
++
++export interface SpecialRange {
++  cidr: string;
++  name: string;
++  code?: string;
+ }
+ 
+ export declare const PLACEHOLDER_MARKERS: readonly string[];
+-export declare const RESERVED_TLDS: readonly string[];
++export declare const IPV4_ALLOWED_SPECIAL: readonly SpecialRange[];
++export declare const IPV4_NON_REACHABLE: readonly SpecialRange[];
++export declare const IPV6_ALLOWED_SPECIAL: readonly SpecialRange[];
++export declare const IPV6_NON_REACHABLE: readonly SpecialRange[];
++export declare const SPECIAL_USE_TLDS: readonly string[];
++export declare const RESERVED_SECOND_LEVEL: readonly string[];
+ export declare const LOOPBACK_HOSTNAMES: readonly string[];
++export declare const PROVIDER_SIGNALS: readonly string[];
++export declare const CI_SIGNALS: readonly string[];
++export declare const DEPLOYMENT_ENV_KEYS: readonly string[];
++export declare const MODE_DEPLOYMENT: "deployment";
++export declare const MODE_LOCAL: "local";
+ export declare const LEVEL_OK: "ok";
+ export declare const LEVEL_WARNING: "warning";
+ export declare const LEVEL_ERROR: "error";
+ 
+-export declare function validateApiBaseUrl(
+-  rawValue: string | undefined | null,
+-  options?: { deployment?: boolean },
+-): ApiBaseUrlValidation;
++export declare function classifyHost(hostname: string): HostClassification;
++
++export declare function resolveBuildMode(
++  env?: Record<string, string | undefined>,
++): BuildModeResolution;
+ 
+ export declare function isDeploymentBuild(
+   env?: Record<string, string | undefined>,
+ ): boolean;
+ 
++export declare function validateApiBaseUrl(
++  rawValue: string | undefined | null,
++  options?: { deployment?: boolean; mode?: BuildMode },
++): ApiBaseUrlValidation;
++
+ export declare function apiBaseUrlGuard(options?: {
+   value?: string | undefined;
+   env?: Record<string, string | undefined>;
+diff --git a/frontend/scripts/validate-api-base-url.mjs b/frontend/scripts/validate-api-base-url.mjs
+index 792e29b..b345435 100644
+--- a/frontend/scripts/validate-api-base-url.mjs
++++ b/frontend/scripts/validate-api-base-url.mjs
+@@ -18,17 +18,33 @@
+  * `https://your-render-backend-url.onrender.com` therefore produces a bundle
+  * that builds successfully but cannot reach any backend.
+  *
+- * This module makes that class of mistake observable:
++ * Mode contract
++ * -------------
++ * `validateApiBaseUrl()` runs in one of two modes.
+  *
+- *   - a *placeholder* or otherwise unusable origin fails the build everywhere;
+- *   - a missing / loopback / non-HTTPS origin fails the build only when the
+- *     build is known to be a deployment build (`VERCEL=1`, or
+- *     `SENTINEL_REQUIRE_API_BASE_URL=1`), so local and CI builds that
+- *     intentionally fall back to the loopback default keep working.
++ *   "deployment" — the artifact will be published to users. Every rule is
++ *                  enforced: the origin must be present, https, and a globally
++ *                  reachable public destination.
++ *   "local"      — a developer build or a CI *compile* check. Placeholders,
++ *                  malformed values, non-origin URL components and reserved
++ *                  names still fail (they can never be correct), but a missing
++ *                  origin or a loopback/private destination only *warns*.
+  *
+- * The guard never guesses a production origin. When it cannot prove the
+- * configured value is usable it stops the build and asks the operator to
+- * supply one.
++ * Mode selection never depends on a single provider variable. See
++ * {@link resolveBuildMode}.
++ *
++ * Hostname and IP policy
++ * ----------------------
++ * Two distinct rule sets are applied and reported separately in `code`:
++ *
++ *   - IANA / standards-based address policy (`ip-*` codes) — the IPv4 and IPv6
++ *     special-purpose registries, using "Globally Reachable = False".
++ *   - Local product policy (`host-*` codes) — reserved and special-use DNS
++ *     names that are not addresses at all.
++ *
++ * No DNS resolution is performed. A build-time lookup would be
++ * non-deterministic, would make a third-party resolver a build dependency, and
++ * would not be a security boundary. Only the literal host text is validated.
+  */
+ 
+ /**
+@@ -50,58 +66,572 @@ export const PLACEHOLDER_MARKERS = Object.freeze([
+ ]);
+ 
+ /**
+- * Reserved TLDs (RFC 2606 / RFC 6761) that can never resolve publicly.
+- * `.localhost` is deliberately absent: it is classified as loopback below,
+- * which is the more accurate and more actionable diagnosis.
++ * Registry entries that are globally reachable even though their parent prefix
++ * is not. Ordered most-specific-first and consulted before the parent ranges.
++ *
++ * IANA IPv4 Special-Purpose Address Registry (last updated 2026-12-08) — these
++ * children of the non-reachable `192.0.0.0/24` are "Globally Reachable = True".
++ *
++ * `192.0.0.9/32`   Port Control Protocol Anycast (RFC 7723)
++ * `192.0.0.10/32`  Traversal Using Relays around NAT Anycast (RFC 8155)
++ * and, outside that block, `192.31.196.0/24`, `192.52.193.0/24` and
++ * `192.175.48.0/24` are already outside every blocked parent.
++ */
++export const IPV4_ALLOWED_SPECIAL = Object.freeze([
++  { cidr: "192.0.0.9/32", name: "Port Control Protocol Anycast" },
++  { cidr: "192.0.0.10/32", name: "Traversal Using Relays around NAT Anycast" },
++]);
++
++/**
++ * IANA IPv4 Special-Purpose Address Registry entries with
++ * "Globally Reachable = False". Ranges whose parent is already covered are
++ * omitted; the exceptions above are consulted first.
++ *
++ * Deliberately absent: `192.88.99.0/24` (deprecated 6to4 relay anycast, all
++ * registry reachability fields empty). It is treated as public because the
++ * registry no longer asserts it is non-reachable, and an address inside it can
++ * only reach users if it is actually routed.
++ */
++export const IPV4_NON_REACHABLE = Object.freeze([
++  { cidr: "0.0.0.0/8", name: "This network", code: "ip-unspecified" },
++  { cidr: "10.0.0.0/8", name: "Private-Use", code: "ip-private" },
++  { cidr: "100.64.0.0/10", name: "Shared Address Space (CGNAT)", code: "ip-shared" },
++  { cidr: "127.0.0.0/8", name: "Loopback", code: "ip-loopback" },
++  { cidr: "169.254.0.0/16", name: "Link Local", code: "ip-link-local" },
++  { cidr: "172.16.0.0/12", name: "Private-Use", code: "ip-private" },
++  { cidr: "192.0.0.0/24", name: "IETF Protocol Assignments", code: "ip-special-purpose" },
++  { cidr: "192.0.2.0/24", name: "Documentation (TEST-NET-1)", code: "ip-documentation" },
++  { cidr: "192.168.0.0/16", name: "Private-Use", code: "ip-private" },
++  { cidr: "198.18.0.0/15", name: "Benchmarking", code: "ip-benchmarking" },
++  { cidr: "198.51.100.0/24", name: "Documentation (TEST-NET-2)", code: "ip-documentation" },
++  { cidr: "203.0.113.0/24", name: "Documentation (TEST-NET-3)", code: "ip-documentation" },
++  { cidr: "240.0.0.0/4", name: "Reserved", code: "ip-reserved" },
++  { cidr: "255.255.255.255/32", name: "Limited Broadcast", code: "ip-reserved" },
++]);
++
++/**
++ * IPv6 registry entries that are globally reachable even though their parent
++ * prefix is not — the same "exceptions, not whole parent ranges" rule applied to
++ * IPv6. All of these sit inside the otherwise non-reachable `2001::/23`
++ * IETF Protocol Assignments block.
++ *
++ * `2001:1::1/128`  Port Control Protocol Anycast (RFC 7723)
++ * `2001:1::2/128`  Traversal Using Relays around NAT Anycast (RFC 8155)
++ * `2001:1::3/128`  DNS-SD Service Registration Protocol Anycast (RFC 9665)
++ * `2001:3::/32`    AMT (RFC 7450)
++ * `2001:4:112::/48` AS112-v6 (RFC 7535)
++ * `2001:20::/28`   ORCHIDv2 (RFC 7343)
++ * `2001:30::/28`   Drone Remote ID Protocol DETs (RFC 9374)
++ *
++ * `2001::/32` (Teredo) is deliberately absent: its registry reachability is
++ * "N/A", and it is blocked along with its parent.
++ */
++export const IPV6_ALLOWED_SPECIAL = Object.freeze([
++  { cidr: "2001:1::1/128", name: "Port Control Protocol Anycast" },
++  { cidr: "2001:1::2/128", name: "Traversal Using Relays around NAT Anycast" },
++  { cidr: "2001:1::3/128", name: "DNS-SD Service Registration Protocol Anycast" },
++  { cidr: "2001:3::/32", name: "AMT" },
++  { cidr: "2001:4:112::/48", name: "AS112-v6" },
++  { cidr: "2001:20::/28", name: "ORCHIDv2" },
++  { cidr: "2001:30::/28", name: "Drone Remote ID Protocol DETs" },
++]);
++
++/**
++ * IANA IPv6 Special-Purpose Address Registry (last updated 2025-10-09) entries
++ * with "Globally Reachable = False" that are not already covered by a broader
++ * blocked prefix.
++ *
++ * Registry exceptions that remain reachable are excluded on purpose:
++ * `2001:1::1/128`, `2001:1::2/128`, `2001:1::3/128` (inside `2001::/23`) and
++ * `2001:3::/32`, `2001:4:112::/48`, `2001:20::/28`, `2001:30::/28`.
++ *
++ * `2002::/16` (6to4) and `2001::/32` (Teredo) report "N/A" for global
++ * reachability and embed an IPv4 address, so they are unwrapped and classified
++ * by that embedded address rather than blocked outright.
++ */
++export const IPV6_NON_REACHABLE = Object.freeze([
++  { cidr: "::1/128", name: "Loopback Address", code: "ip-loopback" },
++  { cidr: "::/128", name: "Unspecified Address", code: "ip-unspecified" },
++  { cidr: "::ffff:0:0/96", name: "IPv4-mapped Address", code: "ip-mapped" },
++  { cidr: "64:ff9b::/96", name: "IPv4-IPv6 Translation", code: "ip-mapped" },
++  { cidr: "64:ff9b:1::/48", name: "IPv4-IPv6 Translation (local-use)", code: "ip-special-purpose" },
++  { cidr: "100::/64", name: "Discard-Only Address Block", code: "ip-special-purpose" },
++  { cidr: "100:0:0:1::/64", name: "Dummy IPv6 Prefix", code: "ip-special-purpose" },
++  { cidr: "2001::/23", name: "IETF Protocol Assignments", code: "ip-special-purpose" },
++  { cidr: "2001:2::/48", name: "Benchmarking", code: "ip-benchmarking" },
++  { cidr: "2001:db8::/32", name: "Documentation", code: "ip-documentation" },
++  { cidr: "3fff::/20", name: "Documentation", code: "ip-documentation" },
++  { cidr: "5f00::/16", name: "Segment Routing (SRv6) SIDs", code: "ip-special-purpose" },
++  { cidr: "fc00::/7", name: "Unique-Local", code: "ip-private" },
++  { cidr: "fe80::/10", name: "Link-Local Unicast", code: "ip-link-local" },
++  { cidr: "ff00::/8", name: "Multicast", code: "ip-multicast" },
++]);
++
++/**
++ * Reserved / special-use DNS names that can never be a public API origin.
++ * These are not addresses, so they are reported as host policy rather than IP
++ * policy.
++ *
++ * `localhost` and `*.localhost`, and the `.onion` / `.alt` pseudoterminators are
++ * reserved by RFC 6761 / RFC 7686 / RFC 9476. `.home.arpa` is the RFC 8375 name
++ * for the home network. `example.com/net/org` and `.example` are RFC 2606.
++ *
++ * `.local` is **local product policy**, not an IANA special-use domain in the
++ * same sense: RFC 6762 designates it for multicast DNS on the local link, so it
++ * cannot name a public API even though it is also widely used for internal
++ * services.
+  */
+-export const RESERVED_TLDS = Object.freeze([
++export const SPECIAL_USE_TLDS = Object.freeze([
++  ".localhost",
++  ".local",
++  ".home.arpa",
+   ".example",
+   ".invalid",
+   ".test",
++  ".onion",
++  ".alt",
+ ]);
+ 
++/** RFC 2606 second-level domains reserved for documentation. */
++export const RESERVED_SECOND_LEVEL = Object.freeze(["example.com", "example.net", "example.org"]);
++
+ /** Hostnames that only ever resolve on the machine running the process. */
+-export const LOOPBACK_HOSTNAMES = Object.freeze(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
++export const LOOPBACK_HOSTNAMES = Object.freeze(["localhost", "::1", "[::1]"]);
++
++/**
++ * Environment variables that only an actual hosting provider sets. A signal
++ * here is proof the artifact is being published, and can never be overridden.
++ */
++export const PROVIDER_SIGNALS = Object.freeze(["VERCEL", "NETLIFY", "CF_PAGES", "RENDER"]);
++
++/** Generic CI signals. These indicate a build that may be publishable. */
++export const CI_SIGNALS = Object.freeze([
++  "CI",
++  "GITHUB_ACTIONS",
++  "GITLAB_CI",
++  "CIRCLECI",
++  "TRAVIS",
++  "BUILDKITE",
++  "TF_BUILD",
++  "BUILD_BUILDID",
++]);
++
++/**
++ * Backwards-compatible union, retained for callers/tests that enumerated the
++ * previous single list.
++ */
++export const DEPLOYMENT_ENV_KEYS = Object.freeze([
++  ...PROVIDER_SIGNALS,
++  ...CI_SIGNALS,
++  "SENTINEL_REQUIRE_API_BASE_URL",
++]);
++
++export const MODE_DEPLOYMENT = "deployment";
++export const MODE_LOCAL = "local";
+ 
+ export const LEVEL_OK = "ok";
+ export const LEVEL_WARNING = "warning";
+ export const LEVEL_ERROR = "error";
+ 
+-function result(level, code, message) {
+-  return { level, code, message };
++const FALSY_ENV_VALUES = new Set(["", "0", "false", "no", "off"]);
++
++function result(level, code, message, extra) {
++  return extra ? { level, code, message, ...extra } : { level, code, message };
++}
++
++function isTruthyEnvValue(value) {
++  return value !== undefined && value !== null && !FALSY_ENV_VALUES.has(String(value).trim().toLowerCase());
++}
++
++function hasEnv(env, key) {
++  return Object.prototype.hasOwnProperty.call(env, key);
+ }
+ 
+ /**
+- * Normalize a hostname for loopback comparison: URL keeps IPv6 hosts bracketed.
++ * Normalize a hostname for comparison: URL keeps IPv6 hosts bracketed.
++ * A trailing DNS dot is equivalent to the same absolute hostname without it
++ * (including the `localhost` special-use name), so `api.example.com.` and
++ * `api.example.com` are treated identically.
+  */
+ function normalizeHostname(hostname) {
+-  // URL keeps IPv6 hosts bracketed. A trailing DNS dot is equivalent to the
+-  // same absolute hostname without the dot (including localhost special-use).
+   return hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
+ }
+ 
+-function isLoopback(hostname) {
++// ---------------------------------------------------------------------------
++// CIDR helpers
++// ---------------------------------------------------------------------------
++
++/**
++ * Parse a decimal dotted-quad into four octets, or `null`.
++ * Rejects non-canonical forms (`URL` already canonicalizes hex/octal/integer).
++ */
++function parseIPv4(host) {
++  const parts = host.split(".");
++  if (parts.length !== 4) return null;
++  const bytes = [];
++  for (const part of parts) {
++    if (!/^\d{1,3}$/.test(part)) return null;
++    const value = Number(part);
++    if (value > 255) return null;
++    bytes.push(value);
++  }
++  return bytes;
++}
++
++/**
++ * Parse an IPv6 host (brackets and any zone id removed) into 16 bytes, or `null`.
++ * Handles `::` compression and a trailing embedded dotted-quad.
++ */
++function parseIPv6(host) {
++  let text = host;
++  const zone = text.indexOf("%");
++  if (zone !== -1) text = text.slice(0, zone);
++  if (text === "" || !text.includes(":")) return null;
++
++  const firstCompression = text.indexOf("::");
++  if (firstCompression !== -1 && text.indexOf("::", firstCompression + 1) !== -1) return null;
++
++  const head = [];
++  const tail = [];
++  if (firstCompression === -1) {
++    head.push(...text.split(":"));
++  } else {
++    const left = text.slice(0, firstCompression);
++    const right = text.slice(firstCompression + 2);
++    if (left !== "") head.push(...left.split(":"));
++    if (right !== "") tail.push(...right.split(":"));
++  }
++
++  const finalGroups = firstCompression === -1 ? head : tail;
++  let embedded = null;
++  if (finalGroups.length > 0) {
++    const last = finalGroups[finalGroups.length - 1];
++    if (last.includes(".")) {
++      embedded = parseIPv4(last);
++      if (!embedded) return null;
++      finalGroups.pop();
++    }
++  }
++
++  const toGroups = (groups) => {
++    const out = [];
++    for (const group of groups) {
++      if (!/^[0-9a-f]{1,4}$/i.test(group)) return null;
++      out.push(parseInt(group, 16));
++    }
++    return out;
++  };
++
++  const headGroups = toGroups(head);
++  const tailGroups = toGroups(tail);
++  if (!headGroups || !tailGroups) return null;
++
++  const present = headGroups.length + tailGroups.length + (embedded ? 2 : 0);
++  const zeroGroups = firstCompression === -1 ? 0 : 8 - present;
++  if (firstCompression === -1 ? present !== 8 : zeroGroups < 1) return null;
++
++  const bytes = [];
++  for (const group of headGroups) bytes.push(group >> 8, group & 0xff);
++  for (let i = 0; i < zeroGroups; i += 1) bytes.push(0, 0);
++  for (const group of tailGroups) bytes.push(group >> 8, group & 0xff);
++  if (embedded) bytes.push(...embedded);
++
++  return bytes.length === 16 ? bytes : null;
++}
++
++/** Parse a compressed IPv6 CIDR into `{ bytes, prefix }`. */
++function parseIPv6Cidr(cidr) {
++  const [addr, prefixText] = cidr.split("/");
++  const bytes = parseIPv6(addr);
++  const prefix = Number(prefixText);
++  if (!bytes || !Number.isInteger(prefix) || prefix < 0 || prefix > 128) return null;
++  return { bytes, prefix };
++}
++
++/** Parse an IPv4 CIDR into `{ bytes, prefix }`. */
++function parseIPv4Cidr(cidr) {
++  const [addr, prefixText] = cidr.split("/");
++  const bytes = parseIPv4(addr);
++  const prefix = Number(prefixText);
++  if (!bytes || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
++  return { bytes, prefix };
++}
++
++/**
++ * Compare a byte array to a CIDR, bit by bit.
++ * @param {number[]} value
++ * @param {{ bytes: number[], prefix: number }} block
++ */
++function inBlock(value, block) {
++  if (value.length !== block.bytes.length) return false;
++  const fullBytes = Math.floor(block.prefix / 8);
++  for (let i = 0; i < fullBytes; i += 1) {
++    if (value[i] !== block.bytes[i]) return false;
++  }
++  const remainderBits = block.prefix % 8;
++  if (remainderBits === 0) return true;
++  const mask = 0xff << (8 - remainderBits) & 0xff;
++  return (value[fullBytes] & mask) === (block.bytes[fullBytes] & mask);
++}
++
++/** Most-specific prefix first, so a registry exception can override its parent. */
++function byPrefixDesc(a, b) {
++  return b.block.prefix - a.block.prefix;
++}
++
++function compileTable(entries, parser) {
++  return entries
++    .map((entry) => ({ ...entry, block: parser(entry.cidr) }))
++    .filter((entry) => entry.block !== null)
++    .sort(byPrefixDesc);
++}
++
++const IPV4_NON_REACHABLE_PARSED = compileTable(IPV4_NON_REACHABLE, parseIPv4Cidr);
++const IPV4_ALLOWED_PARSED = compileTable(IPV4_ALLOWED_SPECIAL, parseIPv4Cidr);
++const IPV6_NON_REACHABLE_PARSED = compileTable(IPV6_NON_REACHABLE, parseIPv6Cidr);
++const IPV6_ALLOWED_PARSED = compileTable(IPV6_ALLOWED_SPECIAL, parseIPv6Cidr);
++
++function zerosBetween(bytes, start, end) {
++  for (let i = start; i < end; i += 1) if (bytes[i] !== 0) return false;
++  return true;
++}
++
++/**
++ * Classify a canonical IPv4 address against the IANA special-purpose registry.
++ * @returns {{ reachable: boolean, code: string, name: string }}
++ */
++function classifyIPv4Bytes(bytes) {
++  for (const entry of IPV4_ALLOWED_PARSED) {
++    if (inBlock(bytes, entry.block)) {
++      return { reachable: true, code: "ok", name: entry.name };
++    }
++  }
++  for (const entry of IPV4_NON_REACHABLE_PARSED) {
++    if (inBlock(bytes, entry.block)) {
++      return { reachable: false, code: entry.code, name: entry.name };
++    }
++  }
++  return { reachable: true, code: "ok", name: "Global Unicast" };
++}
++
++/**
++ * Classify a 16-byte IPv6 address against the IANA special-purpose registry.
++ *
++ * IPv4-embedding transition forms are classified by their embedded IPv4
++ * address so a tunnel cannot smuggle a private address past the check:
++ * IPv4-mapped `::ffff:0:0/96`, NAT64 `64:ff9b::/96`, and 6to4 `2002::/16`.
++ * Teredo `2001::/32` is not globally reachable and is blocked directly.
++ */
++function classifyIPv6Bytes(bytes) {
++  // ::ffff:0:0/96 — IPv4-mapped. Also the form the WHATWG URL parser
++  // canonicalizes `http://[::ffff:127.0.0.1]/` into.
++  if (zerosBetween(bytes, 0, 10) && bytes[10] === 0xff && bytes[11] === 0xff) {
++    const embedded = classifyIPv4Bytes(bytes.slice(12, 16));
++    return { ...embedded, code: embedded.reachable ? "ip-mapped" : embedded.code, viaEmbedded: true };
++  }
++  // 64:ff9b::/96 NAT64 well-known prefix.
++  if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b &&
++      bytes[4] === 0x00 && bytes[5] === 0x00 && zerosBetween(bytes, 6, 12)) {
++    const embedded = classifyIPv4Bytes(bytes.slice(12, 16));
++    return { ...embedded, code: embedded.reachable ? "ip-mapped" : embedded.code, viaEmbedded: true };
++  }
++  // 2002::/16 6to4 — carries the IPv4 address in bytes 2..5.
++  if (bytes[0] === 0x20 && bytes[1] === 0x02) {
++    const embedded = classifyIPv4Bytes(bytes.slice(2, 6));
++    // 6to4 is deprecated; even a public embedded address is not a good API
++    // origin, but it is not the validator's job to forbid it outright.
++    return { ...embedded, viaEmbedded: true };
++  }
++
++  for (const entry of IPV6_ALLOWED_PARSED) {
++    if (inBlock(bytes, entry.block)) {
++      return { reachable: true, code: "ok", name: entry.name };
++    }
++  }
++  for (const entry of IPV6_NON_REACHABLE_PARSED) {
++    if (inBlock(bytes, entry.block)) {
++      return { reachable: false, code: entry.code, name: entry.name };
++    }
++  }
++  // No globally routable address has 0000::/3 as its prefix.
++  if ((bytes[0] & 0xe0) === 0x00) {
++    return { reachable: false, code: "ip-unspecified", name: "Reserved (::/8)" };
++  }
++  return { reachable: true, code: "ok", name: "Global Unicast" };
++}
++
++/** Localhost in every spelling the special-use name permits. */
++function isLocalhostName(host) {
++  return host === "localhost" || host.endsWith(".localhost");
++}
++
++/**
++ * Apply the special-use / reserved DNS name policy.
++ * @returns {{ allowed: boolean, code: string, name: string }}
++ */
++function classifyHostnamePolicy(host) {
++  if (isLocalhostName(host)) {
++    return { allowed: false, code: "host-loopback", name: "localhost" };
++  }
++  for (const tld of SPECIAL_USE_TLDS) {
++    // Suffix-boundary match on the leading dot, so ".local" matches
++    // "printer.local" but never a name that merely ends in those letters.
++    // A bare TLD such as "local" has no dot and is caught by the
++    // single-label rule below.
++    if (host.endsWith(tld)) {
++      return { allowed: false, code: "host-special-use", name: tld };
++    }
++  }
++  for (const name of RESERVED_SECOND_LEVEL) {
++    if (host === name || host.endsWith(`.${name}`)) {
++      return { allowed: false, code: "host-reserved-domain", name };
++    }
++  }
++  if (!host.includes(".")) {
++    return { allowed: false, code: "host-single-label", name: "single-label hostname" };
++  }
++  return { allowed: true, code: "ok", name: "public name" };
++}
++
++/**
++ * Classify a URL hostname.
++ *
++ * @param {string} hostname `URL#hostname` (IPv6 includes brackets).
++ * @returns {{ kind: "ipv4" | "ipv6" | "name", reachable: boolean, code: string, name: string }}
++ */
++export function classifyHost(hostname) {
+   const host = normalizeHostname(hostname);
+-  if (LOOPBACK_HOSTNAMES.includes(host) || host === "localhost" || host.endsWith(".localhost")) {
+-    return true;
++
++  if (host.includes(":")) {
++    const bytes = parseIPv6(host);
++    if (!bytes) {
++      // Cannot prove a malformed bracket host is public.
++      return { kind: "ipv6", reachable: false, code: "ip-special-purpose", name: "unparseable IPv6" };
++    }
++    return { kind: "ipv6", ...classifyIPv6Bytes(bytes) };
+   }
+-  // 127.0.0.0/8 is entirely loopback. WHATWG URL parsing canonicalizes IPv4
+-  // numeric forms before this check.
+-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
++
++  const v4 = parseIPv4(host);
++  if (v4) return { kind: "ipv4", ...classifyIPv4Bytes(v4) };
++
++  const policy = classifyHostnamePolicy(host);
++  return { kind: "name", reachable: policy.allowed, code: policy.code, name: policy.name };
+ }
+ 
++// ---------------------------------------------------------------------------
++// Build-mode resolution
++// ---------------------------------------------------------------------------
++
++const MODE_OVERRIDE_KEY = "SENTINEL_BUILD_MODE";
++const COMPILE_ONLY_KEY = "SENTINEL_COMPILE_ONLY";
++const LEGACY_OVERRIDE_KEY = "SENTINEL_DEPLOYMENT_BUILD";
++
++/**
++ * Decide how strictly to validate, given the build environment.
++ *
++ * Precedence, highest first:
++ *
++ *   1. An actual deployment-provider signal (`VERCEL`, `NETLIFY`, `CF_PAGES`,
++ *      `RENDER`) — always `"deployment"`. **No override can weaken this**, which
++ *      is what makes the check fail closed on a real provider.
++ *   2. `SENTINEL_BUILD_MODE` — explicit `deployment` / `local`.
++ *   3. `SENTINEL_COMPILE_ONLY=1` — narrowly scoped CI compile mode, and
++ *      **only** when no provider signal is present.
++ *   4. Legacy `SENTINEL_DEPLOYMENT_BUILD` — accepted for compatibility. A
++ *      truthy value selects `deployment`; a falsy value is ignored here (it is
++ *      honoured as a pre-provider override in {@link isDeploymentBuild} for
++ *      backward compatibility, but `resolveBuildMode` prefers the explicit new
++ *      keys).
++ *   5. `SENTINEL_REQUIRE_API_BASE_URL=1` — forces `deployment`.
++ *   6. Any generic CI signal — `deployment`, so CI stays fail-closed.
++ *   7. Otherwise `local`.
++ *
++ * @param {Record<string, string | undefined>} env
++ * @returns {{ mode: "deployment" | "local", reason: string, providerSignal?: string }}
++ */
++export function resolveBuildMode(env = {}) {
++  const providerSignal = PROVIDER_SIGNALS.find((key) => isTruthyEnvValue(env[key]));
++  if (providerSignal) {
++    return { mode: MODE_DEPLOYMENT, reason: `provider signal ${providerSignal}`, providerSignal };
++  }
++
++  if (hasEnv(env, MODE_OVERRIDE_KEY)) {
++    const raw = String(env[MODE_OVERRIDE_KEY] ?? "").trim().toLowerCase();
++    if (raw === MODE_DEPLOYMENT) return { mode: MODE_DEPLOYMENT, reason: `${MODE_OVERRIDE_KEY}=deployment` };
++    if (raw === MODE_LOCAL) return { mode: MODE_LOCAL, reason: `${MODE_OVERRIDE_KEY}=local` };
++    // An unrecognised value is not trusted to weaken validation.
++    return { mode: MODE_DEPLOYMENT, reason: `${MODE_OVERRIDE_KEY} has an unrecognised value` };
++  }
++
++  if (isTruthyEnvValue(env[COMPILE_ONLY_KEY])) {
++    return { mode: MODE_LOCAL, reason: `${COMPILE_ONLY_KEY} compile-only CI build` };
++  }
++
++  if (isTruthyEnvValue(env[LEGACY_OVERRIDE_KEY])) {
++    return { mode: MODE_DEPLOYMENT, reason: `${LEGACY_OVERRIDE_KEY}=1` };
++  }
++  if (isTruthyEnvValue(env.SENTINEL_REQUIRE_API_BASE_URL)) {
++    return { mode: MODE_DEPLOYMENT, reason: "SENTINEL_REQUIRE_API_BASE_URL=1" };
++  }
++
++  const ciSignal = CI_SIGNALS.find((key) => isTruthyEnvValue(env[key]));
++  if (ciSignal) {
++    return { mode: MODE_DEPLOYMENT, reason: `generic CI signal ${ciSignal}` };
++  }
++
++  return { mode: MODE_LOCAL, reason: "no deployment or CI signal" };
++}
++
++/**
++ * Convenience predicate: true when the resolved mode is `deployment`.
++ * Retained so existing callers keep working.
++ *
++ * @param {Record<string, string | undefined>} env
++ */
++export function isDeploymentBuild(env = {}) {
++  return resolveBuildMode(env).mode === MODE_DEPLOYMENT;
++}
++
++// ---------------------------------------------------------------------------
++// Validation
++// ---------------------------------------------------------------------------
++
++/** Human-readable remedies, keyed by the failure code. */
++const SCOPE_REMEDY = Object.freeze({
++  "ip-loopback": "a loopback address",
++  "ip-private": "a private address",
++  "ip-link-local": "a link-local address",
++  "ip-unspecified": "the unspecified address",
++  "ip-shared": "a shared/CGNAT address (100.64.0.0/10)",
++  "ip-special-purpose": "an IANA special-purpose address",
++  "ip-documentation": "a documentation address",
++  "ip-benchmarking": "a benchmarking address",
++  "ip-reserved": "a reserved address",
++  "ip-multicast": "a multicast address",
++  "ip-mapped": "an IPv4-embedded address",
++  "host-loopback": "a loopback hostname",
++  "host-special-use": "a reserved or special-use domain",
++  "host-reserved-domain": "a documentation-reserved domain",
++  "host-single-label": "a single-label hostname",
++});
++
+ /**
+  * Validate the configured API base origin.
+  *
++ * Error messages never contain the supplied value. They may name the offending
++ * *component* (a placeholder marker, a scheme, a hostname) and always say what
++ * to do instead, so logs and CI output can be pasted into an issue safely.
++ *
+  * @param {string | undefined | null} rawValue Value of `VITE_API_BASE_URL` as
+  *   Vite will inline it. `undefined` means the variable is not configured.
+- * @param {{ deployment?: boolean }} [options] `deployment: true` marks a build
+- *   that is intended to be published; it escalates missing/loopback/plain-HTTP
+- *   origins from warning to error.
++ * @param {{ deployment?: boolean, mode?: "deployment" | "local" }} [options]
++ *   `deployment: true` is equivalent to `mode: "deployment"`.
+  * @returns {{ level: "ok" | "warning" | "error", code: string, message: string }}
+  */
+ export function validateApiBaseUrl(rawValue, options = {}) {
+-  const deployment = options.deployment === true;
++  const deployment = options.mode
++    ? options.mode === MODE_DEPLOYMENT
++    : options.deployment === true;
+   const raw = typeof rawValue === "string" ? rawValue.trim() : "";
+ 
+   // 1. Not configured at all -> the `||` fallback in the app is live.
+@@ -123,7 +653,7 @@ export function validateApiBaseUrl(rawValue, options = {}) {
+     );
+   }
+ 
+-  // 2. Structural checks.
++  // 2. Structural checks. Nothing below echoes `raw`.
+   let parsed;
+   try {
+     parsed = new URL(raw);
+@@ -131,24 +661,43 @@ export function validateApiBaseUrl(rawValue, options = {}) {
+     return result(
+       LEVEL_ERROR,
+       "malformed",
+-      `VITE_API_BASE_URL is not an absolute URL: "${raw}". Expected an absolute scheme + host origin.`,
++      "VITE_API_BASE_URL is not an absolute URL. Expected scheme + host only, e.g. " +
++        "https://backend.your-company.tld — the value was not echoed here because it may contain " +
++        "credentials.",
+     );
+   }
+ 
+   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+-    return result(LEVEL_ERROR, "scheme", `VITE_API_BASE_URL must use http or https, got "${parsed.protocol}"`);
++    return result(
++      LEVEL_ERROR,
++      "scheme",
++      `VITE_API_BASE_URL must use http or https, got "${parsed.protocol}"`,
++    );
+   }
+ 
++  // Credential check runs before any message that could quote a host.
+   if (parsed.username || parsed.password) {
+     return result(
+       LEVEL_ERROR,
+       "credentials",
+       "VITE_API_BASE_URL must not embed credentials. Every VITE_* value is compiled into the public " +
+-        "browser bundle and is not secret.",
++        "browser bundle and is not secret. Remove the username and password.",
+     );
+   }
+ 
+-  // 3. Shape checks: the app builds URLs as `${base}/api/...`, so a base with a
++  // 3. Empty query/fragment delimiters. `new URL("https://h?")` yields an empty
++  //    `search` and `hash`, so these are invisible after parsing and must be
++  //    detected on the literal text.
++  if (raw.search(/[?#]/) !== -1) {
++    return result(
++      LEVEL_ERROR,
++      "query",
++      "VITE_API_BASE_URL must not contain a query string or fragment (including a bare '?' or '#'). " +
++        "Supply only scheme + host.",
++    );
++  }
++
++  // 4. Shape checks: the app builds URLs as `${base}/api/...`, so a base with a
+   //    path would produce doubled or wrong prefixes (e.g. /api/api/health).
+   const path = parsed.pathname.replace(/\/+$/, "");
+   if (path !== "") {
+@@ -160,17 +709,9 @@ export function validateApiBaseUrl(rawValue, options = {}) {
+     );
+   }
+ 
+-  if (parsed.search !== "" || parsed.hash !== "") {
+-    return result(
+-      LEVEL_ERROR,
+-      "query",
+-      "VITE_API_BASE_URL must not contain a query string or fragment.",
+-    );
+-  }
+-
+   // URL.pathname is "/" for both a bare origin and an explicitly supplied
+   // trailing slash. The frontend appends "/api/..." verbatim, so reject the
+-  // explicit slash instead of approving a base that can yield "//api/..." URLs.
++  // explicit slash instead of approving a base that can yield "//api/...".
+   if (raw.endsWith("/")) {
+     return result(
+       LEVEL_ERROR,
+@@ -181,7 +722,7 @@ export function validateApiBaseUrl(rawValue, options = {}) {
+ 
+   const hostname = normalizeHostname(parsed.hostname);
+ 
+-  // 4. Unreplaced placeholder values.
++  // 5. Unreplaced placeholder values. Only the marker is quoted, never the URL.
+   const loweredRaw = raw.toLowerCase();
+   const marker = PLACEHOLDER_MARKERS.find((candidate) => loweredRaw.includes(candidate));
+   if (marker) {
+@@ -193,34 +734,31 @@ export function validateApiBaseUrl(rawValue, options = {}) {
+     );
+   }
+ 
+-  const reservedTld = RESERVED_TLDS.find((tld) => hostname === tld.slice(1) || hostname.endsWith(tld));
+-  if (reservedTld || hostname === "example.com" || hostname.endsWith(".example.com")) {
+-    return result(
+-      LEVEL_ERROR,
+-      "placeholder",
+-      `VITE_API_BASE_URL points at the reserved host "${hostname}", which can never serve a real backend.`,
+-    );
+-  }
+-
+-  // 5. Loopback: fine for local preview builds, never for a deployment.
+-  if (isLoopback(parsed.hostname)) {
++  // 6. Destination policy. Reserved/special-use names and non-globally-reachable
++  //    IANA ranges can never serve a public deployment. Classified from the
++  //    literal host text — no DNS lookup is performed.
++  const classification = classifyHost(parsed.hostname);
++  if (!classification.reachable) {
++    const description = SCOPE_REMEDY[classification.code] ?? "a non-public destination";
+     if (deployment) {
+       return result(
+         LEVEL_ERROR,
+-        "loopback",
+-        `VITE_API_BASE_URL points at loopback ("${parsed.host}"): a deployed bundle cannot reach the ` +
+-          "visitor's own machine. Set the public backend origin.",
++        classification.code,
++        `VITE_API_BASE_URL points at ${description} ("${parsed.host}"): a deployed bundle cannot reach ` +
++          "that destination. Set the public backend origin.",
++        { scope: classification.code },
+       );
+     }
+     return result(
+       LEVEL_WARNING,
+-      "loopback",
+-      `VITE_API_BASE_URL points at loopback ("${parsed.host}"). Expected for local development; ` +
++      classification.code,
++      `VITE_API_BASE_URL points at ${description} ("${parsed.host}"). Expected for local development; ` +
+         "this build is NOT deployable as-is.",
++      { scope: classification.code },
+     );
+   }
+ 
+-  // 6. A deployed HTTPS frontend cannot call a plain-HTTP backend (mixed content).
++  // 7. A deployed HTTPS frontend cannot call a plain-HTTP backend (mixed content).
+   if (deployment && parsed.protocol !== "https:") {
+     return result(
+       LEVEL_ERROR,
+@@ -233,15 +771,6 @@ export function validateApiBaseUrl(rawValue, options = {}) {
+   return result(LEVEL_OK, "ok", `VITE_API_BASE_URL resolves to ${parsed.protocol}//${parsed.host}`);
+ }
+ 
+-/**
+- * True when this build is known to be a published deployment build.
+- *
+- * @param {Record<string, string | undefined>} env
+- */
+-export function isDeploymentBuild(env = {}) {
+-  return env.VERCEL === "1" || env.SENTINEL_REQUIRE_API_BASE_URL === "1";
+-}
+-
+ /**
+  * Vite plugin that runs {@link validateApiBaseUrl} before the bundle is written.
+  *
+@@ -258,12 +787,12 @@ export function apiBaseUrlGuard(options = {}) {
+     name: "sentinel:api-base-url-guard",
+     apply: "build",
+     buildStart() {
+-      const deployment = isDeploymentBuild(env);
+-      const outcome = validateApiBaseUrl(value, { deployment });
++      const { mode, reason } = resolveBuildMode(env);
++      const outcome = validateApiBaseUrl(value, { mode });
+       if (outcome.level === LEVEL_ERROR) {
+-        this.error(outcome.message);
++        this.error(`${outcome.message} (build mode: ${mode}, ${reason})`);
+       } else if (outcome.level === LEVEL_WARNING) {
+-        this.warn(outcome.message);
++        this.warn(`${outcome.message} (build mode: ${mode}, ${reason})`);
+       }
+     },
+   };
+diff --git a/frontend/scripts/validate-api-base-url.test.mjs b/frontend/scripts/validate-api-base-url.test.mjs
+index 07b1951..aa501e8 100644
+--- a/frontend/scripts/validate-api-base-url.test.mjs
++++ b/frontend/scripts/validate-api-base-url.test.mjs
+@@ -3,120 +3,468 @@ import test from "node:test";
+ 
+ import {
+   apiBaseUrlGuard,
++  classifyHost,
+   isDeploymentBuild,
++  resolveBuildMode,
+   validateApiBaseUrl,
+ } from "./validate-api-base-url.mjs";
+ 
+ /** The exact value that used to be committed in `frontend/.env.production`. */
+ const HISTORICAL_PLACEHOLDER = "https://your-render-backend-url.onrender.com";
+ 
+-test("accepts a real https backend origin", () => {
+-  const res = validateApiBaseUrl("https://ai-phishing-detector-backend.onrender.com");
+-  assert.equal(res.level, "ok");
+-  assert.equal(res.code, "ok");
++/** A public origin used throughout as the "good" value. */
++const GOOD_ORIGIN = "https://api.sentinel-defense.com";
++
++const DEPLOY = { mode: "deployment" };
++const LOCAL = { mode: "local" };
++
++/** Shorthand: classify a bare hostname and return its policy code. */
++const codeOf = (host) => classifyHost(host).code;
++
++// ---------------------------------------------------------------------------
++// 1. Deployment detection and override precedence
++// ---------------------------------------------------------------------------
++
++test("each provider signal always selects deployment mode", () => {
++  for (const key of ["VERCEL", "NETLIFY", "CF_PAGES", "RENDER"]) {
++    const resolved = resolveBuildMode({ [key]: "1" });
++    assert.equal(resolved.mode, "deployment", key);
++    assert.equal(resolved.providerSignal, key, key);
++    assert.equal(isDeploymentBuild({ [key]: "1" }), true, key);
++  }
++});
++
++test("no override can weaken an actual provider signal", () => {
++  const overrides = [
++    { SENTINEL_BUILD_MODE: "local" },
++    { SENTINEL_COMPILE_ONLY: "1" },
++    { SENTINEL_DEPLOYMENT_BUILD: "0" },
++    { SENTINEL_REQUIRE_API_BASE_URL: "0" },
++    { SENTINEL_BUILD_MODE: "local", SENTINEL_COMPILE_ONLY: "1" },
++  ];
++  for (const provider of ["VERCEL", "NETLIFY", "CF_PAGES", "RENDER"]) {
++    for (const override of overrides) {
++      const env = { [provider]: "1", ...override };
++      assert.equal(
++        resolveBuildMode(env).mode,
++        "deployment",
++        `${provider} + ${JSON.stringify(override)} must stay deployment`,
++      );
++    }
++  }
+ });
+ 
+-test("rejects a trailing slash so request paths cannot become double-slash URLs", () => {
+-  const res = validateApiBaseUrl("https://api.sentinel-defense.com/");
++test("provider signal forces a missing-origin build to fail even with compile-only", () => {
++  const env = { VERCEL: "1", SENTINEL_COMPILE_ONLY: "1", SENTINEL_BUILD_MODE: "local" };
++  const { mode } = resolveBuildMode(env);
++  const res = validateApiBaseUrl(undefined, { mode });
+   assert.equal(res.level, "error");
+-  assert.equal(res.code, "trailing-slash");
++  assert.equal(res.code, "missing");
+ });
+ 
+-test("rejects the historical committed placeholder in every build mode", () => {
+-  for (const deployment of [false, true]) {
+-    const res = validateApiBaseUrl(HISTORICAL_PLACEHOLDER, { deployment });
+-    assert.equal(res.level, "error", `deployment=${deployment}`);
+-    assert.equal(res.code, "placeholder");
+-  }
++test("explicit compile-only mode is honoured when no provider signal is present", () => {
++  const env = { CI: "true", GITHUB_ACTIONS: "true", SENTINEL_COMPILE_ONLY: "1" };
++  const resolved = resolveBuildMode(env);
++  assert.equal(resolved.mode, "local");
++  assert.match(resolved.reason, /compile-only/i);
++
++  // ...and a missing origin then only warns, so the CI compile step succeeds.
++  const res = validateApiBaseUrl(undefined, { mode: resolved.mode });
++  assert.equal(res.level, "warning");
+ });
+ 
+-test("rejects other unreplaced placeholder shapes", () => {
+-  for (const value of [
+-    "https://your-domain.example",
+-    "https://backend.changeme",
+-    "https://api.example.com",
+-    "https://sentinel.invalid",
+-    "https://sentinel.test",
++test("compile-only mode still fails a placeholder, because it can never be right", () => {
++  const { mode } = resolveBuildMode({ CI: "true", SENTINEL_COMPILE_ONLY: "1" });
++  const res = validateApiBaseUrl(HISTORICAL_PLACEHOLDER, { mode });
++  assert.equal(res.level, "error");
++  assert.equal(res.code, "placeholder");
++});
++
++test("SENTINEL_BUILD_MODE is explicit and validated", () => {
++  assert.equal(resolveBuildMode({ SENTINEL_BUILD_MODE: "deployment" }).mode, "deployment");
++  assert.equal(resolveBuildMode({ SENTINEL_BUILD_MODE: "local" }).mode, "local");
++  assert.equal(resolveBuildMode({ SENTINEL_BUILD_MODE: "LOCAL" }).mode, "local");
++  // An unrecognised value must not be trusted to weaken validation.
++  assert.equal(resolveBuildMode({ SENTINEL_BUILD_MODE: "nonsense" }).mode, "deployment");
++});
++
++test("CI without a provider signal is still fail-closed", () => {
++  for (const env of [
++    { CI: "true" },
++    { GITHUB_ACTIONS: "true" },
++    { GITLAB_CI: "true" },
++    { CIRCLECI: "true" },
++    { TRAVIS: "true" },
++    { BUILDKITE: "true" },
++    { TF_BUILD: "True" },
++    { BUILD_BUILDID: "1234" },
+   ]) {
+-    assert.equal(validateApiBaseUrl(value).level, "error", value);
++    assert.equal(resolveBuildMode(env).mode, "deployment", JSON.stringify(env));
+   }
+ });
+ 
+-test("an unset variable warns for local builds and fails a deployment build", () => {
+-  for (const value of [undefined, null, "", "   "]) {
+-    const local = validateApiBaseUrl(value, { deployment: false });
+-    assert.equal(local.level, "warning");
+-    assert.equal(local.code, "missing");
++test("legacy switches keep working", () => {
++  assert.equal(resolveBuildMode({ SENTINEL_REQUIRE_API_BASE_URL: "1" }).mode, "deployment");
++  assert.equal(resolveBuildMode({ SENTINEL_DEPLOYMENT_BUILD: "1" }).mode, "deployment");
++  assert.equal(resolveBuildMode({}).mode, "local");
++});
+ 
+-    const deployed = validateApiBaseUrl(value, { deployment: true });
+-    assert.equal(deployed.level, "error");
+-    assert.equal(deployed.code, "missing");
++test("falsy-looking signal values are not treated as set", () => {
++  for (const value of ["", "0", "false", "no", "off"]) {
++    assert.equal(resolveBuildMode({ CI: value }).mode, "local", `CI=${value}`);
++    assert.equal(resolveBuildMode({ VERCEL: value }).mode, "local", `VERCEL=${value}`);
+   }
+ });
+ 
+-test("loopback is a warning locally but blocks a deployment build", () => {
+-  for (const value of [
+-    "http://127.0.0.1:8000",
+-    "http://localhost:8000",
+-    "http://127.0.1.5:8000",
+-    "http://[::1]:8000",
++// ---------------------------------------------------------------------------
++// 2. Hostname classification
++// ---------------------------------------------------------------------------
++
++test("rejects localhost and *.localhost", () => {
++  for (const host of ["localhost", "api.localhost", "a.b.localhost", "LOCALHOST", "localhost."]) {
++    assert.equal(codeOf(host), "host-loopback", host);
++  }
++});
++
++test("rejects reserved and special-use TLDs", () => {
++  const cases = {
++    "printer.local": "host-special-use",
++    "api.local.": "host-special-use",
++    "router.home.arpa": "host-special-use",
++    "api.example": "host-special-use",
++    "api.invalid": "host-special-use",
++    "api.test": "host-special-use",
++    "abcdef.onion": "host-special-use",
++    "api.alt": "host-special-use",
++  };
++  for (const [host, code] of Object.entries(cases)) {
++    assert.equal(codeOf(host), code, host);
++  }
++});
++
++test("rejects example.com/net/org and their subdomains", () => {
++  for (const host of [
++    "example.com",
++    "www.example.com",
++    "example.net",
++    "a.b.example.net",
++    "example.org",
++    "api.example.org",
+   ]) {
+-    const local = validateApiBaseUrl(value, { deployment: false });
+-    assert.equal(local.level, "warning", value);
+-    assert.equal(local.code, "loopback");
++    assert.equal(codeOf(host), "host-reserved-domain", host);
++  }
++});
+ 
+-    const deployed = validateApiBaseUrl(value, { deployment: true });
+-    assert.equal(deployed.level, "error", value);
+-    assert.equal(deployed.code, "loopback");
++test("rejects single-label hostnames", () => {
++  for (const host of ["intranet", "backend", "api", "local", "misp"]) {
++    assert.equal(codeOf(host), "host-single-label", host);
+   }
+ });
+ 
+-test("localhost subdomains and trailing-dot localhost are blocked in deployment builds", () => {
+-  for (const value of [
+-    "https://api.localhost",
+-    "https://localhost.",
+-    "https://api.localhost.",
++test("suffix boundaries are respected — lookalikes are NOT rejected", () => {
++  // Note: bare single-label names such as "notlocalhost" are correctly rejected
++  // by the single-label rule; the boundary being tested here is the *suffix*
++  // match, so every case below contains a dot.
++  for (const host of [
++    "notlocalhost.io",
++    "localhost.example-x.com",
++    "mylocal.host",
++    "local.example-x.com",
++    "example.com.evil-x.net",
++    "example.org.uk",
++    "notonion.io",
++    "actually-test.net",
++    "api.localhost-x.com",
+   ]) {
+-    const deployed = validateApiBaseUrl(value, { deployment: true });
+-    assert.equal(deployed.level, "error", value);
+-    assert.equal(deployed.code, "loopback", value);
++    const cls = classifyHost(host);
++    assert.equal(cls.reachable, true, `${host} should be allowed but hit ${cls.code}`);
+   }
+ });
+ 
+-test("rejects a path in the base URL because the client appends /api/...", () => {
+-  const res = validateApiBaseUrl("https://api.sentinel-defense.com/api");
+-  assert.equal(res.level, "error");
+-  assert.equal(res.code, "path");
++test("trailing DNS dots are normalized for every rule", () => {
++  for (const host of ["localhost.", "api.localhost.", "printer.local.", "api.example.", "example.com.", "api.test."]) {
++    assert.equal(classifyHost(host).reachable, false, host);
++  }
++  // A public name with a trailing dot stays public.
++  assert.equal(classifyHost("api.sentinel-defense.com.").reachable, true);
+ });
+ 
+-test("rejects query strings and fragments", () => {
+-  assert.equal(validateApiBaseUrl("https://api.sentinel-defense.com?x=1").code, "query");
+-  assert.equal(validateApiBaseUrl("https://api.sentinel-defense.com#f").code, "query");
++test("public names still pass", () => {
++  for (const host of ["api.sentinel-defense.com", "sentinel-defense.com", "a-b.c-d.io", "xn--bcher-kva.de"]) {
++    const cls = classifyHost(host);
++    assert.equal(cls.reachable, true, host);
++    assert.equal(cls.kind, "name", host);
++  }
+ });
+ 
+-test("rejects malformed, non-http and credentialed values", () => {
+-  assert.equal(validateApiBaseUrl("not-a-url").code, "malformed");
+-  assert.equal(validateApiBaseUrl("api.sentinel-defense.com").code, "malformed");
+-  assert.equal(validateApiBaseUrl("ftp://api.sentinel-defense.com").code, "scheme");
+-  assert.equal(validateApiBaseUrl("https://user:pass@api.sentinel-defense.com").code, "credentials");
++// ---------------------------------------------------------------------------
++// 3. IP classification against the IANA special-purpose registries
++// ---------------------------------------------------------------------------
++
++test("IPv4: documentation and benchmarking ranges are rejected", () => {
++  const cases = {
++    "192.0.2.1": "ip-documentation",
++    "192.0.2.255": "ip-documentation",
++    "198.51.100.1": "ip-documentation",
++    "198.51.100.254": "ip-documentation",
++    "203.0.113.1": "ip-documentation",
++    "203.0.113.254": "ip-documentation",
++    "198.18.0.1": "ip-benchmarking",
++    "198.19.255.255": "ip-benchmarking",
++  };
++  for (const [host, code] of Object.entries(cases)) {
++    assert.equal(codeOf(host), code, host);
++  }
+ });
+ 
+-test("plain http is allowed locally but rejected for a deployment build", () => {
+-  const local = validateApiBaseUrl("http://api.sentinel-defense.com", { deployment: false });
+-  assert.equal(local.level, "ok");
++test("IPv4: boundary tests for the missed ranges", () => {
++  // Just outside each documentation/benchmarking block must still be allowed.
++  const allowed = ["192.0.1.255", "192.0.3.0", "198.51.99.255", "198.51.101.0", "203.0.112.255", "203.0.114.0", "198.17.255.255", "198.20.0.0"];
++  for (const host of allowed) {
++    assert.equal(classifyHost(host).reachable, true, `${host} should be allowed`);
++  }
++});
++
++test("IPv4: classic non-reachable ranges map to their IANA codes", () => {
++  const cases = {
++    "0.0.0.0": "ip-unspecified",
++    "10.1.2.3": "ip-private",
++    "100.64.0.1": "ip-shared",
++    "100.127.255.254": "ip-shared",
++    "127.0.0.1": "ip-loopback",
++    "169.254.169.254": "ip-link-local",
++    "172.16.0.1": "ip-private",
++    "172.31.255.255": "ip-private",
++    "192.168.1.10": "ip-private",
++    "192.0.0.1": "ip-special-purpose",
++    "240.0.0.1": "ip-reserved",
++    "255.255.255.255": "ip-reserved",
++  };
++  for (const [host, code] of Object.entries(cases)) {
++    assert.equal(codeOf(host), code, host);
++  }
++});
++
++test("IPv4: registry exceptions inside 192.0.0.0/24 remain reachable", () => {
++  // Globally Reachable = True per the IANA registry.
++  for (const host of ["192.0.0.9", "192.0.0.10"]) {
++    assert.equal(classifyHost(host).reachable, true, host);
++  }
++  // ...while their neighbours are not.
++  for (const host of ["192.0.0.8", "192.0.0.11", "192.0.0.170", "192.0.0.171"]) {
++    assert.equal(classifyHost(host).reachable, false, host);
++  }
++});
++
++test("IPv4: 192.31.196/192.52.193/192.175.48 are globally reachable", () => {
++  for (const host of ["192.31.196.1", "192.52.193.1", "192.175.48.1"]) {
++    assert.equal(classifyHost(host).reachable, true, host);
++  }
++});
++
++test("IPv6: the specifically required ranges are rejected", () => {
++  const cases = {
++    "[2001:2::1]": "ip-benchmarking",
++    "[2001:2:0:ffff::1]": "ip-benchmarking",
++    "[3fff::1]": "ip-documentation",
++    "[3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff]": "ip-documentation",
++    "[5f00::1]": "ip-special-purpose",
++    "[5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff]": "ip-special-purpose",
++  };
++  for (const [host, code] of Object.entries(cases)) {
++    assert.equal(codeOf(host), code, host);
++  }
++});
++
++test("IPv6: boundary tests around the missed ranges", () => {
++  // Immediately outside each blocked prefix. Note 2001:1:ffff:ffff::1 is NOT
++  // here: it sits inside 2001::/23 (IETF Protocol Assignments), which is not
++  // globally reachable, and is not one of that block's registry exceptions.
++  for (const host of ["[2001:200::1]", "[2001:3::1]", "[2001:4:112::1]", "[2001:20::1]", "[3ffe::1]", "[4000::1]", "[5eff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]", "[5f01::1]"]) {
++    assert.equal(classifyHost(host).reachable, true, `${host} should be allowed`);
++  }
++  // ...and the non-exception interior of 2001::/23 stays blocked.
++  for (const host of ["[2001:1:ffff:ffff::1]", "[2001:2::1]", "[2001:db8::1]"]) {
++    assert.equal(classifyHost(host).reachable, false, `${host} should be blocked`);
++  }
++});
+ 
+-  const deployed = validateApiBaseUrl("http://api.sentinel-defense.com", { deployment: true });
++test("IPv6: classic non-reachable ranges map to their IANA codes", () => {
++  const cases = {
++    "[::]": "ip-unspecified",
++    "[::1]": "ip-loopback",
++    "[fd00::1]": "ip-private",
++    "[fc00::1]": "ip-private",
++    "[fe80::1]": "ip-link-local",
++    "[ff02::1]": "ip-multicast",
++    "[2001:db8::1]": "ip-documentation",
++    "[100::1]": "ip-special-purpose",
++    "[100:0:0:1::1]": "ip-special-purpose",
++    "[64:ff9b:1::1]": "ip-special-purpose",
++    "[2001::1]": "ip-special-purpose",
++    "[2001:2::1]": "ip-benchmarking",
++  };
++  for (const [host, code] of Object.entries(cases)) {
++    assert.equal(codeOf(host), code, host);
++  }
++});
++
++test("IPv6: registry exceptions inside 2001::/23 remain reachable", () => {
++  for (const host of ["[2001:1::1]", "[2001:1::2]", "[2001:1::3]", "[2001:3::1]", "[2001:4:112::1]", "[2001:20::1]", "[2001:30::1]"]) {
++    assert.equal(classifyHost(host).reachable, true, host);
++  }
++});
++
++test("IPv6: transition forms are unwrapped, not trusted", () => {
++  const cases = {
++    "[::ffff:127.0.0.1]": "ip-loopback",
++    "[::ffff:192.168.1.1]": "ip-private",
++    "[64:ff9b::7f00:1]": "ip-loopback",
++    "[64:ff9b::c0a8:101]": "ip-private",
++    "[2002:7f00:0001::]": "ip-loopback",
++    "[2002:c0a8:0101::]": "ip-private",
++    "[::ffff:192.0.2.1]": "ip-documentation",
++    "[2002:c000:0201::]": "ip-documentation",
++  };
++  for (const [host, code] of Object.entries(cases)) {
++    assert.equal(codeOf(host), code, host);
++  }
++});
++
++test("IPv6: a public embedded address stays reachable", () => {
++  for (const host of ["[::ffff:8.8.8.8]", "[64:ff9b::8.8.8.8]", "[2002:0808:0808::1]"]) {
++    assert.equal(classifyHost(host).reachable, true, host);
++  }
++});
++
++test("IPv6: Teredo is blocked directly", () => {
++  assert.equal(codeOf("[2001::1]"), "ip-special-purpose");
++});
++
++test("globally routable addresses are accepted", () => {
++  for (const host of ["8.8.8.8", "93.184.216.34", "1.1.1.1", "[2606:4700:4700::1111]", "[2001:4860:4860::8888]", "[2a00:1450:4001::1]"]) {
++    assert.equal(classifyHost(host).reachable, true, host);
++  }
++});
++
++test("alternate IPv4 spellings are canonicalized by the URL parser then caught", () => {
++  for (const value of ["http://0x7f.0.0.1", "http://2130706433", "http://0177.0.0.1"]) {
++    const res = validateApiBaseUrl(value, DEPLOY);
++    assert.equal(res.level, "error", value);
++    assert.equal(res.code, "ip-loopback", value);
++  }
++});
++
++// ---------------------------------------------------------------------------
++// 4. Mode-dependent end-to-end behaviour
++// ---------------------------------------------------------------------------
++
++test("deployment mode rejects every non-public class", () => {
++  const values = [
++    "https://10.0.0.5",
++    "https://192.168.1.10",
++    "https://169.254.169.254",
++    "https://192.0.2.1",
++    "https://198.51.100.1",
++    "https://203.0.113.1",
++    "https://[2001:2::1]",
++    "https://[3fff::1]",
++    "https://[5f00::1]",
++    "https://printer.local",
++    "https://api.example",
++    "https://www.example.com",
++    "https://intranet",
++    "https://localhost",
++  ];
++  for (const value of values) {
++    const res = validateApiBaseUrl(value, DEPLOY);
++    assert.equal(res.level, "error", value);
++  }
++});
++
++test("local mode warns (never errors) for non-public destinations", () => {
++  for (const value of ["http://127.0.0.1:8000", "https://192.168.1.10", "https://printer.local"]) {
++    const res = validateApiBaseUrl(value, LOCAL);
++    assert.equal(res.level, "warning", value);
++  }
++});
++
++test("local mode still errors on values that can never be correct", () => {
++  const cases = {
++    [HISTORICAL_PLACEHOLDER]: "placeholder",
++    "not-a-url": "malformed",
++    "https://user:pass@api.sentinel-defense.com": "credentials",
++    "https://api.sentinel-defense.com?": "query",
++    "https://api.sentinel-defense.com#": "query",
++    "https://api.sentinel-defense.com/": "trailing-slash",
++    "https://api.sentinel-defense.com/api": "path",
++    "ftp://api.sentinel-defense.com": "scheme",
++  };
++  for (const [value, code] of Object.entries(cases)) {
++    const res = validateApiBaseUrl(value, LOCAL);
++    assert.equal(res.level, "error", value);
++    assert.equal(res.code, code, value);
++  }
++});
++
++test("a valid public https origin passes in both modes", () => {
++  assert.equal(validateApiBaseUrl(GOOD_ORIGIN, DEPLOY).level, "ok");
++  assert.equal(validateApiBaseUrl(GOOD_ORIGIN, LOCAL).level, "ok");
++});
++
++test("plain http is allowed locally but rejected for a deployment build", () => {
++  assert.equal(validateApiBaseUrl("http://api.sentinel-defense.com", LOCAL).level, "ok");
++  const deployed = validateApiBaseUrl("http://api.sentinel-defense.com", DEPLOY);
+   assert.equal(deployed.level, "error");
+   assert.equal(deployed.code, "insecure");
+ });
+ 
+-test("deployment builds are detected from the environment, not assumed", () => {
+-  assert.equal(isDeploymentBuild({}), false);
+-  assert.equal(isDeploymentBuild({ VERCEL: "1" }), true);
+-  assert.equal(isDeploymentBuild({ VERCEL: "0" }), false);
+-  assert.equal(isDeploymentBuild({ SENTINEL_REQUIRE_API_BASE_URL: "1" }), true);
++// ---------------------------------------------------------------------------
++// 5. No value or credential disclosure
++// ---------------------------------------------------------------------------
++
++test("error messages never echo the supplied value or embedded credentials", () => {
++  const secrets = ["Sup3rS3cretPassw0rd", "hunter2", "s3cr3t-token-value"];
++  const values = [
++    "https://user:Sup3rS3cretPassw0rd@api.sentinel-defense.com",
++    "ftp://hunter2@api.sentinel-defense.com",
++    "not-a-url-with-s3cr3t-token-value",
++    "https://user:Sup3rS3cretPassw0rd@10.0.0.5",
++    "https://user:hunter2@api.sentinel-defense.com?",
++  ];
++  for (const value of values) {
++    for (const mode of ["deployment", "local"]) {
++      const res = validateApiBaseUrl(value, { mode });
++      assert.equal(res.level, "error", value);
++      for (const secret of secrets) {
++        assert.ok(!res.message.includes(secret), `${value} leaked ${secret}`);
++      }
++      assert.ok(!res.message.includes("user:"), `${value} leaked a credential pair`);
++      assert.ok(!res.message.includes(value), `${value} echoed the whole value`);
++    }
++  }
++});
++
++test("the malformed-value message does not repeat the input", () => {
++  const res = validateApiBaseUrl("secret-token-not-a-url");
++  assert.equal(res.code, "malformed");
++  assert.ok(!res.message.includes("secret-token-not-a-url"));
+ });
+ 
++test("hostile or malformed host text never throws", () => {
++  for (const value of ["", " ", "?", "#", "://", "https://", "[", "[]", "https://[", "https://[:::", "%%%", "https://%zz", "https://a b c"]) {
++    assert.doesNotThrow(() => validateApiBaseUrl(value, DEPLOY), value);
++    assert.doesNotThrow(() => validateApiBaseUrl(value, LOCAL), value);
++  }
++  for (const host of ["", ":", "[", "[]", ":::", "%zz", ".", "..", "-"]) {
++    assert.doesNotThrow(() => classifyHost(host), host);
++  }
++});
++
++// ---------------------------------------------------------------------------
++// 6. Plugin behaviour
++// ---------------------------------------------------------------------------
++
+ function runGuard(value, env = {}) {
+   const contexts = [];
+   const plugin = apiBaseUrlGuard({ value, env });
+@@ -140,22 +488,42 @@ function runGuard(value, env = {}) {
+   return { contexts, thrown };
+ }
+ 
+-test("guard fails a deployment build that still holds the placeholder", () => {
++test("guard fails a provider build holding the placeholder", () => {
+   const { contexts, thrown } = runGuard(HISTORICAL_PLACEHOLDER, { VERCEL: "1" });
+   assert.ok(thrown, "build must abort");
+   assert.equal(contexts[0].kind, "error");
+   assert.match(contexts[0].message, /placeholder/i);
+ });
+ 
+-test("guard only warns a local build without a configured origin", () => {
+-  const { contexts, thrown } = runGuard(undefined, {});
++test("guard fails a provider build with no origin even in compile-only mode", () => {
++  const { thrown } = runGuard(undefined, { VERCEL: "1", SENTINEL_COMPILE_ONLY: "1" });
++  assert.ok(thrown, "provider signal must win over compile-only");
++});
++
++test("guard succeeds for the CI compile-only configuration", () => {
++  const { contexts, thrown } = runGuard(undefined, { CI: "true", GITHUB_ACTIONS: "true", SENTINEL_COMPILE_ONLY: "1" });
+   assert.equal(thrown, undefined);
+   assert.equal(contexts.length, 1);
+   assert.equal(contexts[0].kind, "warning");
+ });
+ 
++test("guard fails CI deployments without VERCEL when no compile-only flag is set", () => {
++  const { thrown } = runGuard(undefined, { CI: "true" });
++  assert.ok(thrown, "CI must stay fail-closed by default");
++});
++
++test("guard fails a deployment build with a private origin", () => {
++  const { thrown } = runGuard("https://192.168.1.10", { VERCEL: "1" });
++  assert.ok(thrown);
++});
++
+ test("guard stays silent for a valid configured origin", () => {
+-  const { contexts, thrown } = runGuard("https://api.sentinel-defense.com", { VERCEL: "1" });
++  const { contexts, thrown } = runGuard(GOOD_ORIGIN, { VERCEL: "1" });
+   assert.equal(thrown, undefined);
+   assert.deepEqual(contexts, []);
+ });
++
++test("guard message reports the resolved build mode for triage", () => {
++  const { contexts } = runGuard(undefined, { VERCEL: "1" });
++  assert.match(contexts[0].message, /build mode: deployment/);
++});
