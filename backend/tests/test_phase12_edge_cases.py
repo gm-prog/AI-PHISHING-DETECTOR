@@ -469,3 +469,336 @@ def test_normal_response_unchanged(proxied):
     response = TestClient(app).get("/api/auth/me", headers={PROXY_HEADER: SECRET})
     assert response.status_code == 401
     _assert_no_store(response, "normal 401")
+
+
+# ===========================================================================
+# Phase 1.3 — canonical origin and default-port normalization
+#
+# Two residual defects from the Phase 1.2 review:
+#   1. `normalize_frontend_origin()` preserved explicit default ports, so
+#      `https://app.example.com:443` and `https://app.example.com` produced
+#      different strings for the same origin.
+#   2. `_canonical_origin()` treated an Origin header like a full URL. A real
+#      `Origin` is a *serialized origin* with no path, so values such as
+#      `https://app.example.com/` or `https://app.example.com/path` must be
+#      rejected rather than silently reduced.
+# ===========================================================================
+
+_ORIGIN_HOST = "https://app.example.com"
+_ALT_ORIGIN = "http://localhost:5173"
+
+
+class TestConfiguredOriginDefaultPorts:
+    """`normalize_frontend_origin` must drop ports implied by the scheme."""
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            # The required table, verbatim.
+            ("https://app.example.com", "https://app.example.com"),
+            ("https://app.example.com:443", "https://app.example.com"),
+            ("https://app.example.com/", "https://app.example.com"),
+            ("http://app.example.com:80", "http://app.example.com"),
+            ("https://app.example.com:8443", "https://app.example.com:8443"),
+            ("http://app.example.com:8080", "http://app.example.com:8080"),
+            # Default port combined with the other normalization rules.
+            ("https://APP.Example.COM:443/", "https://app.example.com"),
+            ("HTTP://App.Example.com:80/", "http://app.example.com"),
+            ("https://app.example.com:8443/", "https://app.example.com:8443"),
+            # Non-default ports on the "wrong" scheme stay significant.
+            ("https://app.example.com:80", "https://app.example.com:80"),
+            ("http://app.example.com:443", "http://app.example.com:443"),
+            # IPv6 literals keep their brackets; default ports still drop.
+            ("https://[::1]", "https://[::1]"),
+            ("https://[::1]:443", "https://[::1]"),
+            ("https://[::1]:8443", "https://[::1]:8443"),
+            ("http://[2001:db8::1]:80", "http://[2001:db8::1]"),
+        ],
+    )
+    def test_normalization(self, raw, expected):
+        from app.config import normalize_frontend_origin
+
+        assert normalize_frontend_origin(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://app.example.com:99999",  # above 65535
+            "https://app.example.com:abc",  # not numeric
+            "https://app.example.com:-1",  # negative
+            "https://app.example.com:443:443",  # double port
+        ],
+    )
+    def test_malformed_or_out_of_range_ports_are_rejected(self, raw):
+        from app.config import normalize_frontend_origin
+
+        with pytest.raises(RuntimeError):
+            normalize_frontend_origin(raw)
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://user:pw@app.example.com:443",
+            "https://app.example.com:443/path",
+            "https://app.example.com:443?q=1",
+            "https://app.example.com:443#f",
+        ],
+    )
+    def test_still_rejects_credentials_paths_queries_fragments(self, raw):
+        from app.config import normalize_frontend_origin
+
+        with pytest.raises(RuntimeError):
+            normalize_frontend_origin(raw)
+
+
+class TestOriginHeaderValidation:
+    """An `Origin` header is a serialized origin: no path, query or fragment."""
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("https://app.example.com", "https://app.example.com"),
+            ("https://app.example.com:443", "https://app.example.com"),
+            ("https://APP.example.com:443", "https://app.example.com"),
+            ("http://localhost:5173", "http://localhost:5173"),
+            ("https://app.example.com:8443", "https://app.example.com:8443"),
+        ],
+    )
+    def test_valid_serialized_origins(self, raw, expected):
+        from app.main import _canonical_origin_header
+
+        assert _canonical_origin_header(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "null",
+            "NULL",
+            "https://app.example.com/",  # a trailing slash is not a serialized origin
+            "https://app.example.com/path",
+            "https://app.example.com/?q=1",
+            "https://app.example.com#f",
+            "https://user:pw@app.example.com",
+            "https://user@app.example.com",
+            "https://app.example.com:99999",
+            "https://app.example.com:abc",
+            "https://app.example.com, https://evil.example",  # multiple origins
+            "https://app.example.com https://evil.example",
+            "ftp://app.example.com",
+            "javascript:alert(1)",
+            "",
+            "   ",
+            "app.example.com",
+        ],
+    )
+    def test_rejected_origin_forms(self, raw):
+        from app.main import _canonical_origin_header
+
+        assert _canonical_origin_header(raw) == ""
+
+
+class TestRefererValidation:
+    """A `Referer` is a full URL: path, query and fragment are legitimate."""
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("https://app.example.com/", "https://app.example.com"),
+            ("https://app.example.com/history/42", "https://app.example.com"),
+            ("https://app.example.com:443/history/42", "https://app.example.com"),
+            ("https://app.example.com:8443/scanner?source=history", "https://app.example.com:8443"),
+            ("https://app.example.com/scanner#results", "https://app.example.com"),
+            ("https://APP.example.com:443/Deep/Path?A=1#F", "https://app.example.com"),
+        ],
+    )
+    def test_valid_referers(self, raw, expected):
+        from app.main import _canonical_referer_origin
+
+        assert _canonical_referer_origin(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "https://user:pw@app.example.com/history",
+            "not-a-url",
+            "ftp://app.example.com/x",
+            "javascript:alert(1)",
+            "https://app.example.com:99999/x",
+            "",
+        ],
+    )
+    def test_rejected_referers(self, raw):
+        from app.main import _canonical_referer_origin
+
+        assert _canonical_referer_origin(raw) == ""
+
+
+def _csrf_post(client, **extra_headers):
+    """POST with a valid CSRF token pair, so only the origin check can reject."""
+    token = "csrf-token-value"
+    headers = {
+        PROXY_HEADER: SECRET,
+        "x-csrf-token": token,
+        **extra_headers,
+    }
+    return client.post(
+        "/api/auth/login",
+        json={"email": "a@b.test", "password": "x"},
+        headers=headers,
+        cookies={CSRF_COOKIE: token},
+    )
+
+
+def _assert_not_origin_rejected(response):
+    """The request passed the Origin check (it may still fail authentication)."""
+    detail = response.json().get("detail", "").lower()
+    assert "csrf" not in detail, f"unexpectedly rejected by the origin/CSRF check: {response.text}"
+
+
+class TestOriginMatchingThroughAsgi:
+    """Security-critical matching, exercised through the real ASGI app."""
+
+    @pytest.mark.parametrize(
+        "configured, incoming_origin",
+        [
+            # A configured default port must match a browser's bare origin.
+            ("https://app.example.com:443", "https://app.example.com"),
+            ("https://app.example.com", "https://app.example.com:443"),
+            ("http://localhost:80", "http://localhost"),
+            ("http://localhost", "http://localhost:80"),
+            ("https://app.example.com", "https://app.example.com"),
+            ("https://app.example.com:8443", "https://app.example.com:8443"),
+            # Case is insignificant in both scheme and host.
+            ("https://APP.EXAMPLE.COM", "https://app.example.com"),
+            ("https://app.example.com", "https://APP.example.com"),
+        ],
+    )
+    def test_default_ports_and_case_match(
+        self, monkeypatch, proxied, isolated_db, configured, incoming_origin
+    ):
+        from app.config import normalize_frontend_origin
+        from app.main import app
+
+        monkeypatch.setattr(
+            proxied, "SENTINEL_FRONTEND_ORIGIN", normalize_frontend_origin(configured)
+        )
+        response = _csrf_post(TestClient(app), origin=incoming_origin)
+        _assert_not_origin_rejected(response)
+
+    @pytest.mark.parametrize(
+        "configured, incoming_origin",
+        [
+            # Non-default ports must match exactly.
+            ("https://app.example.com:8443", "https://app.example.com"),
+            ("https://app.example.com", "https://app.example.com:8443"),
+            ("https://app.example.com:8443", "https://app.example.com:8444"),
+            # A default port on the *other* scheme is not the default.
+            ("https://app.example.com", "http://app.example.com"),
+            # Malicious suffix / prefix hosts.
+            ("https://app.example.com", "https://app.example.com.evil.example"),
+            ("https://app.example.com", "https://evil-app.example.com"),
+            ("https://app.example.com", "https://sub.app.example.com"),
+        ],
+    )
+    def test_mismatches_are_rejected(
+        self, monkeypatch, proxied, isolated_db, configured, incoming_origin
+    ):
+        from app.config import normalize_frontend_origin
+        from app.main import app
+
+        monkeypatch.setattr(
+            proxied, "SENTINEL_FRONTEND_ORIGIN", normalize_frontend_origin(configured)
+        )
+        response = _csrf_post(TestClient(app), origin=incoming_origin)
+        assert response.status_code == 403
+        assert "csrf" in response.json()["detail"].lower()
+
+    @pytest.mark.parametrize(
+        "incoming_origin",
+        [
+            "null",
+            "https://app.example.com/",
+            "https://app.example.com/path",
+            "https://app.example.com?q=1",
+            "https://app.example.com#f",
+            "https://user:pw@app.example.com",
+            "https://app.example.com:99999",
+            "https://app.example.com, https://evil.example",
+            "not-a-url",
+        ],
+    )
+    def test_malformed_origin_values_are_rejected(
+        self, monkeypatch, proxied, isolated_db, incoming_origin
+    ):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_HOST)
+        response = _csrf_post(TestClient(app), origin=incoming_origin)
+        assert response.status_code == 403
+
+
+class TestRefererMatchingThroughAsgi:
+    """Referer is used only when Origin is absent, and is canonicalized."""
+
+    @pytest.mark.parametrize(
+        "configured, referer",
+        [
+            ("https://app.example.com", "https://app.example.com/"),
+            ("https://app.example.com", "https://app.example.com/history/42"),
+            ("https://app.example.com", "https://app.example.com:443/history/42"),
+            ("https://app.example.com:443", "https://app.example.com/history/42"),
+            ("https://app.example.com", "https://app.example.com/scanner?source=history"),
+            ("https://app.example.com:8443", "https://app.example.com:8443/scanner?source=history"),
+        ],
+    )
+    def test_matching_referers_are_accepted(
+        self, monkeypatch, proxied, isolated_db, configured, referer
+    ):
+        from app.config import normalize_frontend_origin
+        from app.main import app
+
+        monkeypatch.setattr(
+            proxied, "SENTINEL_FRONTEND_ORIGIN", normalize_frontend_origin(configured)
+        )
+        response = _csrf_post(TestClient(app), referer=referer)
+        _assert_not_origin_rejected(response)
+
+    @pytest.mark.parametrize(
+        "referer",
+        [
+            "https://evil.example/steal",  # mismatched origin
+            "https://app.example.com.evil.example/history",  # suffix attack
+            "https://app.example.com:8443/history",  # non-default port must match exactly
+            "https://user:pw@app.example.com/history",  # credentials
+            "not-a-url",
+            "javascript:alert(1)",
+            "ftp://app.example.com/x",
+        ],
+    )
+    def test_rejected_referers(self, monkeypatch, proxied, isolated_db, referer):
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_HOST)
+        response = _csrf_post(TestClient(app), referer=referer)
+        assert response.status_code == 403
+
+    def test_origin_takes_precedence_over_referer(self, monkeypatch, proxied, isolated_db):
+        """A valid Referer must not rescue a mismatched Origin."""
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_HOST)
+        response = _csrf_post(
+            TestClient(app),
+            origin="https://evil.example",
+            referer="https://app.example.com/history",
+        )
+        assert response.status_code == 403
+        assert "csrf" in response.json()["detail"].lower()
+
+    def test_both_headers_absent_keeps_existing_policy(self, monkeypatch, proxied, isolated_db):
+        """No Origin and no Referer is permitted, as before (non-browser client)."""
+        from app.main import app
+
+        monkeypatch.setattr(proxied, "SENTINEL_FRONTEND_ORIGIN", _ORIGIN_HOST)
+        response = _csrf_post(TestClient(app))
+        _assert_not_origin_rejected(response)

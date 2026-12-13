@@ -1009,3 +1009,52 @@ CDN behaviour for external rewrites — see 10.7.5.
 A route-table simulation is not evidence of real CDN caching behaviour. The
 no-store contract must be observed on an authorized Preview before it can be
 claimed.
+
+#### 10.8 Phase 1.3 — canonical origin and default-port normalization
+
+Two residual defects from the Phase 1.2 review. Behaviour only; no frontend or
+schema change.
+
+**Default ports.** `normalize_frontend_origin()` previously preserved an
+explicit port verbatim, so `https://app.example.com:443` and
+`https://app.example.com` — the same origin — produced different strings. A
+browser never serializes a default port in `Origin`, so a configuration carrying
+one could never match and every unsafe request would be rejected.
+
+A port equal to the scheme default (`http` 80, `https` 443) is now dropped during
+canonicalization; non-default ports are always preserved.
+
+| Input | Canonical |
+| --- | --- |
+| `https://app.example.com` | `https://app.example.com` |
+| `https://app.example.com:443` | `https://app.example.com` |
+| `https://app.example.com/` | `https://app.example.com` |
+| `http://app.example.com:80` | `http://app.example.com` |
+| `https://app.example.com:8443` | `https://app.example.com:8443` |
+| `http://app.example.com:8080` | `http://app.example.com:8080` |
+
+Note `https://app.example.com:80` keeps its port: 80 is not the default for
+`https`. Malformed and out-of-range ports (`:abc`, `:99999`, `:-1`) are startup
+errors.
+
+**Origin versus Referer.** Both headers previously went through one helper that
+reduced any URL to an origin. They are now parsed by one shared routine with one
+difference in strictness:
+
+- `Origin` is a *serialized origin* — `scheme://host[:port]`, no path. A trailing
+  slash, any path, a query, a fragment, `null`, credentials, a malformed port, or
+  multiple comma/space-separated values all reject the request. Previously
+  `https://app.example.com/path` was silently accepted by reduction to its
+  origin; it is now rejected, because a real browser never sends it.
+- `Referer` is a full URL, so paths, queries and fragments are legitimate; only
+  the origin is extracted and compared.
+
+Shared rules: scheme and host lowercased, IPv6 brackets preserved, default ports
+normalized, credentials and unparseable values rejected. Matching remains exact
+string equality after canonicalization — no wildcards, suffix matching or
+relaxed host comparison. `Origin` is preferred when present, `Referer` is used
+only when it is absent, and the both-absent policy is unchanged (permitted, as a
+non-browser client cannot be carrying a victim's cookies).
+
+Both the configured value and every incoming header flow through the same
+`canonical_origin()` primitive, so the two sides cannot drift apart.

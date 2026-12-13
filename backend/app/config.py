@@ -288,6 +288,40 @@ if settings.SENTINEL_TRUST_PROXY_CLIENT_IP and not settings.SENTINEL_REQUIRE_PRO
         "forwarded client IPs are only trustworthy on requests proven to come through the proxy."
     )
 
+# Default ports are implied by the scheme and are never serialized by a browser
+# in an `Origin` header. An operator writing `https://app.example.com:443` means
+# exactly the same origin as `https://app.example.com`, so the explicit default
+# is dropped during canonicalization. Non-default ports are significant and are
+# always preserved.
+DEFAULT_PORTS_BY_SCHEME = {"http": 80, "https": 443}
+
+
+def canonical_origin(
+    scheme: str,
+    hostname: str,
+    port: int | None,
+) -> str:
+    """Build the canonical `scheme://host[:port]` string.
+
+    Single source of truth for both the configured origin and every incoming
+    `Origin`/`Referer` value, so the two can never drift apart.
+
+    Rules:
+      * scheme and hostname are lowercased (both are case-insensitive);
+      * a port equal to the scheme's default is omitted;
+      * a non-default port is appended verbatim;
+      * IPv6 literals are re-wrapped in brackets, since `urlsplit().hostname`
+        strips them and an unbracketed literal is not a valid authority.
+    """
+    scheme = scheme.lower()
+    host = hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and port != DEFAULT_PORTS_BY_SCHEME.get(scheme):
+        host = f"{host}:{port}"
+    return f"{scheme}://{host}"
+
+
 def normalize_frontend_origin(raw_value: str) -> str:
     """Return the canonical bare origin for `SENTINEL_FRONTEND_ORIGIN`.
 
@@ -295,16 +329,16 @@ def normalize_frontend_origin(raw_value: str) -> str:
 
     Browsers serialize `Origin` without a trailing slash, so an operator who sets
     `https://app.example.com/` would otherwise configure a value that can never
-    match and every unsafe cross-origin-less request would be rejected. Rejecting
-    the slash outright would be safe but hostile; normalizing it keeps the
-    comparison exact while accepting the obvious intent.
+    match and every unsafe request would be rejected. Rejecting the slash
+    outright would be safe but hostile; normalizing it keeps the comparison
+    exact while accepting the obvious intent.
 
     Everything else that is not a bare origin is a hard startup error:
     credentials, any path other than "" or "/", query strings, fragments,
-    non-http(s) schemes, and unparseable values. Host and scheme are lowercased
-    because both are case-insensitive and browsers always serialize them that
-    way; the *incoming* Origin is normalized identically before comparison, so
-    this does not loosen the check.
+    non-http(s) schemes, malformed or out-of-range ports, and unparseable
+    values. A port equal to the scheme default is normalized away so that
+    `https://app.example.com:443` and `https://app.example.com` are the same
+    configured origin.
     """
     value = (raw_value or "").strip()
     if not value:
@@ -318,7 +352,7 @@ def normalize_frontend_origin(raw_value: str) -> str:
             "Use a bare http(s) origin, e.g. https://app.example.com"
         ) from error
 
-    if parsed.scheme not in {"http", "https"}:
+    if parsed.scheme.lower() not in DEFAULT_PORTS_BY_SCHEME:
         raise RuntimeError(
             "SENTINEL_FRONTEND_ORIGIN must use the http or https scheme, "
             "e.g. https://app.example.com"
@@ -331,6 +365,10 @@ def normalize_frontend_origin(raw_value: str) -> str:
         raise RuntimeError(
             "SENTINEL_FRONTEND_ORIGIN must include a hostname, e.g. https://app.example.com"
         )
+    if parsed.hostname != parsed.hostname.strip():
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN hostname must not contain whitespace."
+        )
     if parsed.path not in {"", "/"}:
         raise RuntimeError(
             "SENTINEL_FRONTEND_ORIGIN must not contain a path. "
@@ -341,15 +379,14 @@ def normalize_frontend_origin(raw_value: str) -> str:
             "SENTINEL_FRONTEND_ORIGIN must not contain a query string or fragment."
         )
 
-    # `hostname` strips brackets from IPv6 literals; re-add them so the
-    # reconstructed origin is a valid URL authority.
-    host = parsed.hostname
-    if ":" in host:
-        host = f"[{host}]"
-    port = parsed.port
-    if port is not None:
-        host = f"{host}:{port}"
-    return f"{parsed.scheme.lower()}://{host.lower()}"
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise RuntimeError(
+            "SENTINEL_FRONTEND_ORIGIN has a malformed or out-of-range port."
+        ) from error
+
+    return canonical_origin(parsed.scheme, parsed.hostname, port)
 
 
 settings.SENTINEL_FRONTEND_ORIGIN = normalize_frontend_origin(

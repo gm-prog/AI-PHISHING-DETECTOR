@@ -25,7 +25,12 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-from app.config import settings, parse_allowed_origins
+from app.config import (
+    DEFAULT_PORTS_BY_SCHEME,
+    canonical_origin,
+    parse_allowed_origins,
+    settings,
+)
 from app.db import engine, Base, get_db, verify_schema_invariants
 from app.models.domain import User, ScanHistory
 from app.models.schemas import (
@@ -370,45 +375,68 @@ def _origin_permitted(request: Request) -> bool:
 
     origin = request.headers.get("origin")
     if origin is not None:
-        return _canonical_origin(origin) == expected
+        return _canonical_origin_header(origin) == expected
 
     referer = request.headers.get("referer")
     if referer:
-        return _canonical_origin(referer) == expected
+        return _canonical_referer_origin(referer) == expected
 
     return True
 
 
-def _canonical_origin(url: str) -> str:
-    """Reduce a browser-supplied URL to `scheme://host[:port]`, or "" if unusable.
+def _parse_and_canonicalize(url: str, *, require_bare_origin: bool) -> str:
+    """Parse a browser-supplied URL and return its canonical origin.
 
-    Browsers serialize `Origin` with a lowercase scheme and host and no trailing
-    slash, and `Referer` as a full URL. Anything that is not a well-formed
-    http(s) URL with an authority yields "", which never equals a configured
-    origin, so malformed input fails closed.
+    Shared by the Origin and Referer paths so the port, case and IPv6 rules
+    cannot drift apart. The two headers differ only in whether a non-empty path
+    is legitimate:
 
-    This does not loosen the comparison: the configured value is normalized by
-    the same rules at startup (see `config.normalize_frontend_origin`), and the
-    final equality check stays exact.
+      * `Origin` is a *serialized origin*. Per the HTML standard it is
+        `scheme "://" host [":" port]` with no path, query or fragment, and the
+        literal `null` for an opaque origin. A path (including a bare `/`) or a
+        trailing slash therefore means the value is not a real Origin header.
+      * `Referer` is an ordinary URL, so paths, queries and fragments are
+        legitimate; only its origin is extracted.
+
+    Returns "" for anything unusable, which never equals a configured origin, so
+    malformed input fails closed. Default ports are normalized away by
+    `canonical_origin`, matching how the configured origin was canonicalized.
     """
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+
     try:
-        parsed = urlsplit(url.strip())
+        parsed = urlsplit(raw)
     except ValueError:
         return ""
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+
+    if parsed.scheme.lower() not in DEFAULT_PORTS_BY_SCHEME:
         return ""
-    if "@" in parsed.netloc:
+    # Credentials must never be accepted in either header.
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return ""
-    host = parsed.hostname.lower()
-    if ":" in host:
-        host = f"[{host}]"
+    if not parsed.hostname or parsed.hostname != parsed.hostname.strip():
+        return ""
+    if require_bare_origin and (parsed.path or parsed.query or parsed.fragment):
+        return ""
+
     try:
         port = parsed.port
     except ValueError:
         return ""
-    if port is not None:
-        host = f"{host}:{port}"
-    return f"{parsed.scheme.lower()}://{host}"
+
+    return canonical_origin(parsed.scheme, parsed.hostname, port)
+
+
+def _canonical_origin_header(value: str) -> str:
+    """Canonicalize a serialized `Origin` header; "" when malformed."""
+    return _parse_and_canonicalize(value, require_bare_origin=True)
+
+
+def _canonical_referer_origin(value: str) -> str:
+    """Extract the canonical origin of a `Referer` URL; "" when malformed."""
+    return _parse_and_canonicalize(value, require_bare_origin=False)
 
 
 def secret_safe_equal(left: str, right: str) -> bool:
