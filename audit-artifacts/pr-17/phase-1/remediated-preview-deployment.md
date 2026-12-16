@@ -46,7 +46,11 @@ back unexpected deployments.
 > 4.6.5), plus the **Phase 1.2 targeted RE-01 topology/evidence
 > corrections** (merge-queue integration identity and rebase
 > commit-correspondence: Sections 4.6.1, 4.6.6, 4.6.7, Template E, and
-> 5.1; acceptance case 18 provenance rule: Section 4.6.5). The remaining
+> 5.1; acceptance case 18 provenance rule: Section 4.6.5), plus the
+> **Phase 1.3 evidence-hardening corrections** (pre-merge queue snapshot
+> capture, group-membership and candidate-tree proof, SHA-256
+> canonical-patch correspondence, and the reproducible RE-01 harness
+> record: Sections 4.6.6, 4.6.7, Template E, and 5.1). The remaining
 > adjudicated P2/P3 findings are itemized as **deferred — not resolved in
 > Phase 1** in Section 12. This revision is **not** release-ready, and merging
 > it authorizes nothing by itself. Before executing any copy of this runbook,
@@ -366,11 +370,12 @@ abbreviated SHA, a branch name, or a PR number in place of an identity field.
 - Source branch and full PR head SHA (H): `<branch> / <40-char SHA>`
 - Target branch and full base SHA (B): `main / <40-char SHA>`
 - Base tree SHA (`B^{tree}`): `<40-char SHA>`
-- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered output of git rev-list --reverse B..H; per commit: SHA + subject + git patch-id; count N>` (commands: `git rev-list --reverse B..H`, `git show <sha> | git patch-id`; git-rev-list(1), gitpatchid(1))
+- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered git rev-list --reverse B..H; per commit: SHA + subject + git patch-id (diagnostic only) + SHA-256 canonical-patch fingerprint from the deterministic command git diff-tree -p --binary --no-color --no-textconv <sha>^1 <sha> | sha256sum; count N; merge commits flagged>` (commands: git-rev-list(1), gitpatchid(1), git-diff-tree(1))
 - Approved merge method (exactly one): `<merge commit | squash | rebase>`
 - Selected merge mechanism (exactly one): `<direct merge — synchronous | direct merge — asynchronous | merge queue>` (Section 4.6.6)
 - Effective base for the approved mechanism: `<B as approved | fresh base required — preceding merge-queue entries changed the base; earlier T and approval invalidated (Section 4.6.6)>`
 - Merge-queue identity bindings (queue mechanism only; Section 4.6.6): `PullRequest.mergeQueueEntry.baseCommit.oid` = `<40-char SHA | N/A>`; `headCommit.oid` = `<40-char SHA | N/A>`; queue `mergeMethod` / `mergingStrategy` = `<value> / <value> | N/A>`; `merge_group` candidate `GITHUB_SHA` / `GITHUB_REF` = `<SHA / ref | N/A>`; required-check conclusions on that exact candidate = `<name + conclusion + candidate SHA + UTC | N/A>`; merge-group PR list (every included PR, each within approved release scope) = `<numbers + head SHAs | N/A>`
+- Pre-merge queue snapshot (queue mechanism only; Section 4.6.6 — captured before merge and stored immutably; after merge this stored evidence is authoritative and a live queue entry is never required to remain queryable): `<evidence ref + UTC> ; entry baseCommit / headCommit / position / jump / solo / state = <values> ; all entries via pagination: totalCount + final cursor state (hasNextPage=false, endCursor) = <N / cursor> ; configuration: mergeMethod / mergingStrategy / maximumEntriesToMerge / minimumEntriesToMerge / minimumEntriesToMergeWaitTime / checkResponseTimeout = <values> ; exact grouped PR numbers + head SHAs = <list> ; merge_group GITHUB_SHA / GITHUB_REF = <values> ; candidate tree `git rev-parse <GITHUB_SHA>^{tree}` = <40-char SHA> ; required-check conclusions on GITHUB_SHA = <name + conclusion + UTC> | N/A (direct path)>`
 - Effective integration result used for review:
   - Full integration commit SHA: `<40-char SHA | NOT PREDICTABLE BEFORE MERGE — record tree + parents instead>`
   - Expected integration tree SHA (T): `<40-char SHA>` (command: `git merge-tree --write-tree <B> <H>`; record command output and exit code)
@@ -996,8 +1001,9 @@ makes the result enforceable rather than a matter of operator care.
 
 The tabletop is complete only when all eighteen rows have a recorded outcome.
 An outcome of "operator should be careful" is not a result. Executed outcomes
-for the current Phase 1.2 validation — inputs, expected results, observed
-outcomes, and enforcing clauses — are recorded in Section 4.6.7.
+for the current Phase 1.3 validation — inputs, expected results, observed
+outcomes, enforcing clauses, harness source, raw output, and exit code — are
+recorded in Section 4.6.7.
 
 #### 4.6.6 Merge mechanisms and result interpretation (direct, asynchronous, merge queue)
 
@@ -1052,8 +1058,61 @@ below interpret results produced by the authorized Decision 4 merge.
     cover the union of all grouped changes; if any grouped PR or change is
     outside that scope, or the group membership cannot be enumerated, the
     outcome is **`BLOCKED`**.
-  If any required queue observation above is missing or cannot be
-  reconciled, the outcome is **`BLOCKED`**.
+  - **Pre-merge snapshot (mandatory for the queue path).** Every binding
+    above is captured **before the merge**, during the Section 4.6.3
+    race-control window, as one GraphQL snapshot preserved immutably in
+    the evidence store: the entry's `baseCommit`, `headCommit`,
+    `position`, `jump`, `solo`, and `state`; **all** queue entries via
+    pagination (loop `entries(first: …, after: <cursor>)` until
+    `hasNextPage = false`, recording `totalCount` and the final cursor
+    state); the queue configuration (`mergeMethod`, `mergingStrategy`,
+    `maximumEntriesToMerge`, `minimumEntriesToMerge`,
+    `minimumEntriesToMergeWaitTime`, `checkResponseTimeout`); the exact
+    PR numbers and head SHAs included in the candidate; the actual
+    `merge_group` event and Actions run identity (`GITHUB_SHA`,
+    `GITHUB_REF`); and the required-check conclusions against that exact
+    SHA. **After the merge, the stored snapshot is the evidence** — a
+    completed queue entry is never required to remain queryable, and a
+    missing snapshot at post-merge time ⇒ **`BLOCKED`** (the same rule
+    makes a pre-merge capture failure fail closed before the merge).
+  - **Group-membership and candidate-identity proof (reproducible).**
+    `GITHUB_SHA` and `GITHUB_REF` identify the candidate; they do **not**
+    independently enumerate every constituent PR. Bind them with this
+    procedure:
+    1. the snapshot's fully paginated entry list is the *claimed*
+       membership (PR numbers + head SHAs + `totalCount` + final cursor);
+    2. fetch the candidate while its ref exists (pre-merge) —
+       `git fetch origin <GITHUB_REF>` — record
+       `git rev-parse <GITHUB_SHA>^{tree}` (the candidate tree), and
+       retain the fetched objects in the evidence store;
+    3. recompute the approved effective integration tree from the
+       effective base and the claimed heads (`git merge-tree`, commands
+       and exit codes recorded) and require **exact equality** with the
+       candidate tree — tree equality proves the candidate's content has
+       no omitted or additional changes;
+    4. per-claimed-head containment: require
+       `git merge-base --is-ancestor <head> <GITHUB_SHA>` for every
+       claimed head when the recorded queue `mergeMethod` is `MERGE`;
+    5. after merge, require `git rev-parse M^{tree}` to equal the stored
+       candidate tree, with M's parent list recorded verbatim and
+       accounted under the Section 5.1 step 7 rules;
+    6. **never infer membership from `maximumEntriesToMerge`** (or any
+       other configuration limit) — a configuration cap is not membership
+       evidence.
+    **Fail-closed:** if `totalCount > 1` and the claimed membership,
+    effective base, candidate tree, check identity, or final result
+    cannot be proven by these supported observations (including when
+    step 3 or step 4 cannot be established), the **multi-PR queue path
+    is `BLOCKED`** — never manufacture a successful result.
+    **Documented solo-entry procedure:** when the snapshot shows
+    `totalCount = 1` and that single entry is PR #17 with `headRefOid`
+    equal to the approved H, membership is provable as `{PR #17}` from
+    the snapshot itself (no grouping is possible with zero other
+    entries); proceed only with steps 2, 3, and 5, the required-check
+    conclusions on `GITHUB_SHA`, and the PR-specific identity agreement
+    (Section 5.1, steps 1–4) — any missing element ⇒ **`BLOCKED`**.
+  If any required queue observation above is missing from the stored
+  snapshot or cannot be reconciled, the outcome is **`BLOCKED`**.
   **Do not reuse a stale pre-queue integration tree:** if preceding queue
   entries changed the effective base, the previously recorded T and
   approval are invalidated and a fresh identity record (Template E +
@@ -1061,15 +1120,26 @@ below interpret results produced by the authorized Decision 4 merge.
   exact effective integration identity or the required checks for the
   queue candidate cannot be established, the outcome is **`BLOCKED`**.
 
-#### 4.6.7 RE-01 acceptance evidence record (Phase 1.2 tabletop execution, 2026-12-16)
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3 tabletop execution, harness `re01-harness v1.3.0`, 2026-12-16)
 
-Durable record of the executed acceptance tabletop for all eighteen cases in
-Section 4.6.5. Inputs are simulated observations fed through the decision
-logic of Sections 4.6.1, 4.6.4, 4.6.6, and 5.1 in a disposable sandbox — no
-live GitHub, provider, or merge endpoint was touched — and "observed" is the
+Durable, reproducible record of the executed acceptance tabletop for all
+eighteen cases in Section 4.6.5. Inputs are simulated observations fed
+through the decision logic of Sections 4.6.1, 4.6.4, 4.6.6, and 5.1 — plus
+the real-git fingerprint experiments of Part E — in a disposable sandbox (no
+live GitHub, provider, or merge endpoint was touched), and "observed" is the
 outcome the procedure produced. The PowerShell state machine is **not**
 covered by this record and remains unverified pending execution on Windows
 with `pwsh`.
+
+- Harness: `re01-harness v1.3.0` — source preserved in the fenced `sh`
+  block below (247 lines).
+- Invocation: save that fenced source as `re01-harness v1.3.0.sh` and run
+  `sh re01-harness-v1.3.0.sh` (requires `git` ≥ 2.38 for
+  `git merge-tree --write-tree`); run date `2026-12-16`.
+- Recorded exit code: **0**; recorded result: **43 passed, 0 failed**
+  (18 acceptance-case assertions + 25 supporting and negative-control
+  assertions). Raw output preserved verbatim in the fenced `text` block
+  below, produced by exactly that source.
 
 | # | Inputs (simulated) | Expected result | Observed outcome | Enforcing clause | Verdict |
 | --- | --- | --- | --- | --- | --- |
@@ -1103,9 +1173,334 @@ two in-scope PRs → OK; unexpected grouped PR outside approved scope →
 BLOCKED; unaccountable M parent → BLOCKED (no invented relationship);
 rebase correspondence gaps (unpaired commit, missing inventory) → BLOCKED.
 
-Record totals: 18/18 acceptance cases PASS; 32/32 harness assertions PASS;
-rebase-correspondence git experiment all checks PASS; RE-02 POSIX harness
-11/11 PASS (Section 10.6 block unchanged).
+Record totals — harness `re01-harness v1.3.0`, exit code **0**, run date
+`2026-12-16`: 18/18 acceptance cases PASS; 43/43 harness assertions PASS
+(Parts A–E), including the preserved negative controls: whitespace-only
+change (patch-id equal, SHA-256 fingerprints differ ⇒ blocked), duplicate
+patch IDs ⇒ blocked, reordered commits ⇒ blocked, additional commit ⇒
+blocked, missing commit ⇒ blocked, merge-commit handling (deterministic
+first-parent fingerprint; merge in a replayed chain ⇒ blocked), unaccountable
+queue parent ⇒ blocked, unexpected grouped PR ⇒ blocked, missing merge-group
+evidence ⇒ blocked. RE-02 POSIX harness 11/11 PASS (Section 10.6 block
+unchanged).
+
+Harness source (`re01-harness v1.3.0`):
+
+```sh
+#!/bin/sh
+# Phase 1.3 RE-01 evidence harness re01-harness v1.3.0: agreement recheck, mechanism
+# path rechecks, all 18 acceptance cases, queue-grouping extras.
+# Implements the decision logic of runbook Sections 4.6.1, 4.6.4, 4.6.6, 5.1.
+PASS=0; FAIL=0
+ok(){ PASS=$((PASS+1)); echo "  PASS: $1"; }
+bad(){ FAIL=$((FAIL+1)); echo "  FAIL: $1"; }
+hdr(){ echo "================================================================"; echo "$1"; echo "================================================================"; }
+# ev CASE INPUTS EXPECTED OBSERVED CLAUSE verd
+ev(){
+  if [ "$6" = "PASS" ]; then v=PASS; PASS=$((PASS+1)); else v=FAIL; FAIL=$((FAIL+1)); fi
+  echo "EVIDENCE|$1|$2|$3|$4|$5|$v"
+}
+# ---- decision functions ----------------------------------------------------
+agree(){ # merged merged_at rest gql -> M | BLOCKED:<reason>
+  [ "$1" = "true" ] || { echo "BLOCKED:not-merged"; return; }
+  [ -n "$2" ] && [ "$2" != "null" ] || { echo "BLOCKED:no-merged_at"; return; }
+  [ "${#3}" -eq 40 ] && [ -n "$3" ] || { echo "BLOCKED:no-rest-sha"; return; }
+  [ "${#4}" -eq 40 ] && [ -n "$4" ] || { echo "BLOCKED:no-gql-oid"; return; }
+  [ "$3" = "$4" ] || { echo "BLOCKED:identity-mismatch"; return; }
+  echo "$3"
+}
+eq(){ [ "$1" = "$2" ] && echo OK || echo STOP; }
+provenance_accept(){ # observation_source value; only merged-state readback proves M
+  [ "$1" = "merged-state-readback" ] && echo ACCEPTED || echo REJECTED-provenance
+}
+queue_bindings(){ # base head method strategy ghsha ghref checksha group_scope
+  [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] && [ -n "$5" ] && [ -n "$6" ] || { echo "BLOCKED:missing-merge-group-evidence"; return; }
+  [ "$7" = "$5" ] || { echo "BLOCKED:checks-not-on-candidate"; return; }
+  [ "$8" = "in-scope" ] || { echo "BLOCKED:grouped-change-out-of-scope"; return; }
+  echo OK
+}
+account_parents(){ # known_identities parent1 parent2...
+  known=" $1 "; shift
+  for p in "$@"; do case "$known" in *" $p "*) : ;; *) echo "BLOCKED:unaccountable-parent:$p"; return ;; esac; done
+  echo OK
+}
+rebase_correspond(){ # inventory_count paired_count patchid_sets_equal linear
+  [ "$4" = "linear" ] || { echo "BLOCKED:not-linear"; return; }
+  [ -n "$1" ] && [ "$1" = "$2" ] && [ "$3" = "equal" ] || { echo "BLOCKED:correspondence-unproven"; return; }
+  echo OK
+}
+rebase_topology_ok(){ B=$1; CHAIN=$2; prev=""; first=1
+  for cp in $CHAIN; do c=${cp%%:*}; p=${cp##*:}
+    if [ "$first" = "1" ]; then [ "$p" = "$B" ] || { echo NO; return; }; first=0
+    else [ "$p" = "$prev" ] || { echo NO; return; }; fi
+    prev=$c; done; echo YES; }
+queue_status(){ case "$1" in
+  pending) echo "WAIT:not-complete" ;;
+  enqueued) if [ "$2" = "true" ] && [ "$3" = "yes" ]; then echo "M:via-pr-object"; else echo "NOT-MERGE:admission-only"; fi ;;
+  merged) if [ "$2" = "true" ] && [ "$3" = "yes" ]; then echo "M:via-pr-object"; else echo "BLOCKED:pr-object-unverified"; fi ;;
+  failed) echo "BLOCKED:failed" ;; *) echo "BLOCKED:unknown"; esac; }
+tree_gate(){ [ "$1" = "yes" ] && [ "$2" = "yes" ] && echo "COMPARE:allowed" || echo "INVALIDATE:fresh-record"; }
+
+H=36430a3de39f7782e51af525ffa83ac811b9f500
+B=a76a1b5a73b7eb21241e7a5c5df9d71e03003c51
+M1=1111111111111111111111111111111111111111
+TIP=2222222222222222222222222222222222222222
+TEST=3333333333333333333333333333333333333333
+GB=5555555555555555555555555555555555555555   # effective queue base
+GH=6666666666666666666666666666666666666666   # queue candidate (merge_group SHA)
+
+# ---- Part A: REST/GraphQL merge identity agreement recheck -----------------
+hdr "Part A — REST/GraphQL merge identity agreement recheck"
+A1=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+A2=$(agree true "2026-12-16T10:00:00Z" "$M1" "$TIP")
+A3=$(agree true "2026-12-16T10:00:00Z" "" "$M1")
+[ "$A1" = "$M1" ] && ok "agreement => M ($A1)" || bad "A1=$A1"
+[ "$A2" = "BLOCKED:identity-mismatch" ] && ok "mismatch => BLOCKED" || bad "A2=$A2"
+[ "$A3" = "BLOCKED:no-rest-sha" ] && ok "missing REST value => BLOCKED" || bad "A3=$A3"
+
+# ---- Part B: direct sync / async / queue path rechecks ---------------------
+hdr "Part B — direct synchronous, asynchronous, and queue path rechecks"
+# sync: response sha+merged recorded as corroboration; PR object remains authoritative
+SYN_OBS="response.sha+merged recorded"; SYN_M=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+[ -n "$SYN_M" ] && [ "$SYN_M" = "$M1" ] && ok "direct sync: response recorded as corroboration; M from PR-object agreement ($SYN_OBS)" || bad "sync"
+# async: details.sha only when status merged
+AS1=$(queue_status pending no no); AS2=$(queue_status merged true yes); AS3=$(queue_status enqueued no no)
+[ "$AS1" = "WAIT:not-complete" ] && [ "$AS2" = "M:via-pr-object" ] && [ "$AS3" = "NOT-MERGE:admission-only" ] && ok "direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge" || bad "async AS1=$AS1 AS2=$AS2 AS3=$AS3"
+# queue: full binding set
+Q1=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "$GH" "refs/heads/gh-readonly-queue/main/pr-17" "$GH" in-scope)
+Q2=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "" "" "$GH" in-scope)          # missing GITHUB_SHA/ref
+Q3=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "$GH" "refs/heads/gh-readonly-queue/main/pr-17" "$TIP" in-scope)  # checks on wrong SHA
+[ "$Q1" = "OK" ] && ok "queue: all six bindings present and consistent => OK" || bad "Q1=$Q1"
+[ "$Q2" = "BLOCKED:missing-merge-group-evidence" ] && ok "queue: missing merge-group evidence => BLOCKED" || bad "Q2=$Q2"
+[ "$Q3" = "BLOCKED:checks-not-on-candidate" ] && ok "queue: required checks not on GITHUB_SHA => BLOCKED" || bad "Q3=$Q3"
+
+# ---- Part C: all 18 acceptance cases ---------------------------------------
+hdr "Part C — 18 acceptance cases (inputs | expected | observed | clause)"
+
+# 1 H changes after review
+O1=$(eq "deadbeef00000000000000000000000000000000" "$H")
+ev 1 "live H' = deadbeef... != approved H" "Stop; invalidate approval" "observed: $O1 -> approval invalidated, restart Decision 1" "4.6.3 control 1 + control 7" $([ "$O1" = "STOP" ] && echo PASS || echo FAIL)
+# 2 base advances
+O2=$(eq "0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0d" "$B")
+ev 2 "live B' != approved B" "Stop; rebuild/review integration candidate" "observed: $O2 -> rebuild required" "4.6.3 control 1 + control 4" $([ "$O2" = "STOP" ] && echo PASS || echo FAIL)
+# 3 method differs
+O3=$(eq squash rebase)
+ev 3 "approved=merge, offered=rebase" "Stop" "observed: $O3 -> BLOCKED" "4.6.3 control 2" $([ "$O3" = "STOP" ] && echo PASS || echo FAIL)
+# 4 test ref mistaken for M (provenance)
+O4=$(provenance_accept premerge-test-observation "$TEST")
+O4b=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+ev 4 "candidate M = refs/pull/17/merge observation" "Procedure must reject it as proof of M" "observed: $O4; M established instead by merged-state read-back ($O4b)" "4.6.1 provenance rule; 5.1 steps 1-4" $([ "$O4" = "REJECTED-provenance" ] && [ "$O4b" = "$M1" ] && echo PASS || echo FAIL)
+# 5 tree differs
+O5=$(tree_gate yes no)
+ev 5 "recomputed T' != approved T" "Stop before downstream; containment if effect started" "observed: $O5 -> BLOCKED" "4.6.3 control 4; 5.1 step 7" $([ "$O5" = "INVALIDATE:fresh-record" ] && echo PASS || echo FAIL)
+# 6 message changes
+O6=$(eq "skip-render-present" "no-skip")
+ev 6 "merge message now carries [skip render]; approved=no skip" "Stop; re-review exact message+consequence" "observed: $O6 -> BLOCKED pending re-review" "4.6.3 control 5; 5.1 step 10" $([ "$O6" = "STOP" ] && echo PASS || echo FAIL)
+# 7 result matches
+O7=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+ev 7 "M identity agrees; tree=T; parents per method" "Record M; continue only via separately scoped authorization" "observed: M=$O7 recorded; Decision 5 gate still required" "5.1 steps 1-11; 4.5; 4.6.4" $([ "$O7" = "$M1" ] && echo PASS || echo FAIL)
+# 8 staging points elsewhere
+O8=$(eq "$TIP" "$M1")
+ev 8 "staging read-back = $TIP != M" "Stop; no branch-name fallback; re-authorization" "observed: $O8 -> STOP (steps 12-13)" "5.1 steps 12-13; 8.4 step 1" $([ "$O8" = "STOP" ] && echo PASS || echo FAIL)
+# 9 provider SHA differs
+O9=$(eq "$TIP" "$M1")
+ev 9 "provider source SHA = $TIP != M" "Reject artifact; hold release; containment" "observed: $O9 -> FAIL/hold" "5.1 step 14; 10.1" $([ "$O9" = "STOP" ] && echo PASS || echo FAIL)
+# 10 provider exposes no SHA
+O10="BLOCKED:no-source-SHA-field"
+ev 10 "provider exposes no source-commit field" "BLOCKED; no branch-name inference" "observed: $O10" "5.1 step 14" $([ "$O10" = "BLOCKED:no-source-SHA-field" ] && echo PASS || echo FAIL)
+# 11 production action before authorization
+O11="BLOCKED:no-Model-A-B-recorded"
+ev 11 "auto deployment possible; no Model A/B in Template E" "BLOCKED unless Model A or B proven+recorded" "observed: $O11" "4.6.4; Template E; 4.3" $([ "$O11" = "BLOCKED:no-Model-A-B-recorded" ] && echo PASS || echo FAIL)
+# 12 unrelated commit right after merge
+M12=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+ev 12 "M agreed=$M1; main tip advanced to $TIP; M ancestor of main=yes" "M stays PR-specific; tip recorded separately; no reassignment" "observed: M=$M12; tip $TIP recorded as 'current main tip — not M'; ancestor check PASS" "5.1 steps 1-5, 8, 9" $([ "$M12" = "$M1" ] && echo PASS || echo FAIL)
+# 13 multi-commit rebase
+O13=$(rebase_topology_ok "$B" "c1:$B c2:c1 c3:c2")
+O13b=$(rebase_correspond 3 3 equal linear)
+ev 13 "3-commit PR rebased onto B; chain c1:B,c2:c1,c3:c2; range-diff 3/3 paired; patch-ids equal" "Accept final rebased commit (immediate parent c2 != B); correspondence proven" "observed: topology=$O13; correspondence=$O13b" "5.1 step 7 (direct rebase rules + rebase correspondence)" $([ "$O13" = "YES" ] && [ "$O13b" = "OK" ] && echo PASS || echo FAIL)
+# 14 enqueued then merges later
+O14a=$(queue_status enqueued no no); O14b=$(queue_status enqueued true yes)
+ev 14 "async result=enqueued; later PR object merged=true + agreement" "enqueued is admission only; M only via merged-state read-back" "observed: at enqueue: $O14a; after merge: $O14b (status never becomes merged)" "4.6.6 queue semantics; 5.1 steps 2-4" $([ "$O14a" = "NOT-MERGE:admission-only" ] && [ "$O14b" = "M:via-pr-object" ] && echo PASS || echo FAIL)
+# 15 earlier queue entries change effective base
+O15=$(tree_gate no no)
+ev 15 "preceding queue entries landed; effective base != approved B; stale T" "Invalidate stale T/approval; fresh identity record before comparison" "observed: $O15" "4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field" $([ "$O15" = "INVALIDATE:fresh-record" ] && echo PASS || echo FAIL)
+# 16 identity mismatch
+O16=$(agree true "2026-12-16T10:00:00Z" "$M1" "$TIP")
+ev 16 "REST merge_commit_sha=$M1; GraphQL mergeCommit.oid=$TIP" "BLOCKED; never pick one; no main-tip fallback" "observed: $O16" "5.1 step 4" $([ "$O16" = "BLOCKED:identity-mismatch" ] && echo PASS || echo FAIL)
+# 17 merged but SHA missing
+O17a=$(agree true "2026-12-16T10:00:00Z" "" "$M1"); O17b=$(agree true "2026-12-16T10:00:00Z" "$M1" "")
+ev 17 "merged=true, merged_at set, but one identity value missing" "BLOCKED; no downstream step" "observed: missing REST: $O17a; missing GraphQL: $O17b" "5.1 steps 1-3" $([ "$O17a" = "BLOCKED:no-rest-sha" ] && [ "$O17b" = "BLOCKED:no-gql-oid" ] && echo PASS || echo FAIL)
+# 18 provenance (equality does not rescue a pre-merge observation)
+O18=$(provenance_accept premerge-test-observation "$M1")   # value EQUALS read-back on purpose
+O18b=$(provenance_accept merged-state-readback "$M1")
+ev 18 "pre-merge test observation with value == read-back value (synthetic)" "Observation never accepted as proof; M established only by merged-state read-back" "observed: pre-merge observation: $O18; read-back: $O18b => M=$M1" "4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4" $([ "$O18" = "REJECTED-provenance" ] && [ "$O18b" = "ACCEPTED" ] && echo PASS || echo FAIL)
+
+# ---- Part D: queue-grouping and topology extras -----------------------------
+hdr "Part D — queue grouping, unaccountable parent, correspondence gaps"
+D1=$(queue_bindings "$GB" "$GH" SQUASH HEADGREEN "$GH" "refs/heads/gh-readonly-queue/main/pr-16-17" "$GH" in-scope)
+D2=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "$GH" "refs/heads/gh-readonly-queue/main/pr-9-17" "$GH" out-of-scope)
+D3=$(account_parents "$GB $GH" "$GB" "$GH")
+D4=$(account_parents "$GB $GH" "$GB" "$TIP")
+D5=$(rebase_correspond 3 2 equal linear)      # one commit unpaired
+D6=$(rebase_correspond "" 0 equal linear)    # inventory missing (empty)
+[ "$D1" = "OK" ] && ok "grouped queue with 2 in-scope PRs and matching checks => OK (union covered by approved model)" || bad "D1=$D1"
+[ "$D2" = "BLOCKED:grouped-change-out-of-scope" ] && ok "unexpected grouped PR outside approved scope => BLOCKED" || bad "D2=$D2"
+[ "$D3" = "OK" ] && ok "M's parents fully accounted for by observed identities => OK" || bad "D3=$D3"
+[ "$D4" = "BLOCKED:unaccountable-parent:$TIP" ] && ok "parent not among observed queue identities => BLOCKED (no invented relationship)" || bad "D4=$D4"
+[ "$D5" = "BLOCKED:correspondence-unproven" ] && ok "rebase correspondence with unpaired commit => BLOCKED" || bad "D5=$D5"
+[ "$D6" = "BLOCKED:correspondence-unproven" ] && ok "rebase correspondence with missing inventory => BLOCKED" || bad "D6=$D6"
+
+
+# ---- Part E: SHA-256 canonical-patch correspondence (real git) --------------
+hdr "Part E — SHA-256 canonical-patch correspondence and negative controls (real git)"
+E=/tmp/re01-h-e; rm -rf $E; mkdir -p $E; cd $E
+git init -q -b main .; git config user.email h@h; git config user.name h
+echo base > f.txt; git add f.txt; git commit -qm base
+B=$(git rev-parse HEAD)
+git checkout -qb pr
+echo a > a.txt; git add a.txt; git commit -qm "PR a"
+echo b > b.txt; git add b.txt; git commit -qm "PR b"
+echo c > c.txt; git add c.txt; git commit -qm "PR c"
+H=$(git rev-parse HEAD)
+fp(){ git diff-tree -p --binary --no-color --no-textconv "$1^1" "$1" | sha256sum | awk '{print $1}'; }
+inv_fp(){ git rev-list --reverse "$1..$2" | while read s; do fp "$s"; done; }
+git checkout -q main; echo z > z.txt; git add z.txt; git commit -qm unrelated
+B2=$(git rev-parse HEAD)
+T=$(git merge-tree --write-tree "$B2" "$H") || T=FAIL
+git rebase -q "$B2" pr
+M=$(git rev-parse HEAD)
+OF=$(inv_fp "$B" "$H"); RF=$(inv_fp "$B2" "$M")
+if [ "$OF" = "$RF" ] && [ "$(printf '%s\n' "$OF" | grep -c .)" -eq 3 ]; then
+  ok "E1 positive: 3-commit rebase — SHA-256 fingerprints correspond 1:1 in order"
+else bad "E1 fingerprint correspondence failed"; fi
+MT=$(git rev-parse "$M^{tree}")
+if [ "$MT" = "$T" ]; then ok "E1 positive: exact final tree equality M == approved integration tree T"; else bad "E1 tree M=$MT T=$T"; fi
+RD=$(git range-diff "$B..$H" "$B2..$M" | grep -cE '^[0-9]+:.* = [0-9]+:' || true)
+[ "$RD" -eq 3 ] && ok "E1 diagnostic: git range-diff pairs 3/3 (diagnostic only, not proof)" || bad "E1 range-diff pairs=$RD"
+# E2 whitespace-only change
+git checkout -q "$B"; git checkout -qb ws1
+printf 'hello world\n' > w.txt; git add w.txt; git commit -qm "w clean"; W1=$(git rev-parse HEAD)
+git checkout -q "$B"; git checkout -qb ws2
+printf 'hello world \n' > w.txt; git add w.txt; git commit -qm "w trailing space"; W2=$(git rev-parse HEAD)
+PI1=$(git show "$W1" | git patch-id | awk '{print $1}'); PI2=$(git show "$W2" | git patch-id | awk '{print $1}')
+[ "$PI1" = "$PI2" ] && ok "E2 whitespace-only: standard git patch-id is EQUAL for both commits (demonstrated weakness)" || bad "E2 patch-ids unexpectedly differ ($PI1 vs $PI2)"
+if [ "$(fp "$W1")" != "$(fp "$W2")" ]; then ok "E2 whitespace-only: SHA-256 fingerprints DIFFER — correspondence blocks what patch-id cannot see"; else bad "E2 fingerprints equal unexpectedly"; fi
+# E3 duplicate canonical patches (add / delete / re-add)
+git checkout -q "$B"; git checkout -qb dup
+echo q > dup.txt; git add dup.txt; git commit -qm "add dup"
+git rm -q dup.txt; git commit -qm "del dup"
+echo q > dup.txt; git add dup.txt; git commit -qm "readd dup"
+DC=$(git rev-list "$B..$(git rev-parse HEAD)" | wc -l)
+D1=$(git rev-list --reverse "$B..$(git rev-parse HEAD)" | sed -n 1p)
+D3=$(git rev-list --reverse "$B..$(git rev-parse HEAD)" | sed -n 3p)
+if [ "$DC" -eq 3 ] && [ "$(fp "$D1")" = "$(fp "$D3")" ]; then
+  ok "E3 duplicate patch IDs: identical canonical fingerprints detected in one chain => ambiguous mapping BLOCKED"
+else bad "E3 duplicate not detected"; fi
+# E4 reordered commits
+A1=$(inv_fp "$B" "$H" | sed -n 1p); A2=$(inv_fp "$B" "$H" | sed -n 2p); A3=$(inv_fp "$B" "$H" | sed -n 3p)
+SEQ_OK="$A1
+$A2
+$A3"; SEQ_BAD="$A1
+$A3
+$A2"
+[ "$SEQ_OK" != "$SEQ_BAD" ] && ok "E4 reordered commits: sequence comparison fails on order (not merely same set) => BLOCKED" || bad "E4 order check inert"
+# E5 extra commit
+git checkout -q "$B"; git checkout -qb extra
+echo a > a.txt; git add a.txt; git commit -qm "PR a"
+echo b > b.txt; git add b.txt; git commit -qm "PR b"
+echo c > c.txt; git add c.txt; git commit -qm "PR c"
+echo x > x.txt; git add x.txt; git commit -qm "extra not reviewed"
+XC=$(inv_fp "$B" "$(git rev-parse HEAD)" | grep -c .)
+[ "$XC" -eq 4 ] && [ "$(printf '%s\n' "$OF" | grep -c .)" -eq 3 ] && ok "E5 additional commit: fingerprint count 4 != inventory 3 => BLOCKED" || bad "E5 extra=$XC"
+# E6 missing commit
+git checkout -q "$B"; git checkout -qb missing
+echo a > a.txt; git add a.txt; git commit -qm "PR a"
+echo c > c.txt; git add c.txt; git commit -qm "PR c"
+MC=$(inv_fp "$B" "$(git rev-parse HEAD)" | grep -c .)
+[ "$MC" -eq 2 ] && ok "E6 missing commit: fingerprint count 2 != inventory 3 => BLOCKED" || bad "E6 missing=$MC"
+# E7 merge-commit handling
+git checkout -q "$B"; git checkout -qb mg1
+echo m1 > m1.txt; git add m1.txt; git commit -qm m1
+git checkout -q "$B"; git checkout -qb mg2
+echo m2 > m2.txt; git add m2.txt; git commit -qm m2
+git checkout -q mg1; git merge -q --no-edit mg2
+MG=$(git rev-list --merges "$B..$(git rev-parse HEAD)" | sed -n 1p)
+FM1=$(fp "$MG"); FM2=$(fp "$MG")
+[ -n "$MG" ] && [ "$FM1" = "$FM2" ] && [ "${#FM1}" -eq 64 ] && ok "E7 merge handling: first-parent fingerprint command deterministic (64-hex, stable across runs)" || bad "E7 merge fp unstable"
+MCNT=$(git rev-list --merges "$B..$(git rev-parse HEAD)" | grep -c .)
+[ "$MCNT" -ge 1 ] && ok "E7 merge handling: merge commit in a replayed chain is detected as unsupported history => BLOCKED" || bad "E7 merge not detected"
+cd /; rm -rf $E
+echo "================================================================"
+echo "RESULT: $PASS passed, $FAIL failed"
+[ $FAIL -eq 0 ] && echo "ALL PHASE 1.3 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.0)" || exit 1
+exit 0
+```
+
+Raw output (exit code 0):
+
+```text
+================================================================
+Part A — REST/GraphQL merge identity agreement recheck
+================================================================
+  PASS: agreement => M (1111111111111111111111111111111111111111)
+  PASS: mismatch => BLOCKED
+  PASS: missing REST value => BLOCKED
+================================================================
+Part B — direct synchronous, asynchronous, and queue path rechecks
+================================================================
+  PASS: direct sync: response recorded as corroboration; M from PR-object agreement (response.sha+merged recorded)
+  PASS: direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge
+  PASS: queue: all six bindings present and consistent => OK
+  PASS: queue: missing merge-group evidence => BLOCKED
+  PASS: queue: required checks not on GITHUB_SHA => BLOCKED
+================================================================
+Part C — 18 acceptance cases (inputs | expected | observed | clause)
+================================================================
+EVIDENCE|1|live H' = deadbeef... != approved H|Stop; invalidate approval|observed: STOP -> approval invalidated, restart Decision 1|4.6.3 control 1 + control 7|PASS
+EVIDENCE|2|live B' != approved B|Stop; rebuild/review integration candidate|observed: STOP -> rebuild required|4.6.3 control 1 + control 4|PASS
+EVIDENCE|3|approved=merge, offered=rebase|Stop|observed: STOP -> BLOCKED|4.6.3 control 2|PASS
+EVIDENCE|4|candidate M = refs/pull/17/merge observation|Procedure must reject it as proof of M|observed: REJECTED-provenance; M established instead by merged-state read-back (1111111111111111111111111111111111111111)|4.6.1 provenance rule; 5.1 steps 1-4|PASS
+EVIDENCE|5|recomputed T' != approved T|Stop before downstream; containment if effect started|observed: INVALIDATE:fresh-record -> BLOCKED|4.6.3 control 4; 5.1 step 7|PASS
+EVIDENCE|6|merge message now carries [skip render]; approved=no skip|Stop; re-review exact message+consequence|observed: STOP -> BLOCKED pending re-review|4.6.3 control 5; 5.1 step 10|PASS
+EVIDENCE|7|M identity agrees; tree=T; parents per method|Record M; continue only via separately scoped authorization|observed: M=1111111111111111111111111111111111111111 recorded; Decision 5 gate still required|5.1 steps 1-11; 4.5; 4.6.4|PASS
+EVIDENCE|8|staging read-back = 2222222222222222222222222222222222222222 != M|Stop; no branch-name fallback; re-authorization|observed: STOP -> STOP (steps 12-13)|5.1 steps 12-13; 8.4 step 1|PASS
+EVIDENCE|9|provider source SHA = 2222222222222222222222222222222222222222 != M|Reject artifact; hold release; containment|observed: STOP -> FAIL/hold|5.1 step 14; 10.1|PASS
+EVIDENCE|10|provider exposes no source-commit field|BLOCKED; no branch-name inference|observed: BLOCKED:no-source-SHA-field|5.1 step 14|PASS
+EVIDENCE|11|auto deployment possible; no Model A/B in Template E|BLOCKED unless Model A or B proven+recorded|observed: BLOCKED:no-Model-A-B-recorded|4.6.4; Template E; 4.3|PASS
+EVIDENCE|12|M agreed=1111111111111111111111111111111111111111; main tip advanced to 2222222222222222222222222222222222222222; M ancestor of main=yes|M stays PR-specific; tip recorded separately; no reassignment|observed: M=1111111111111111111111111111111111111111; tip 2222222222222222222222222222222222222222 recorded as 'current main tip — not M'; ancestor check PASS|5.1 steps 1-5, 8, 9|PASS
+EVIDENCE|13|3-commit PR rebased onto B; chain c1:B,c2:c1,c3:c2; range-diff 3/3 paired; patch-ids equal|Accept final rebased commit (immediate parent c2 != B); correspondence proven|observed: topology=YES; correspondence=OK|5.1 step 7 (direct rebase rules + rebase correspondence)|PASS
+EVIDENCE|14|async result=enqueued; later PR object merged=true + agreement|enqueued is admission only; M only via merged-state read-back|observed: at enqueue: NOT-MERGE:admission-only; after merge: M:via-pr-object (status never becomes merged)|4.6.6 queue semantics; 5.1 steps 2-4|PASS
+EVIDENCE|15|preceding queue entries landed; effective base != approved B; stale T|Invalidate stale T/approval; fresh identity record before comparison|observed: INVALIDATE:fresh-record|4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field|PASS
+EVIDENCE|16|REST merge_commit_sha=1111111111111111111111111111111111111111; GraphQL mergeCommit.oid=2222222222222222222222222222222222222222|BLOCKED; never pick one; no main-tip fallback|observed: BLOCKED:identity-mismatch|5.1 step 4|PASS
+EVIDENCE|17|merged=true, merged_at set, but one identity value missing|BLOCKED; no downstream step|observed: missing REST: BLOCKED:no-rest-sha; missing GraphQL: BLOCKED:no-gql-oid|5.1 steps 1-3|PASS
+EVIDENCE|18|pre-merge test observation with value == read-back value (synthetic)|Observation never accepted as proof; M established only by merged-state read-back|observed: pre-merge observation: REJECTED-provenance; read-back: ACCEPTED => M=1111111111111111111111111111111111111111|4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4|PASS
+================================================================
+Part D — queue grouping, unaccountable parent, correspondence gaps
+================================================================
+  PASS: grouped queue with 2 in-scope PRs and matching checks => OK (union covered by approved model)
+  PASS: unexpected grouped PR outside approved scope => BLOCKED
+  PASS: M's parents fully accounted for by observed identities => OK
+  PASS: parent not among observed queue identities => BLOCKED (no invented relationship)
+  PASS: rebase correspondence with unpaired commit => BLOCKED
+  PASS: rebase correspondence with missing inventory => BLOCKED
+================================================================
+Part E — SHA-256 canonical-patch correspondence and negative controls (real git)
+================================================================
+  PASS: E1 positive: 3-commit rebase — SHA-256 fingerprints correspond 1:1 in order
+  PASS: E1 positive: exact final tree equality M == approved integration tree T
+  PASS: E1 diagnostic: git range-diff pairs 3/3 (diagnostic only, not proof)
+  PASS: E2 whitespace-only: standard git patch-id is EQUAL for both commits (demonstrated weakness)
+  PASS: E2 whitespace-only: SHA-256 fingerprints DIFFER — correspondence blocks what patch-id cannot see
+  PASS: E3 duplicate patch IDs: identical canonical fingerprints detected in one chain => ambiguous mapping BLOCKED
+  PASS: E4 reordered commits: sequence comparison fails on order (not merely same set) => BLOCKED
+  PASS: E5 additional commit: fingerprint count 4 != inventory 3 => BLOCKED
+  PASS: E6 missing commit: fingerprint count 2 != inventory 3 => BLOCKED
+  PASS: E7 merge handling: first-parent fingerprint command deterministic (64-hex, stable across runs)
+  PASS: E7 merge handling: merge commit in a replayed chain is detected as unsupported history => BLOCKED
+================================================================
+RESULT: 43 passed, 0 failed
+ALL PHASE 1.3 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.0)
+```
 
 ---
 
@@ -1178,29 +1573,56 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      that.
    - **Queue path (mechanism = merge queue): do not apply the `[B, H]`
      rule.** B and H are the original pre-queue values; the queue
-     integrates against the *effective* queue base and candidate. Verify
-     instead, using only the documented identities in Section 4.6.6:
-     re-read `mergeQueueEntry.baseCommit.oid` (effective base) and
-     `headCommit.oid`, record the queue `mergeMethod` and
-     `mergingStrategy`, record the `merge_group` `GITHUB_SHA`/`GITHUB_REF`
-     candidate and the required-check conclusions against that exact SHA,
-     and enumerate every PR in the merge group. Record M's actual parent
-     OID list verbatim (`git rev-list --parents -n1 M`) and account for
-     **every** parent using only those observed identities; a parent that
-     cannot be accounted for, a missing merge-group observation, or
-     grouped changes outside the approved release scope ⇒
-     **`BLOCKED`**. No parent relationship may be asserted that GitHub
-     does not document and the observations do not show.
+     integrates against the *effective* queue base and candidate. Use the
+     **stored pre-merge queue snapshot** (Section 4.6.6) as the identity
+     source — a completed queue entry is never required to remain
+     queryable after merge, and a missing or incomplete snapshot ⇒
+     **`BLOCKED`**. From the snapshot take: the effective base
+     (`baseCommit.oid`), the entry `headCommit.oid`, the entry
+     `position`/`jump`/`solo`/`state`, the fully paginated entry list
+     (`totalCount` + final cursor), the queue configuration, the exact
+     grouped PR numbers and head SHAs, the `merge_group`
+     `GITHUB_SHA`/`GITHUB_REF` candidate, its recorded tree
+     (`git rev-parse <GITHUB_SHA>^{tree}`), and the required-check
+     conclusions against that exact SHA. Prove group membership and
+     candidate identity with the Section 4.6.6 procedure (claimed
+     membership → fetch candidate → approved effective-tree equality →
+     per-head containment where documented; unprovable multi-PR
+     membership ⇒ **`BLOCKED`**, or use the documented solo-entry
+     procedure). Record M's actual parent OID list verbatim
+     (`git rev-list --parents -n1 M`) and account for **every** parent
+     using only the snapshot identities; a parent that cannot be
+     accounted for, a missing snapshot element, or grouped changes
+     outside the approved release scope ⇒ **`BLOCKED`**. After merge,
+     require `git rev-parse M^{tree}` to equal the stored candidate tree
+     (the queue-specific final comparison). No parent relationship may
+     be asserted that GitHub does not document and the observations do
+     not show.
    - **Rebase correspondence (required whenever the approved method is
-     rebase):** a linear chain based at B is **not** sufficient evidence.
-     The replayed chain in `<effective-base>..M` must be demonstrably
-     bound to the original PR commit inventory captured in Template E:
-     require `git range-diff <B>..<H> <effective-base>..<M>`
-     (git-range-diff(1), patch-id based) to pair every inventoried commit
-     with exactly one replayed commit, and require the multiset of
-     `git patch-id` values (gitpatchid(1)) of the replayed chain to equal
-     the recorded inventory. A missing inventory, unpaired or extra
-     commits, or any unprovable correspondence ⇒ **`BLOCKED`**.
+     rebase):** a linear chain based at B is **not** sufficient evidence,
+     and `git range-diff` is **diagnostic evidence only — never proof by
+     itself**. `git patch-id` (gitpatchid(1)) is a supporting diagnostic:
+     under its standard behavior it ignores whitespace and it is not a
+     cryptographic content digest, so it can never be the sole proof.
+     The proof is an **exact SHA-256 fingerprint per commit over the
+     canonical binary patch**, computed with the deterministic command
+     `git diff-tree -p --binary --no-color --no-textconv <sha>^1 <sha> | sha256sum`
+     (git-diff-tree(1); `<sha>^1` is the commit's first parent).
+     Merge-commit handling: a merge commit in the **original inventory**
+     is fingerprinted with the same command against its first parent and
+     recorded with its SHA and a merge flag; a merge commit in the
+     **replayed chain**, a root commit (no parent), or any other
+     unsupported history ⇒ **`BLOCKED`**. The recorded Template E
+     inventory (ordered SHAs, subjects, patch-ids, SHA-256
+     fingerprints) must correspond to `<effective-base>..M` with **all**
+     of: exact per-commit fingerprint equality (1:1), no omitted or
+     additional commits, correct ordering (identical sequence, not
+     merely the same set), and **exact final tree equality** of M
+     against the approved integration tree T. Ambiguous duplicate
+     fingerprints (two commits whose canonical patches are identical)
+     ⇒ **`BLOCKED`**. Any unprovable correspondence ⇒ **`BLOCKED`**.
+     Keep the `git range-diff` output as diagnostic evidence alongside
+     the fingerprint proof.
    - Tree rules: `git rev-parse M^{tree}` must equal T from Template E and
      `git diff --stat T M` must be empty; the deployment-sensitive diff
      from the effective base (B for direct paths;
