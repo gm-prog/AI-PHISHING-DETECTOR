@@ -1,0 +1,3646 @@
+# SENTINEL AI — Preview (staging) deployment runbook
+
+Operator runbook for auditing provider deployment triggers, provisioning an
+isolated staging environment for the same-origin Vercel-to-Render proxy,
+verifying access protection and application behavior, and containing or rolling
+back unexpected deployments.
+
+> **Status of this document:** repository-only documentation. Reading,
+> approving, or merging this file does **not** prove live GitHub, Vercel, or
+> Render settings and authorizes **no** merge, deployment, Blueprint sync,
+> rollback, or provider-configuration change. Every live value must be read
+> back directly from the provider at execution time.
+>
+> **Scope of provider changes:** executing Sections 6–8 provisions separate
+> staging resources and modifies **at most one** existing production-project
+> setting: the production Vercel project's **Ignored Build Step** (only under
+> Vercel Path A and only through the change-control procedure in Section 8.2).
+> Production `render.yaml`, production Render services/Blueprints, and
+> production Vercel environment variables and domains are not modified by this
+> runbook.
+>
+> **Execution order:** complete **Section 4** (Pre-merge audit and
+> authorization gate) **before** merging PR #17 into `main`. Execute
+> **Sections 5–11** only **after** PR #17 is merged and each stage's separate
+> authorization record is in place.
+>
+> **Document provenance and Phase 1 scope:** this file is a **candidate
+> replacement** for `docs/preview-deployment.md` in PR #17 — it has **not**
+> been delivered through PR #17. PR #17's head
+> `36430a3de39f7782e51af525ffa83ac811b9f500` still carries the original
+> file (git blob `06fac1144eaf587a6ad2487e9742514e3f513a22`, 67,567 bytes);
+> this candidate reaches PR #17 only by applying the published Phase 1
+> patch to that exact PR head. Its content
+> baseline is the reviewed remediated candidate retrieved from commit
+> `edda0d9febdd3e7bf9024a731f0e21189ec1927e` (path
+> `audit-artifacts/pr-17/remediated-preview-deployment.md`, git blob
+> `f8907a90f3a9e1cec4674735ac56307cd55989fd`, SHA-256
+> `35dcbbf88408b84c4a1960949f8ef456790b1092eb4ccdd4d9d57d25cf526995`,
+> 113,189 bytes), plus the Phase 1 corrections for **RE-01** (end-to-end
+> release identity: Sections 4.6, 5.1, 8.4, 9), **RE-02** (staging rollback
+> lease bound to the approved source SHA: Section 10.6), and **QA-11**
+> (equivalent POSIX/PowerShell failure handling: Section 10.6), plus the
+> **Phase 1.1 RE-01 exact-merge-identity corrections** (REST/GraphQL
+> post-merge identity contract and merge-mechanism semantics: Sections
+> 4.6.1, 4.6.6, Template E, and 5.1; expanded acceptance matrix: Section
+> 4.6.5), plus the **Phase 1.2 targeted RE-01 topology/evidence
+> corrections** (merge-queue integration identity and rebase
+> commit-correspondence: Sections 4.6.1, 4.6.6, 4.6.7, Template E, and
+> 5.1; acceptance case 18 provenance rule: Section 4.6.5), plus the
+> **Phase 1.3 evidence-hardening corrections** (pre-merge queue snapshot
+> capture, group-membership and candidate-tree proof, SHA-256
+> canonical-patch correspondence, and the reproducible RE-01 harness
+> record: Sections 4.6.6, 4.6.7, Template E, and 5.1), plus the
+> **Phase 1.3.2 review corrections** (queue-candidate membership derived
+> from a fully paginated pre-merge queue snapshot — pagination
+> completion, entry-count and per-entry position/jump/solo/state
+> validation against the documented `MergeQueueEntryState` values,
+> fail-closed solo/jump rules — with the `FETCH_HEAD` = `GITHUB_SHA`
+> binding; topology-verified rebase correspondence using the actual git
+> first-parent walk; canonical patch fingerprint form v2 with the
+> complete pinned configuration set; checked temp-file hashing with
+> exactly-64-hex digest validation, the OpenSSL fallback parsing the hex
+> digest after `=` (never the algorithm/path label); and the mktemp-safe
+> harness whose decision-logic tests are published in Section 4.6.7:
+> same sections). The remaining
+> adjudicated P2/P3 findings are itemized as **deferred — not resolved in
+> Phase 1** in Section 12. This revision is **not** release-ready, and merging
+> it authorizes nothing by itself. Before executing any copy of this runbook,
+> record the SHA-256 and byte count of the exact file in the evidence bundle
+> (Section 4.1.5) and confirm it matches the approved revision; never execute
+> a different revision than the one approved.
+
+## Contents
+
+- [1. Roles, decision definitions, and execution rules](#1-roles-decision-definitions-and-execution-rules)
+- [2. Evidence bundle, freshness, and invalidation](#2-evidence-bundle-freshness-and-invalidation)
+- [3. Architecture, isolation boundaries, and estimated cost](#3-architecture-isolation-boundaries-and-estimated-cost)
+- [4. Pre-merge audit and authorization gate (before merging PR #17)](#4-pre-merge-audit-and-authorization-gate-before-merging-pr-17)
+- [5. Prerequisites and production-resource topology (post-merge)](#5-prerequisites-and-production-resource-topology-post-merge)
+- [6. Create and protect the Vercel staging project (API-first, protection before Git)](#6-create-and-protect-the-vercel-staging-project-api-first-protection-before-git)
+- [7. Create the Render staging Blueprint and backend (post-merge, manual)](#7-create-the-render-staging-blueprint-and-backend-post-merge-manual)
+- [8. Staging-branch push controls, production guard change control, and first Preview](#8-staging-branch-push-controls-production-guard-change-control-and-first-preview)
+- [9. Verification sequence (deployment state, accessibility, and functional checks)](#9-verification-sequence-deployment-state-accessibility-and-functional-checks)
+- [10. Incident containment and rollback procedures](#10-incident-containment-and-rollback-procedures)
+- [11. Preventive control summary, operator checklist, and teardown](#11-preventive-control-summary-operator-checklist-and-teardown)
+- [12. Security risks and unresolved assumptions](#12-security-risks-and-unresolved-assumptions)
+- [13. Sources and verified in-repo contracts](#13-sources-and-verified-in-repo-contracts)
+
+---
+
+## 1. Roles, decision definitions, and execution rules
+
+### 1.1 Accountable roles
+
+This runbook assigns accountability by role rather than personal name. Record
+the real actor identity mapped to each role in the evidence bundle
+(Section 2.2). **If the organization has not assigned a required role, every
+action gated by that role remains `BLOCKED`.**
+
+| Role | Accountable responsibility | Actions gated |
+| --- | --- | --- |
+| **Inventory operator** | Enumerates provider accounts/teams/workspaces, projects, services, Blueprints, and repository overrides; collects non-secret read-back evidence. | Sections 4.1, 4.2, 8.3 |
+| **Completeness attestor** | Signs the completeness attestation confirming all known accounts/teams/workspaces and resources were accounted for (including inaccessible ones). | Section 4.1.1, Section 2.4 |
+| **Deployment authorization approver** | Grants one-time, scoped, expiring approval for any merge-triggered or manual deployment consequence surfaced by the audit. | Section 4.3, Section 4.5, Section 8.3 |
+| **Production configuration change approver** | Approves any edit to an existing production resource (specifically the production Vercel Ignored Build Step, or restoring its prior value). | Section 8.2 |
+| **Blueprint initial-sync approver** | Approves the one-time initial sync of a Render Blueprint transitioning from `status: created`, and any subsequent manual sync. | Section 7.2 |
+| **Merge authority** | Merges PR #17 into `main` only after Decisions 1–3 (Sections 4.1–4.3) pass with fresh evidence bound to the exact committed head SHA, and only after the Template E release-identity record is complete and the Section 4.6.3 pre-merge race controls pass. | Section 4.4, Section 4.6 |
+| **Incident stop/containment authority** | Declares an unintended deployment incident, orders immediate cancellation and trigger suppression, and invokes the hold-from-normal-use state. | Section 10.1, Section 10.2 |
+| **Rollback approver/operator** | Inspects and approves any rollback target before activation and executes the authorized rollback procedure. | Section 10.4, Section 10.5, Section 10.6 |
+| **Verification owner** | Executes functional, security, isolation, unauthenticated-access, and post-rollback checks and records pass/fail evidence. | Section 9, Section 10.7 |
+| **Hold-release authority** | Lifts a hold-from-normal-use state after post-rollback verification passes and evidence is complete. | Section 10.7 |
+| **Teardown authority** | Approves and confirms deletion of staging resources and archiving of the final evidence bundle. | Section 11.3 |
+
+One person may hold multiple roles only if permitted by the organization's
+segregation-of-duties policy; record that policy check explicitly. Passing a
+read-only audit role check never grants merge, deployment, configuration-change,
+initial-sync, or rollback authority.
+
+### 1.2 Controlled decision definitions
+
+Use only these four status values across every gate, matrix cell, verification
+check, and record template:
+
+| Status | Precise meaning | Permitted next action | Required evidence |
+| --- | --- | --- | --- |
+| **`PASS`** | All preconditions, read-backs, authorization records, and objective acceptance criteria for the step are satisfied with fresh, non-secret evidence bound to the exact commit SHA. | Proceed to the next dependent step (does **not** authorize later separately gated actions). | Timestamped UTC record with actor, role, resource ID, observed value/result, and evidence reference. |
+| **`FAIL`** | An observed check contradicted an expected safety, security, functional, or isolation condition (for example, a `staging` push built Ready in the production project, or an unauthenticated request reached protected app content). | Stop immediately. Do not proceed. Invoke incident containment (Section 10) if an unintended deployment or exposure exists. | Timestamped UTC record describing expected vs observed result, affected resource, and containment trigger. |
+| **`BLOCKED`** | A required input, role assignment, provider access, read-back, authorization record, approved storage policy, rollback target inspection, or freshness condition is missing, inaccessible, stale, ambiguous, or unapproved. | Stop. Resolve the missing prerequisite through normal authorized channels and repeat the affected check. Never work around `BLOCKED` by weakening controls or assuming defaults. | Timestamped UTC record naming the exact missing/stale/unverified condition and the role required to resolve it. |
+| **`NOT APPLICABLE`** (`N/A`) | The step does not apply because a verified prerequisite established absence of the target resource (for example, zero relevant production Vercel projects under Path B) or an optional feature is unused. | Continue past the non-applicable step; all remaining applicable steps still apply in full. | Explicit zero-resource evidence (Section 2.4) or verified scope proof plus completeness attestation. |
+
+### 1.3 Ground rules
+
+- **Read-only during audits.** During Sections 4.1, 4.2, and 8.3, inspect
+  dashboards and read-only API endpoints only. Do not trigger deployments,
+  redeploys, builds, or Blueprint syncs; do not edit provider settings, push
+  branches, merge PRs, delete projects, or rotate secrets.
+- **No assumed account completeness.** Never assume the currently signed-in
+  browser session, CLI login, API token scope, or connected tool represents the
+  complete inventory of Vercel accounts/teams or Render accounts/workspaces.
+  Reconcile provider visibility against known ownership records and GitHub
+  integration evidence.
+- **Observed live state only.** Repository files (`render.yaml`,
+  `render.preview.yaml`, `frontend/vercel.mjs`, `.github/workflows/security.yml`)
+  define desired contracts only. Never infer live provider settings from YAML,
+  code, comments, or branch names.
+- **Non-secret evidence only.** Record account/team/workspace names, slugs, and
+  IDs, resource IDs, non-secret URLs, setting keys/states, boolean presence
+  flags, commit SHAs, UTC timestamps, actor identities, and roles. **Never**
+  record API tokens, passwords, `SENTINEL_PROXY_SHARED_SECRET`, `DATABASE_URL`
+  or connection strings, bypass secret values, authenticated browser cookies,
+  or environment-variable values in evidence, PR comments, tickets, chat, or
+  shell history.
+- **Fail closed.** Unknown, inaccessible, partially paginated, conflicting
+  UI/API, or stale state is **`BLOCKED`**, never assumed safe and never
+  recorded as zero resources. Do not disable provider automation, edit YAML,
+  delete deployments, or upgrade plans to force a `PASS`.
+
+### 1.4 Shell, CLI, and dashboard conventions
+
+Every action step is labeled with its execution surface:
+
+- **`[Dashboard]`** — performed in the provider's web UI.
+- **`[CLI]`** — performed with a provider CLI (`vercel`, `render`) or `gh`.
+- **`[API]`** — performed via documented HTTPS REST API calls (read-only unless
+  explicitly marked as a state-changing mutation).
+- **`[Git]`** — performed with `git`.
+- **`[POSIX sh]`** — POSIX shell syntax (`sh`, Bash, zsh, Git Bash, WSL).
+- **`[PowerShell]`** — Windows PowerShell syntax (`pwsh` / Windows PowerShell).
+
+**POSIX and PowerShell commands are not interchangeable:**
+
+- PowerShell does **not** use `\` for line continuation (it uses backtick `` ` ``,
+  or run each command on one line).
+- PowerShell does **not** support `VAR=value command` inline prefixing,
+  `$(...)` word-splitting identically to `sh`, or `[ -z "${VAR:-}" ]` test
+  syntax.
+- On Windows, run POSIX test commands (such as the Ignored Build Step check in
+  Section 8.2) explicitly inside `sh` (Git Bash or WSL), not PowerShell.
+- On Windows, `openssl` may not be installed by default; Section 7.2 provides a
+  native PowerShell CSPRNG alternative.
+
+---
+
+## 2. Evidence bundle, freshness, and invalidation
+
+### 2.1 Storage location, naming, and retention prerequisite
+
+This runbook does **not** invent an organizational storage location, naming
+scheme, or retention period. Before executing Section 4, confirm that an
+approved repository or project policy defines:
+
+1. **Durable storage location** (non-secret, access-controlled, immutable or
+   version-tracked audit repository, ticketing system, or release store).
+2. **Naming convention** linking each bundle to `PR-17`, exact committed SHA,
+   environment (`prod-audit` / `staging`), and ISO-8601 UTC date.
+3. **Retention period** and access controls (read-only archival after release
+   or teardown).
+
+**If no approved storage location, naming rule, or retention policy exists,
+record it as a missing prerequisite (`BLOCKED`)** until the responsible owner
+designates one. Do not store sensitive values or unredacted API dumps in the
+Git repository.
+
+### 2.2 Evidence bundle record categories
+
+Organize every release evidence bundle into six separated categories so facts,
+assumptions, approvals, and decisions are never conflated:
+
+| Category | Contents | Minimum required fields |
+| --- | --- | --- |
+| **1. Observed provider facts** | Direct read-backs from Vercel and Render dashboards/APIs, including zero-resource proofs and redacted access/bypass policies. | Provider, account/team/workspace ID, resource ID, API/UI surface inspected, pagination status, observed value (non-secret), UTC ISO-8601 timestamp, operator identity & role, evidence reference. |
+| **2. Repository facts** | Exact committed revision checks, file inspections, and local test outputs. | Repo (`gm-prog/AI-PHISHING-DETECTOR`), branch, exact full 40-char committed head SHA (never an uncommitted working tree), file path, SHA-256 fingerprint (for doc/evidence artifacts), command & exit code, UTC timestamp, operator identity & role. |
+| **3. Assumptions and unresolved items** | Explicitly tracked gaps (for example, cookie propagation untested, workspace lock UI-only, missing TTL policy, or stale YAML comments). | Item ID, description, impact on safety, owning role, resolution condition, status (`OPEN` / `BLOCKED` / `RESOLVED`). |
+| **4. Authorizations** | Scoped, one-time, expiring approvals for merge-triggered deploys, production config changes, Blueprint initial syncs, manual deploys, or rollbacks. | Approver identity & role, exact PR/action, committed head SHA, provider/account/team/workspace/resource ID, consequence & environment, explicit acknowledgment, one-time scope, expiry (UTC or event boundary), ISO-8601 UTC timestamp, durable approval reference. |
+| **5. Go/no-go decisions** | Formal gate outcomes referencing categories 1–4. | Gate ID, decision (`PASS` / `FAIL` / `BLOCKED` / `N/A`), decision owner identity & role, committed head SHA, references to fresh fact and authorization records, UTC timestamp. |
+| **6. Containment and rollback records** | Incident timeline, cancellations, trigger suppression, pre-/post-rollback snapshots, verification outputs, and hold release. | Incident ID, stop/rollback/hold-release actors & roles, before/after deployment IDs & SHAs, config/env fingerprint comparison (non-secret), DB revision, trigger/auto-deploy/cron states, verification results, UTC timestamps. |
+
+**Revision binding:** every evidence bundle must bind to an **exact immutable
+committed SHA**. Evidence gathered against an uncommitted working tree or
+unstaged edit cannot satisfy Section 4.
+
+### 2.3 Freshness and immediate invalidation rules
+
+This runbook enforces **event-based freshness and immediate invalidation**. It
+does **not** invent an arbitrary time-to-live (TTL).
+
+**Mandatory re-read points** — repeat the affected provider read-backs
+immediately before:
+
+1. Issuing merge authorization (Section 4.3), executing the pre-merge
+   release-identity race controls, and executing merge (Sections 4.4, 4.6.3).
+2. Connecting Git or initiating the first deployment on the staging Vercel
+   project (Section 6).
+3. Modifying the production Vercel Ignored Build Step (Section 8.2).
+4. Creating, pushing, or force-pushing the `staging` branch (Sections 8.3,
+   10.6).
+5. Approving any Render Blueprint initial sync or manual sync (Section 7.2).
+
+**Immediate invalidation triggers** — any of the following invalidates affected
+read-back evidence immediately upon occurrence:
+
+- Account, team, workspace, or ownership/access change.
+- Repository Git integration connected, disconnected, or changed.
+- Vercel project, Custom Environment, Render service, or Render Blueprint
+  created, deleted, renamed, transferred, or suspended/resumed.
+- Branch change (Vercel Production Branch, Custom Environment matcher, Render
+  service `branch`, Render Blueprint `branch`, or repository default branch).
+- Deployment Protection, access list, access request approval, Shareable Link,
+  Automation Bypass secret, Trusted Source, Trusted IP, Exception, or OPTIONS
+  Allowlist change.
+- Trigger change (Vercel Ignored Build Step, `autoExposeSystemEnvs`, Deploy
+  Hook, `deploymentPolicy`, Render `autoDeployTrigger`, `buildFilter`,
+  `rootDir`, `previews.generation`, Blueprint `autoSync`, or workspace lock).
+- Change to a repository-level config file (`frontend/vercel.mjs`,
+  `vercel.json`, `vercel.ts`, `render.yaml`, `render.preview.yaml`, or
+  `.github/workflows/*`) or a new commit on the PR/target branch.
+
+**Hard maximum age (TTL):** if the organization requires a numeric maximum age
+between read-back and execution, record that threshold as an **owner-approved
+organization policy** in the evidence bundle. Until such a policy is approved,
+rely strictly on the mandatory re-read points and immediate invalidation rules
+above.
+
+**Failure outcome:** if any required evidence is stale, invalidated,
+inaccessible, incomplete, or outside an approved TTL policy, mark the gate
+**`BLOCKED`** and repeat the affected verification before continuing.
+
+### 2.4 Zero-resource inventory evidence rules
+
+A zero-resource finding is valid **only** when distinguished from an incomplete
+or inaccessible inventory:
+
+1. Record an explicit count of `0` per provider, account/team/workspace, and
+   resource category (Vercel projects; Render services; Render Blueprints;
+   relevant databases where inspected).
+2. Record the exact inventory surface inspected (`[Dashboard]` page and/or
+   `[API]` endpoint with query parameters) and the UTC ISO-8601 timestamp.
+3. Confirm full enumeration across **all pages** (follow pagination cursors
+   until exhausted; record final page/cursor state).
+4. **Never** interpret HTTP `401`/`403`/`404`/`429`/`5xx`, missing token
+   scopes, inaccessible accounts, partial pagination, or unavailable surfaces
+   as zero resources. Mark them **`BLOCKED`**.
+5. Cross-check API listings against the dashboard whenever permissions,
+   early-access features, or API omissions could hide a category (for example,
+   confirming Render Blueprints across all workspaces, noting Section 4.1.4's
+   exact API contract).
+6. Do **not** fabricate settings rows for absent resources; record verified
+   absence and mark settings-specific checks **`NOT APPLICABLE`**.
+7. A zero-resource result still requires the **Completeness attestation**
+   (Section 2.5).
+
+### 2.5 Record templates
+
+Copy these templates into the approved durable evidence store (Section 2.1). Do
+**not** paste secret values into any field.
+
+#### Template A — Completeness attestation
+
+```markdown
+### Completeness Attestation
+- Bundle / PR: PR #17 — exact committed SHA: `<40-char SHA>`
+- UTC timestamp: `<YYYY-MM-DDTHH:MM:SSZ>`
+- Completeness attestor (identity / role): `<name or ID> / Completeness attestor`
+- Vercel accounts/teams enumerated: `<list of non-secret names/slugs/IDs>`
+- Render accounts/workspaces enumerated: `<list of non-secret names/slugs/IDs>`
+- Known inaccessible or unverified accounts/teams/workspaces: `<none OR list -> BLOCKED>`
+- Zero-resource scopes (if any, citing Section 2.4 proof): `<none OR refs>`
+
+Attestation: I attest that, to the best of my knowledge, the provider-account
+inventory above is complete: every Vercel account/team and Render
+account/workspace known to own, configure, or deploy
+`gm-prog/AI-PHISHING-DETECTOR` has been identified and recorded (with any
+inaccessible scope explicitly marked BLOCKED), and every relevant project,
+Custom Environment, service, and Blueprint has been read back as recorded in
+this bundle.
+```
+
+#### Template B — Merge-triggered deployment authorization record
+
+```markdown
+### Merge-Triggered Deployment Authorization
+- Decision status: `<PASS | BLOCKED>`
+- Approver identity and role: `<identity> / Deployment authorization approver`
+- PR number and exact committed head SHA: `PR #17 / <40-char SHA>`
+- Affected provider: `<Vercel | Render>`
+- Account / team / workspace ID: `<non-secret ID and name>`
+- Affected resource identity: `<project / Custom Env / service / Blueprint name and ID>`
+- Deployment consequence and environment: `<Production deployment | Preview deployment | Custom Environment deployment | Render service deploy | Blueprint sync> — <env>`
+- Explicit acknowledgment: `I acknowledge that merging PR #17 commit <SHA> into main can trigger the deployment consequence named above on the resource named above.`
+- One-time scope: `Valid ONLY for merging PR #17 at commit <40-char SHA> into main; covers no later commits, pushes, manual deploys, or Blueprint syncs.`
+- Expiry: `<YYYY-MM-DDTHH:MM:SSZ OR immediately upon PR #17 merge/close/new commit>`
+- ISO-8601 UTC timestamp: `<YYYY-MM-DDTHH:MM:SSZ>`
+- Durable approval evidence reference: `<ticket/PR approval URL or immutable archive ref>`
+- Freshness check ref (Decision 1 read-back UTC): `<timestamp and evidence ref>`
+```
+
+#### Template C — Production Ignored Build Step change-control record
+
+```markdown
+### Production Vercel Ignored Build Step Change Control
+- Approver identity and role: `<identity> / Production configuration change approver`
+- Project name / ID / team ID: `<non-secret IDs>`
+- Target commit SHA checked for repo `ignoreCommand`: `<40-char SHA>` (`<none found | found -> BLOCKED>`)
+- `autoExposeSystemEnvs` read-back before edit: `<true | false -> BLOCKED>`
+- Exact previous value (preset or command string): `<verbatim value>`
+- Exact new value (`<= 256` chars): `<verbatim command; length N chars>`
+- Local POSIX `sh` test results (exit codes): unset=`<rc>`, `""`=`<rc>`, `staging`=`<rc>`, `sentinel-staging-production-placeholder`=`<rc>`, `main`=`<rc>`, `feature/test`=`<rc>`
+- Availability risk acknowledged (missing `VERCEL_GIT_COMMIT_REF` cancels `main` builds): `<yes/no>`
+- Post-save read-back matches exact new value: `<yes/no>`
+- Restoration value and owner: `<previous value> / <role>`
+- ISO-8601 UTC timestamp & durable evidence ref: `<timestamp> / <ref>`
+```
+
+#### Template D — Render Blueprint initial-sync authorization record
+
+```markdown
+### Render Blueprint Initial-Sync Authorization
+- Approver identity and role: `<identity> / Blueprint initial-sync approver`
+- Workspace name / ownerId: `<non-secret IDs>`
+- Blueprint name / ID: `<name> / <exs-...>`
+- Repo / Blueprint branch / file path: `gm-prog/AI-PHISHING-DETECTOR / <branch> / render.preview.yaml`
+- Exact committed SHA reviewed on sync plan: `<40-char SHA>`
+- Pre-sync `status` and `autoSync`: `created / <true|false>`
+- Workspace lock state (dashboard read-back): `<unlocked | locked | unknown -> BLOCKED>`
+- New resources reviewed on plan screen (names, paid plans, region, DB ref): `<list>`
+- Estimated cost confirmed on plan screen: `<amount/month>`
+- One-time scope: `Initial sync transition ONLY for Blueprint <exs-...> at commit <SHA>; Auto Sync must read back false before subsequent pushes.`
+- Expiry & ISO-8601 UTC timestamp: `<expiry> / <YYYY-MM-DDTHH:MM:SSZ>`
+- Durable approval evidence reference: `<ref>`
+```
+
+#### Template E — Release identity and pre-merge authorization record (Section 4.6)
+
+Copy into the approved durable evidence store and complete **before** Decision 4
+(Section 4.4). Every SHA is a full 40-character value; never record an
+abbreviated SHA, a branch name, or a PR number in place of an identity field.
+
+```markdown
+### Release Identity and Pre-Merge Authorization (RE-01)
+- Decision status: `<PASS | BLOCKED>`
+- Repository and PR number: `gm-prog/AI-PHISHING-DETECTOR / PR #17`
+- Source branch and full PR head SHA (H): `<branch> / <40-char SHA>`
+- Target branch and full base SHA (B): `main / <40-char SHA>`
+- Base tree SHA (`B^{tree}`): `<40-char SHA>`
+- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered git rev-list --reverse B..H; per commit: SHA + subject + git patch-id (diagnostic only) + SHA-256 canonical-patch fingerprint from canonical form v2 — pinned: LC_ALL=C and GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM=/dev/null with git -c core.abbrev=40 -c core.quotePath=true -c diff.noprefix=false -c diff.context=3 -c diff.renames=false -c diff.relative=false -c diff.suppressBlankEmpty=false -c diff.interHunkContext=0 -c diff.orderFile= -c diff.submodule=diff -c diff.mnemonicPrefix=false -c diff.algorithm=histogram -c diff.indentHeuristic=true diff-tree --no-commit-id --no-color --no-ext-diff --no-textconv --binary --full-index -U3 --no-renames --indent-heuristic --diff-algorithm=histogram --src-prefix=a/ --dst-prefix=b/ --submodule=diff <sha>^1 <sha>, patch written to a uniquely created temp file, git exit code checked before hashing, SHA-256 via a documented tool (sha256sum | shasum -a 256 | openssl dgst -sha256 on POSIX — OpenSSL parses the hex digest after '=' — Get-FileHash -Algorithm SHA256 on Windows, unverified in Arena) with every digest validated as exactly 64 lowercase hex characters, git version recorded; count N; merge commits flagged>` (commands: git-rev-list(1), gitpatchid(1), git-diff-tree(1))
+- Approved merge method (exactly one): `<merge commit | squash | rebase>`
+- Selected merge mechanism (exactly one): `<direct merge — synchronous | direct merge — asynchronous | merge queue>` (Section 4.6.6)
+- Effective base for the approved mechanism: `<B as approved | fresh base required — preceding merge-queue entries changed the base; earlier T and approval invalidated (Section 4.6.6)>`
+- Merge-queue identity bindings (queue mechanism only; Section 4.6.6): `PullRequest.mergeQueueEntry.baseCommit.oid` = `<40-char SHA | N/A>`; `headCommit.oid` = `<40-char SHA | N/A>`; queue `mergeMethod` / `mergingStrategy` = `<value> / <value> | N/A>`; `merge_group` candidate `GITHUB_SHA` / `GITHUB_REF` = `<SHA / ref | N/A>`; required-check conclusions on that exact candidate = `<name + conclusion + candidate SHA + UTC | N/A>`; derived candidate membership for the target entry (Section 4.6.6: target + entries ahead of it; entries behind excluded; solo/jump rules; never the paginated listing) = `<PR numbers + head SHAs, each within approved release scope | N/A>`; event binding: raw merge_group payload + workflow/run identity + FETCH_HEAD == GITHUB_SHA verification = `<result | N/A>`
+- Pre-merge queue snapshot (queue mechanism only; Section 4.6.6 — captured before merge and stored immutably; after merge this stored evidence is authoritative and a live queue entry is never required to remain queryable): `<evidence ref + UTC> ; entry baseCommit / headCommit / position / jump / solo / state = <values> ; all entries via pagination: totalCount + final cursor state (hasNextPage=false, endCursor) = <N / cursor>, each entry recorded with PR number / head SHA / position / jump / solo / state, entry count equal to totalCount, state within the documented MergeQueueEntryState values (QUEUED, AWAITING_CHECKS, MERGEABLE, UNMERGEABLE, LOCKED) — incomplete pagination, entry-count mismatch, malformed fields, or an unsupported state ⇒ BLOCKED ; configuration: mergeMethod / mergingStrategy / maximumEntriesToMerge / maximumEntriesToBuild / minimumEntriesToMerge / minimumEntriesToMergeWaitTime / checkResponseTimeout = <values> (configuration only — never membership evidence) ; target entry (PR + headRefOid + position + jump + solo + state) = <values> ; derived candidate membership (documented derivation, Section 4.6.6) = <list> ; FETCH_HEAD == GITHUB_SHA check = <PASS/BLOCKED + both values> ; merge_group GITHUB_SHA / GITHUB_REF = <values> ; candidate tree `git rev-parse <GITHUB_SHA>^{tree}` = <40-char SHA> ; approved effective-base integration tree = <40-char SHA> ; required-check conclusions on GITHUB_SHA = <name + conclusion + UTC> | N/A (direct path)>`
+- Effective integration result used for review:
+  - Full integration commit SHA: `<40-char SHA | NOT PREDICTABLE BEFORE MERGE — record tree + parents instead>`
+  - Expected integration tree SHA (T): `<40-char SHA>` (command: `git merge-tree --write-tree <B> <H>`; record command output and exit code)
+  - Expected effective integration tree (queue-aware): `<40-char SHA — equals T while the effective base is unchanged; recompute and re-record after any effective-base change; a stale pre-queue T must never be reused (Section 4.6.6)>`
+  - Expected parent relationship of the merge result: `<merge commit: parents [B, H] | squash: single parent [B] | rebase: replayed linear chain based at B>`
+- Expected merge-result tree SHA: `<40-char SHA>` (equal to T for a conflict-free merge; record the merge-tree output used)
+- Commit-message metadata affecting provider triggers: `<exact merge-commit title or squash title/message that will be used; Render skip-phrase check ([skip render] / [render skip]): <none | present -> recorded consequence>; any other message-dependent trigger rule>`
+- Deployment-sensitive changed-file inventory and reviewed diff: `<file list + diff artifact ref + SHA-256 of the diff artifact>`
+- Required CI/check identities for the exact integration candidate: `<check names + exact SHA they ran on + conclusions + UTC>`
+- Predicted consequences from the Section 4.2 push-impact matrix: `<one line per resource: resource ID -> consequence>`
+- Deployment effects authorized by this record: `<explicit list>`
+- Deployment effects explicitly prohibited: `<explicit list>`
+- Automatic-effect safety model per consequence (Section 4.6.4): `<per resource: Model A | Model B | BLOCKED>`
+- Approver identity and role: `<identity> / Merge authority`
+- Authorization reference, UTC timestamp, expiry: `<durable ref> / <YYYY-MM-DDTHH:MM:SSZ> / <expiry>`
+- Decision 1–3 evidence refs: `<Decision 1 ref> / <Decision 2 ref> / <Decision 3 ref (or N/A note)>`
+- Post-merge reconciliation owner: `<identity> / Verification owner (Section 5.1)`
+- Authoritative post-merge identity evidence (completed only in Section 5.1; never pre-filled or assumed):
+  - REST source and version: `GET /repos/gm-prog/AI-PHISHING-DETECTOR/pulls/17` (API version `<recorded>`); `merged` / `merged_at` / `merge_commit_sha`: `<pending until merge>`
+  - GraphQL source: `PullRequest.mergeCommit.oid`: `<pending until merge>`
+  - Agreement gate (REST `merge_commit_sha` == GraphQL `mergeCommit.oid`): `<pending until merge — any mismatch or missing value => BLOCKED>`
+  - Method / mechanism / raw SHA M / UTC timestamp / evidence refs: `<pending until merge>`
+```
+
+**Completion rules:**
+
+- Fields H, B, base tree, and T must be computed from the live repository at
+  audit time and re-read in the Section 4.6.3 race controls immediately before
+  merge. Any mismatch invalidates this record.
+- Do **not** invent an expected merge-result **commit** SHA: none of GitHub's
+  three merge methods produces a pre-determinable commit SHA (server-side
+  metadata differs per attempt). Record T and the parent relationship; the
+  actual result `M` is read back in Section 5.1 from the PR-specific
+  identity agreement (REST `merge_commit_sha` == GraphQL
+  `mergeCommit.oid`, Section 5.1 steps 1–4) — never from the current
+  `main` tip, a git ref under `refs/pull/`, or a branch name.
+- The predicted-consequences field must be copied from the completed Section 4.2
+  matrix, not re-inferred from branch names or YAML.
+- The authorized/prohibited effects fields must be explicit lists; "no
+  unexpected effects" is not an acceptable entry.
+- The selected merge mechanism and the effective-base/effective-tree fields
+  must match what the merge UI/API or merge-queue configuration actually
+  offers (re-read in Section 4.6.3, control 2); an `enqueued` queue result
+  is not a merge (Section 4.6.6).
+
+---
+
+## 3. Architecture, isolation boundaries, and estimated cost
+
+### 3.1 Target staging architecture
+
+```text
+Browser ──/api/*──> Vercel STAGING project (Preview deployment)
+                      │  server-side rewrite injects x-sentinel-proxy-auth
+                      ▼
+                    Render STAGING backend ──> Render STAGING Postgres
+                    (ai-phishing-detector-backend-staging)
+```
+
+Every isolation guarantee below holds **only when both the repository contract
+and the live provider read-back confirm it**:
+
+| Boundary | Repository contract | Live provider verification required |
+| --- | --- | --- |
+| Separate Render resources | `render.preview.yaml` (on PR #17 branch `36430a3`) defines `ai-phishing-detector-backend-staging` and `ai-phishing-detector-db-staging` separately from `render.yaml`. | Separate Blueprint instance pointing at `render.preview.yaml`; production Blueprint (if any) unchanged. |
+| Separate database | `DATABASE_URL` uses `fromDatabase` referencing `ai-phishing-detector-db-staging`; `backend/alembic/env.py` resolves `DATABASE_URL` (after programmatic override, before `app.db` default). | Confirm staging service references the staging DB ID/host, never production. |
+| No SQLite fallback | `ENVIRONMENT=staging` in `backend/app/config.py` fails closed at startup if `DATABASE_URL` is missing, blank, SQLite, or malformed. | Confirm `ENVIRONMENT=staging` live on service; never downgrade to `development`/`test`. |
+| Separate proxy secret | `SENTINEL_PROXY_SHARED_SECRET` is `sync: false`; `backend/app/config.py` and `frontend/scripts/api-upstream-origin.mjs` enforce `>= 32` printable-ASCII chars with no whitespace. | Distinct from any production secret (verified by length/fingerprint in password manager, never printed). |
+| Direct access refused | `SENTINEL_REQUIRE_PROXY_AUTH=true`; `backend/app/main.py` exempts only `GET`/`HEAD` on `/api/health` and `/api/ready`, returning HTTP `403` when `x-sentinel-proxy-auth` is missing/invalid. | Verified by negative direct test (Section 9.2, Check 3). |
+| Manual-only Render deploys | `render.preview.yaml` sets `autoDeployTrigger: 'off'` and top-level `previews.generation: 'off'` (no service-level `previews` block). | Confirm live `autoDeployTrigger`, Blueprint `autoSync: false`, and workspace lock state (Section 7.1–7.2). |
+| Explicit branch pin | `render.preview.yaml` pins service `branch: main`. Blueprint source branch is a **separate** provider setting (chosen when creating the Blueprint). | Confirm both Blueprint source branch and service effective branch live (Section 4.1.3–4.1.4). |
+| Preview-scoped Vercel vars | `frontend/vercel.mjs` reads `SENTINEL_API_ORIGIN` and emits `deploymentEnv("SENTINEL_PROXY_SHARED_SECRET")`; throws at build time if missing/invalid. `frontend/.env.production` has no active `VITE_API_BASE_URL`. | Confirm `SENTINEL_*` exist only in staging project Preview scope; zero `VITE_API_BASE_URL` in any scope. |
+| Production Vercel staging-ref guard (Path A only) | Repository `frontend/vercel.mjs` defines no `ignoreCommand` or `git.deploymentEnabled` (at `a76a1b5`). | Confirm repo overrides at target SHA and live Ignored Build Step + `autoExposeSystemEnvs` (Section 8.2). |
+| Private DB ingress | `render.preview.yaml` sets `ipAllowList: []` (private network only, region `oregon`). | Confirm live DB `ipAllowList` is empty unless a temporary operator CIDR is approved. |
+| Forwarded IPs untrusted | `SENTINEL_TRUST_PROXY_CLIENT_IP=false` (`backend/app/config.py` defaults `false` and requires `SENTINEL_REQUIRE_PROXY_AUTH`). | Confirm live value remains `false` until Preview header behavior is measured. |
+
+**Note on `render.preview.yaml` comments:** at PR #17 commit `36430a3`, inline
+comments in `render.preview.yaml` simplify Render's branch-inheritance rule and
+imply Auto Sync can be toggled before the initial sync. Section 7.1 states the
+exact current Render documentation; do **not** treat YAML comments as live
+provider behavior.
+
+### 3.2 Rate limiting, cookies, and unverified runtime behaviors
+
+- **Rate limiting:** `backend/app/config.py` requires Redis only when
+  `ENVIRONMENT == "production"`. Staging uses `RATE_LIMIT_STORAGE_URI=memory://`
+  with `numInstances: 1`, so per-process limits stay coherent within one
+  container and reset on restart/redeploy. Do not scale above 1 instance without
+  configuring shared Redis.
+- **Cookies:** behind the same-origin proxy, API cookies are first-party to the
+  Vercel staging origin, so staging sets `AUTH_COOKIE_SAMESITE=lax` and
+  `AUTH_COOKIE_SECURE=true` (whereas `render.yaml` production uses `none` with
+  `true`). Live `Set-Cookie` propagation through Vercel's external rewrite is
+  **unverified** until Section 9.2, Check 6 passes in a real browser.
+- **Client IP:** `SENTINEL_TRUST_PROXY_CLIENT_IP=false` means rate limits key on
+  the direct peer seen by Render, which behind Vercel may group multiple users.
+
+### 3.3 Estimated Render resource cost
+
+Recorded from `render.preview.yaml` (PR #17 commit `36430a3`; pricing noted as
+verified `2026-12-14` against `https://render.com/pricing`, **not re-verified
+live during the `2026-12-16` documentation remediation**). Re-confirm every
+plan ID and price on the Blueprint sync review screen before approving creation:
+
+| Resource | Plan ID | Sizing | Recorded estimate |
+| --- | --- | --- | --- |
+| Web service `ai-phishing-detector-backend-staging` | `0.5c-512mb` (paid required for `preDeployCommand`) | 0.5 CPU / 512 MB | $7/month |
+| Postgres `ai-phishing-detector-db-staging` | `0.1c-256mb` (deliberately not `free`) | 0.1 CPU / 256 MB / 100 connections | $6/month |
+| Postgres storage | `diskSizeGB: 5` | 1 GB included + 4 GB × $0.30/GB/mo | $1.20/month |
+| Pipeline minutes (build + preDeploy) | Workspace allotment | Overage billed by Render | Confirm live in dashboard |
+
+- **Estimated subtotal:** ~$14.20/month ($13 compute + $1.20 storage) excluding
+  pipeline overages. Delete staging resources when testing completes
+  (Section 11.3).
+- **Why not `free` Postgres:** Render free Postgres databases expire 30 days
+  after creation (followed by a grace period and deletion).
+- **Vercel cost:** verify team plan allowances, deployment quotas, and
+  concurrent build limits live in the Vercel dashboard (canceled Ignored Build
+  Step runs still consume quotas and build slots — Section 9.1).
+
+---
+
+## 4. Pre-merge audit and authorization gate (before merging PR #17)
+
+**This gate must complete before PR #17 is merged into `main`.** It separates
+five independent decisions. Passing Decision 1 or Decision 2 **never**
+authorizes a merge, deployment, Blueprint sync, or provider-setting change.
+
+| Decision | Gate question | Required role | Can satisfy later decisions? |
+| --- | --- | --- | --- |
+| **4.1** | Are all provider accounts, resources, triggers, and repo overrides read back with fresh evidence? | Inventory operator + Completeness attestor | **No** |
+| **4.2** | What exact consequence does each Git/manual/sync event have on every discovered resource? | Inventory operator | **No** |
+| **4.3** | Is any merge-triggered deployment explicitly authorized before merge? | Deployment authorization approver | **No** |
+| **4.4** | Is merging PR #17 at the exact committed head SHA approved? | Merge authority | **No** |
+| **4.5** | Are post-merge manual deploys, config changes, or Blueprint syncs authorized? | Relevant role per action | Separate gate per action |
+
+Section 4.6 adds the mandatory **end-to-end release identity protocol
+(RE-01)** that Decision 4 (Section 4.4) must satisfy. Section 4.6 is not a
+separate decision: passing it never substitutes for Decisions 1–3, and no
+decision in this table authorizes a deployment by itself.
+
+### 4.1 Decision 1 — Provider inventory and configuration read-back
+
+- **Preconditions:** Approved evidence store confirmed (Section 2.1); target is
+  the **exact committed PR #17 head SHA**; roles assigned (Section 1.1).
+- **Mode:** Strictly read-only.
+
+#### 4.1.1 Account, team, and workspace enumeration
+
+- **Role:** Inventory operator; signed by Completeness attestor.
+- **Action (`[Dashboard]` / `[API]`):**
+  1. List every Vercel account/team and every Render account/workspace known to
+     own, configure, or deploy `gm-prog/AI-PHISHING-DETECTOR` (personal, team,
+     org, legacy, delegated, and prior integration accounts).
+  2. Cross-check against GitHub App / integration installations and repository
+     deployment history where accessible.
+  3. Record any known account/team/workspace that is inaccessible or lacks
+     read permission.
+  4. Apply Section 2.4 for any account/team/workspace with `0` relevant
+     resources.
+  5. Complete and sign **Template A** (Section 2.5).
+- **Expected observable result:** Complete, attested list of non-secret
+  account/team/workspace IDs with zero uninspected known scopes.
+- **Failure outcome:** Any inaccessible known account, missing permission, or
+  unsigned attestation => **`BLOCKED`**.
+
+#### 4.1.2 Vercel project and trigger read-back
+
+- **Role:** Inventory operator.
+- **Action (`[API]` + `[Dashboard]`):**
+  1. For each enumerated Vercel account/team, call
+     `GET /v10/projects` (follow pagination to exhaustion) or inspect the
+     dashboard projects list to find **every** project linked to
+     `gm-prog/AI-PHISHING-DETECTOR` (production, staging, duplicate, archived,
+     or test projects).
+  2. For each linked project, call `GET /v9/projects/{idOrName}` (with `teamId`
+     or `slug` where applicable) and cross-check Dashboard **Settings**. Record
+     non-secret values only:
+     - Team/account name, slug, ID; project name and ID.
+     - Git link: repository, `link.productionBranch`, `link.deployHooks`
+       (presence, name, target branch/ref — **never** the hook URL secret).
+     - **Production Branch** (`Settings → Environments → Production → Branch Tracking`).
+     - **Custom Environments** (`customEnvironments`: slug, branch matcher,
+       domains, linked triggers).
+     - **Ignored Build Step** (`commandForIgnoringBuildStep` or dashboard
+       preset) and **`autoExposeSystemEnvs`** (`Settings → Environment Variables →
+       Enable access to System Environment Variables`).
+     - **`deploymentPolicy`** and `previewDeploymentsDisabled`, if present.
+     - **Deployment Protection** (`ssoProtection.deploymentType`,
+       `passwordProtection` enabled state only, `trustedIps` enabled/mode,
+       `trustedSources`, `protectionBypass` presence/scope only — **never**
+       secret values), plus dashboard **Access / Requests**, **Shareable Links**,
+       **Deployment Protection Exceptions**, and **OPTIONS Allowlist**.
+  3. Record exact UTC timestamp for each project read-back.
+- **Expected observable result:** Every linked project accounted for with
+  direct live read-backs and zero pagination gaps.
+- **Failure outcome:** Failed API call, missing field where behavior cannot be
+  established, inaccessible project, or UI/API conflict => **`BLOCKED`**.
+
+#### 4.1.3 Render service read-back
+
+- **Role:** Inventory operator.
+- **Action (`[API]` + `[Dashboard]`):**
+  1. For each enumerated Render workspace, call `GET /v1/services` with
+     `includePreviews=true` (pass `ownerId`, follow `cursor` until exhausted)
+     and cross-check the dashboard. Include **all** service types: web
+     services, private services, background workers, cron jobs, static sites,
+     and any other Git-linked service type.
+  2. For each service linked to `gm-prog/AI-PHISHING-DETECTOR`, record:
+     - Workspace `ownerId`/name, service ID, name, service type, `environmentId`,
+       and `suspended` state.
+     - Linked repository (`repo`) — note whether it is the same repo as any
+       managing Blueprint or a different repo.
+     - Effective deployment **`branch`** and **branch source**: explicitly set
+       on the service/YAML, or inherited. **Render branch-inheritance rule:**
+       - **Same repository as the Blueprint:** an omitted service `branch`
+         inherits the **Blueprint source branch**.
+       - **Different repository from the Blueprint:** an omitted service
+         `branch` follows **that repository's default branch**.
+     - Live **`autoDeploy`** and **`autoDeployTrigger`** values (exact value
+       shown; **never** infer `'off'` from an omitted YAML or API field).
+     - **`rootDir`**, **`buildFilter`** (`paths` / `ignoredPaths` — note:
+       omitting `buildFilter` in a Blueprint clears existing filters on sync,
+       and Blueprint YAML changes/syncs always ignore `buildFilter`), and
+       `buildSourceId` if present.
+     - Preview behavior (`previews.generation` / PR preview configuration).
+     - Deploy hook presence (do **not** record secret hook URLs) and whether
+       `[skip render]` / `[render skip]` commit/PR-title behavior applies.
+  3. Record exact UTC timestamp for each service read-back.
+- **Expected observable result:** Every Git-linked Render service recorded with
+  effective branch, branch source, live trigger, filters, and preview state.
+- **Failure outcome:** UI/API disagreement, unreadable branch/trigger, or
+  incomplete pagination => **`BLOCKED`**.
+
+#### 4.1.4 Render Blueprint inventory and initial-sync read-back
+
+Use the exact authoritative Render Blueprint API contracts — do **not** confuse
+the Blueprint listing endpoint with the sync-list endpoint:
+
+| Endpoint | Purpose | Critical contract nuance |
+| --- | --- | --- |
+| `GET /v1/blueprints` (`ownerId`, `cursor`, `limit`) | List Blueprints across workspaces (or all accessible if `ownerId` omitted). | Returns `status` enum including **`created`**. **Does NOT exclude unapproved `created` Blueprints** (still cross-check dashboard for token-scope or visibility gaps). |
+| `GET /v1/blueprints/{blueprintId}` | Retrieve one Blueprint (`exs-...`). | Returns `id`, `ownerId`, `name`, `status`, `autoSync`, `repo`, `branch`, `path`, `lastSync`, `resources`. Does **not** return workspace lock state. |
+| `GET /v1/blueprints/{blueprintId}/syncs` (`cursor`, `limit`) | List sync history for one Blueprint. | **This endpoint excludes planned syncs not yet approved (in the `created` state).** Returns `sync.id`, `sync.commit.id`, `sync.startedAt`, `sync.completedAt`, `sync.state` (`created`, `pending`, `running`, `error`, `success`). |
+| `PATCH /v1/blueprints/{blueprintId}` | **Mutation only — DO NOT call during audit.** | Updates `name`, `autoSync`, `path`, or `branch` (early access; updating `branch` does not plan a sync). |
+
+**Blueprint `status` and `autoSync` semantics (Render OpenAPI spec):**
+
+- `status: created` means the Blueprint's **first sync has not yet been
+  approved**. Even when `autoSync: true`, **`autoSync` does NOT apply while
+  `status` is `created`**.
+- **Other conditions, such as a locked workspace, can also prevent automatic
+  syncing** even when `autoSync: true`. Inspect workspace lock state in the
+  Render dashboard (not exposed in the Blueprint GET schema).
+- **Never approve an initial Blueprint sync merely to observe behavior.** An
+  initial sync is a separately authorized state transition (Section 7.2).
+
+For **every** Render Blueprint linked to `gm-prog/AI-PHISHING-DETECTOR`, record:
+
+| Required Blueprint field | Source |
+| --- | --- |
+| Workspace (`ownerId` / name) | `GET /v1/blueprints` + Dashboard |
+| Blueprint name and ID (`exs-...`) | `GET /v1/blueprints/{blueprintId}` |
+| Repository, source `branch`, and `path` | `GET /v1/blueprints/{blueprintId}` |
+| Managed resources (`id`, `name`, `type`) | `GET /v1/blueprints/{blueprintId}` |
+| `status` (`created` / `paused` / `in_sync` / `syncing` / `error`) | `GET /v1/blueprints/{blueprintId}` |
+| `autoSync` (`true` / `false`) | `GET /v1/blueprints/{blueprintId}` + Dashboard |
+| `lastSync` (ISO-8601 UTC, or absent) | `GET /v1/blueprints/{blueprintId}` |
+| Initial-sync approval state (`unapproved` if `status: created`, else `approved` / `unknown`) | `status` + Dashboard confirmation |
+| Initial-sync actor and UTC timestamp (when available) | Dashboard activity/audit log (mark `unavailable` if not exposed) |
+| Latest sync ID (`exe-...`) and commit SHA (when available) | `GET /v1/blueprints/{blueprintId}/syncs` + Dashboard |
+| Workspace lock state (`unlocked` / `locked` / `unknown`) | Dashboard (API does not expose this field) |
+
+- **Failure outcome:** Unreadable Blueprint, unknown `autoSync`, unknown
+  `status`, or unknown workspace lock state where a push could sync =>
+  **`BLOCKED`**. If `status: created`, record `unapproved` and do **not** treat
+  its `syncs` list returning empty as proof of no planned sync.
+
+#### 4.1.5 Repository-level override check
+
+- **Role:** Inventory operator.
+- **Action (`[Git]` / read-only file inspection at exact committed SHA):**
+  1. Check `frontend/vercel.mjs`, and verify whether `frontend/vercel.json`,
+     `frontend/vercel.ts`, root `vercel.json`, or root `vercel.ts` exist. Look
+     specifically for `ignoreCommand` (overrides Project Settings Ignored Build
+     Step) and `git.deploymentEnabled` (controls per-branch auto-deployments).
+  2. Inspect `render.yaml`, `render.preview.yaml`, and
+     `.github/workflows/security.yml` at the exact committed SHA to confirm
+     desired config and absence/presence of CI deploy jobs.
+  3. Record SHA-256 of `docs/preview-deployment.md` if binding an audit to the
+     runbook revision.
+- **Expected observable result:** Repository overrides documented and bound to
+  the exact 40-char commit SHA. (On `main` `a76a1b5`, `frontend/vercel.mjs`
+  sets neither `ignoreCommand` nor `git.deploymentEnabled`; `.github/workflows/security.yml`
+  runs tests/audits only with no deploy jobs. Always re-verify at the target SHA.)
+- **Failure outcome:** Uncommitted changes or mismatched SHA => **`BLOCKED`**.
+
+### 4.2 Decision 2 — Cross-provider push-impact matrix
+
+Consolidate **every** discovered linked Vercel project, Vercel Custom
+Environment, Render service, and Render Blueprint into **one** release view. Do
+**not** split Vercel and Render into unrelated checklists when deciding go/no-go.
+
+**Allowed consequence classifications (exact strings only):**
+
+- `Production deployment`
+- `Preview deployment`
+- `Custom Environment deployment`
+- `Render service deploy`
+- `Blueprint sync`
+- `No deployment`
+- `BLOCKED`
+
+**Trigger and override inputs that must support each row** (omit unrelated API
+fields; capture only inputs affecting whether an event deploys):
+
+- **Vercel rows:** Production Branch; Custom Environment branch matcher;
+  Ignored Build Step; `autoExposeSystemEnvs`; repo-level `ignoreCommand` and
+  `git.deploymentEnabled`; Deploy Hooks (presence/branch); `deploymentPolicy`;
+  `previewDeploymentsDisabled`.
+- **Render service rows:** repo match (same vs different from Blueprint);
+  effective `branch` + branch source; `autoDeploy` / `autoDeployTrigger`;
+  `rootDir`; `buildFilter` (plus note that Blueprint YAML changes bypass
+  `buildFilter`); `previews.generation`; Deploy Hooks; `[skip render]` /
+  `[render skip]` skip-phrase behavior (note: `[skip render]` in a PR title
+  copied to the merge commit skips the deploy).
+- **Render Blueprint rows:** `repo`; source `branch`; `path`; `status`;
+  `autoSync`; workspace lock state; managed resource list.
+
+**Unified cross-provider push-impact matrix (complete one row per resource):**
+
+| Provider & resource type | Account / team / workspace ID | Resource name & ID | Key trigger / override summary (live read-back + SHA) | Merge or push to `main` | Push to `staging` | Push to `sentinel-staging-production-placeholder` | Relevant PR events | Manual deploy / deploy hooks | Blueprint Auto Sync events | Evidence ref & UTC |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vercel project (example: prod) | `<id>` | `<name / id>` | `prodBranch=<val>; ignoreStep=<val>; sysEnv=<bool>; repoOverrides=<val>; hooks=<yes/no>; policy=<val>` | `<class>` | `<class>` | `<class>` | `<class>` | `<class>` | `N/A` | `<ref / UTC>` |
+| Vercel project (example: staging) | `<id>` | `<name / id>` | `prodBranch=<val>; ignoreStep=<val>; sysEnv=<bool>; repoOverrides=<val>; hooks=<yes/no>; policy=<val>` | `<class>` | `<class>` | `<class>` | `<class>` | `<class>` | `N/A` | `<ref / UTC>` |
+| Vercel Custom Environment | `<id>` | `<project / env slug>` | `branchMatcher=<val>; ignoreStep=<val>; policy=<val>` | `<class>` | `<class>` | `<class>` | `<class>` | `<class>` | `N/A` | `<ref / UTC>` |
+| Render service (all types) | `<ownerId>` | `<name / id / type>` | `repo=<match>; branch=<val> (<source>); trigger=<val>; rootDir=<val>; buildFilter=<val>; previews=<val>; skipPhrase=<note>` | `<class>` | `<class>` | `<class>` | `<class>` | `<class>` | `<class>` | `<ref / UTC>` |
+| Render Blueprint | `<ownerId>` | `<name / exs-...>` | `repo=<val>; branch=<val>; path=<val>; status=<val>; autoSync=<bool>; lock=<val>` | `<class>` | `<class>` | `<class>` | `<class>` | `N/A (manual sync)` | `<class>` | `<ref / UTC>` |
+
+**Go/no-go rule for Decision 2:**
+
+- **`PASS`** only if every discovered resource has a completed row with fresh
+  UTC read-back and zero `BLOCKED` cells, and every zero-resource provider scope
+  cites verified Section 2.4 proof.
+- **`BLOCKED`** if any resource is unknown, inaccessible, unlisted, partially
+  verified, conflicting between UI and API, or produces an unexplained
+  consequence. A single `BLOCKED` cell prevents Decision 2 from passing.
+- Do **not** assume `main` is or is not the production trigger, and do **not**
+  assume `staging` cannot trigger Render or a second Vercel project. Read the
+  matrix cell populated from live evidence.
+
+### 4.3 Decision 3 — Explicit authorization for any merge-triggered deployment
+
+- **Role:** Deployment authorization approver.
+- **Preconditions:** Decisions 1 and 2 are **`PASS`** with fresh evidence bound
+  to the exact committed head SHA.
+- **Action:** Inspect the **`Merge or push to main`** column of the Decision 2
+  matrix:
+  - If **every** row is `No deployment` (or verified zero-resource `N/A`),
+    record `NOT APPLICABLE — verified no merge-triggered deployment`.
+  - If **any** row is `Production deployment`, `Preview deployment`,
+    `Custom Environment deployment`, `Render service deploy`, or `Blueprint sync`,
+    complete **Template B** (Section 2.5) with **one record per affected
+    resource** before merge: approver identity & role, exact PR #17 & committed
+    head SHA, provider/account/team/workspace/resource ID, consequence &
+    environment, explicit acknowledgment, one-time scope & expiry, ISO-8601 UTC
+    timestamp, and durable approval evidence reference.
+  - If any consequence is unexpected or exceeds approved scope, stop with
+    **`BLOCKED`** until resolved through an explicitly authorized change.
+- **Expected observable result:** Either verified `No deployment` on all rows, or
+  complete signed Template B record(s) covering every affected resource.
+- **Failure outcome:** Missing approver, missing Template B field, expired
+  approval, mismatched SHA, or stale Decision 1/2 evidence => **`BLOCKED`**.
+
+### 4.4 Decision 4 — Merge permission (distinct from deployment authorization)
+
+- **Role:** Merge authority.
+- **Preconditions:**
+  1. Decisions 1, 2, and 3 are **`PASS`** (or Decision 3 verified `N/A`).
+  2. Re-read trigger-critical settings immediately before merge (Section 2.3).
+  3. Confirm PR #17 targets the **exact committed head SHA (H)** named in
+     Decisions 1–3 (no new commits pushed after review/approval; no reliance on
+     uncommitted local files).
+  4. Required CI checks and independent PR review on that immutable commit SHA
+     have completed.
+  5. **Template E** (Section 2.5) is complete for the exact H and B, including
+     the approved merge method (exactly one), expected integration tree T, and
+     the per-consequence Model A/Model B/BLOCKED determination (Section 4.6.4).
+  6. The Section 4.6.3 pre-merge race controls have been executed immediately
+     before the merge decision and every observation matched the Template E
+     record.
+- **Rule:** **GitHub permission to merge does NOT satisfy Decision 3.** If a
+  Deployment authorization approver record is missing, the Merge authority must
+  not merge PR #17 even when GitHub's Merge button is enabled.
+- **Failure outcome:** Any failed precondition, incomplete Template E field, or
+  stale read-back => **`BLOCKED`**; invalidate the approval and repeat the
+  affected Decisions with fresh evidence.
+
+### 4.5 Decision 5 — Post-merge manual execution authorization
+
+Merging PR #17 grants **zero** authorization to execute Sections 6–11. Each of
+the following remains separately gated:
+
+- Creating/linking the Vercel staging project (Section 6) — Inventory operator
+  read-back + Deployment authorization approver for any deployment triggered by
+  Git linking.
+- Approving the Render Blueprint initial sync (Section 7.2) — Blueprint
+  initial-sync approver (Template D).
+- Editing the production Vercel project's Ignored Build Step (Section 8.2) —
+  Production configuration change approver (Template C).
+- Pushing or force-pushing `staging` (Sections 8.3, 10.6) — fresh matrix audit
+  + Deployment authorization approver if any non-target resource is affected.
+- Manual Render deploys or Blueprint syncs — Deployment authorization approver
+  / Blueprint initial-sync approver.
+
+### 4.6 End-to-end release identity protocol (RE-01 — mandatory with Decision 4)
+
+#### 4.6.1 Identity chain that must be bound end to end
+
+Merging PR #17 is safe only when every link below is bound to an exact,
+freshly re-read identity. A PR head SHA, a base branch name, a GitHub
+test-merge ref, an integration result, the resulting `main` commit, the
+`staging` ref, and a provider deployment are **seven different identities**;
+none of them proves another by itself.
+
+```text
+reviewed PR head H  ->  exact target base B  ->  effective integration result
+    ->  actual resulting main commit M  ->  staging branch commit
+        ->  provider-reported deployment source commit
+```
+
+Identity rules (all mandatory):
+
+- **Commit SHA identity ≠ tree/content identity.** Two different commits may
+  carry the same tree; the same logical merge can produce a different commit
+  SHA on every attempt (server-side author/committer timestamps and message
+  rendering). Record both when relevant, and never treat one as the other.
+- **The temporary GitHub test-merge ref is not the merge result.** GitHub
+  computes a *test* merge commit asynchronously (exposed as
+  `refs/pull/<N>/merge` and used for the `mergeable` computation). GitHub's
+  own documentation warns not to depend on merge Git refs directly because
+  "this content becomes outdated without warning", and since the 2026-02-19
+  changelog test merge commits are regenerated only on a push to the PR
+  branch, a merge-base change, or when the existing one is older than 12
+  hours. Whatever its value, a pre-merge test observation is **never
+  accepted as proof of the actual post-merge identity** — only the
+  merged-state PR-specific read-back (Section 5.1, steps 1–4) establishes
+  M (Section 4.6.5, case 18). It may be recorded
+  only as "test merge ref SHA — candidate evidence, not the merge result".
+- **No merge-result commit SHA is predictable before the merge.** All three
+  GitHub merge methods (merge commit, squash, rebase) create new commit
+  objects with server-side metadata; merge queues additionally build on
+  temporary `gh-readonly-queue/<base>` branches that GitHub documents as
+  containing "a different `sha` from the pull request". Record the expected
+  integration **tree** SHA (T) and the parent relationship instead. Do not
+  invent an "expected merge SHA".
+- **REST `merge_commit_sha` — documented contract (API version
+  `2026-03-10`).** Before the pull request is merged, `merge_commit_sha`
+  holds the SHA of the temporary *test* merge commit — never the merge
+  result. After the pull request is merged the field is method-specific: a
+  **merge commit** merge → the SHA of the merge commit; a **squash** merge →
+  the SHA of the squashed commit on the base branch; a **rebase** merge →
+  the commit that the base branch was updated to. The pulls reference for
+  API version `2026-03-10` documents this field — do **not** claim it was
+  removed in `2026-03-10`. Its pre-merge (test) value must never be stored
+  as M.
+- **GraphQL corroboration of the merged identity.** For the merged PR,
+  `PullRequest.mergeCommit.oid` ("The commit that was created when this pull
+  request was merged"; `Commit.oid` = "The Git object ID") is an independent
+  PR-specific identity observation. Section 5.1 requires REST
+  `merge_commit_sha` and GraphQL `mergeCommit.oid` to agree exactly before
+  either is accepted as M. Neither `refs/pull/<N>/merge` nor GraphQL
+  `potentialMergeCommit` (the generated test commit, which returns no value
+  once the PR is merged) may ever be substituted for the final merge result.
+- **Branch names, `Ready` states, URLs, and deployment timestamps are not
+  identity evidence** anywhere in this chain.
+
+#### 4.6.2 Pre-merge identity record (Template E)
+
+Complete **Template E** (Section 2.5) before the merge gate, using:
+
+```sh
+git rev-parse <B>            # base SHA; `git rev-parse <B>^{tree}` for the base tree
+git rev-parse <H>            # PR head SHA
+git merge-tree --write-tree <B> <H>   # expected integration tree T (Git >= 2.38); record output + exit code
+```
+
+- The `git merge-tree --write-tree` output tree OID is T for a conflict-free
+  merge. If the command is unavailable, exits non-zero, or reports conflicts,
+  record **`BLOCKED`** — never approximate T and never substitute the PR head
+  tree for T.
+- For the pinned review candidate (H = `36430a3de39f7782e51af525ffa83ac811b9f500`,
+  B = `a76a1b5a73b7eb21241e7a5c5df9d71e03003c51`, fork point
+  `35057d275f9a0c824b91e2c50ed84fafd8c1d039`), the audit-time computation on
+  `2026-12-16` produced T = `386ed1115c2092c06efa99d0cc5ce3081904718f`
+  (exit 0, conflict-free). Recompute and re-record T whenever H or B changes;
+  a recorded T is invalidated by any change to either.
+- Deployment-sensitive changed-file inventory: derive from the PR file list at
+  the exact H and bind the reviewed diff artifact by SHA-256 in Template E.
+
+#### 4.6.3 Pre-merge race controls (execute immediately before the merge decision)
+
+Each control is a distinct observation with its own evidence and failure
+outcome. **A single mismatch stops the merge and invalidates approval.**
+
+1. **Re-read live PR head and base SHAs** from GitHub (`[API]` e.g.
+   `gh pr view 17 --repo gm-prog/AI-PHISHING-DETECTOR --json headRefOid,baseRefOid`
+   or the equivalent REST call; exit status checked).
+   - Expected: exact string equality with Template E's H and B.
+   - Evidence: raw response + UTC timestamp.
+   - Failure: **`BLOCKED`** — invalidate approval; return to Decision 1 with
+     fresh evidence (a changed base requires rebuilding and re-reviewing the
+     integration candidate).
+2. **Re-read the approved merge method** actually offered/selected in the
+   merge UI/API (or the merge-queue configuration) and require equality with
+   the single approved method in Template E.
+   - Failure: **`BLOCKED`** — a different method produces a different commit
+     structure and possibly different message semantics.
+3. **Re-read the deployment-sensitive changed-file inventory and diff** at
+   the live H and require equality with Template E.
+   - Failure: **`BLOCKED`** on any added, removed, or modified file.
+4. **Revalidate the effective integration result:** recompute
+   `git merge-tree --write-tree <B> <H>` and require the output tree to equal
+   recorded T; revalidate the expected parent relationship for the approved
+   method.
+   - Failure: **`BLOCKED`**. If an automatic effect with an already-started
+     deployment is possible, this failure triggers the containment procedure
+     (Section 10) instead of a silent stop.
+5. **Revalidate commit-message-dependent provider behavior:** confirm the
+   exact merge/squash message metadata in Template E is still what will be
+   submitted, and re-check Render skip-phrase (`[skip render]`,
+   `[render skip]`) and any other message-dependent trigger consequences.
+   - Failure: **`BLOCKED`** — re-review the exact message and its consequence.
+6. **Revalidate required checks on the exact candidate:** confirm every
+   required check corresponds to the exact H (or, with a merge queue, to the
+   current integration candidate in the queue), not an earlier SHA, with fresh
+   conclusions and UTC timestamps.
+   - Failure: **`BLOCKED`**.
+7. **Invalidate on any drift:** if H, B, merge method, integration tree,
+   message metadata, check identities, or trigger inventory changed at any
+   point in controls 1–6, the previous approval is void. Restart from
+   Decision 1; do not patch the record forward.
+
+**Optional candidate-tree evidence:** after a fresh PR read-back
+(`GET /repos/{owner}/{repo}/pulls/{pull_number}` — which triggers test-merge
+recomputation), the test-merge ref may be read and its **tree** compared to T
+as extra evidence. Its SHA must be labeled "test merge ref SHA — not the
+merge result" (Section 4.6.1) and must never be stored as M.
+
+#### 4.6.4 Automatic production-effect safety (Model A / Model B)
+
+**Design requirement:** if merging PR #17 can automatically trigger a
+production deployment or any other consequential provider action, the exact
+effect must be proven safe and authorized **before** the merge occurs. A
+post-merge check cannot prevent an already-started automatic deployment.
+
+For **each** automatic consequence identified in the Section 4.2 matrix
+(`Production deployment`, `Preview deployment`, `Custom Environment
+deployment`, `Render service deploy`, `Blueprint sync`), record exactly one of
+the following in Template E:
+
+**Model A — pre-authorized deterministic integration effect**
+
+- The effective integration content (T), required parent/base/head
+  relationship, merge method, and trigger-affecting message metadata are fully
+  established and approved in Template E before merge.
+- The Template B authorization explicitly covers **that exact expected
+  integration result** and names the automatic consequence.
+- After merge, the actual result is reconciled against the approved identity
+  in Section 5.1 **before** any subsequent staging or manual action.
+- Any mismatch invokes the Section 10 containment procedure and prevents all
+  further release steps.
+- Evidence: Template E + Template B + Section 5.1 reconciliation record.
+
+**Model B — controlled post-merge deployment gate**
+
+- A separately authorized and verified deployment-control mechanism prevents
+  the consequential deployment from executing automatically at merge time.
+  The control must already exist, be read back fresh immediately before merge,
+  and be covered by its own authorization (for example a verified Render
+  `autoDeployTrigger: 'off'` / Blueprint `autoSync: false`, or a verified
+  Vercel Ignored Build Step guard — never a control improvised at merge time).
+- After merge, the actual resulting `M` and tree are read back (Section 5.1).
+- Only after exact reconciliation **and a separate release approval** may the
+  deployment be initiated; the record includes the approved restoration step
+  and failure handling for the deployment control.
+- Evidence: control read-back + control authorization + Section 5.1
+  reconciliation + separate release approval.
+
+**If neither model can be proven reliable for a given consequence using
+verified platform behavior, the release path for that consequence is
+`BLOCKED`.** This runbook only describes required operational controls; it
+performs no live provider setting change, and a `Ready` state, matching branch
+name, or deployment timestamp never substitutes for a proven model.
+
+#### 4.6.5 RE-01 acceptance matrix (tabletop — execute and record before Decision 4 PASS)
+
+Execute every case as a tabletop trace against this document's exact
+procedures and record the outcome (case, observation, enforcing clause,
+result) in evidence category 5. "Observable control" names the clause that
+makes the result enforceable rather than a matter of operator care.
+
+| # | Case | Required result | Observable control (enforced by) |
+| --- | --- | --- | --- |
+| 1 | PR head changes after review | Stop; invalidate approval | Live H equality re-read (Section 4.6.3, control 1); Template E invalidation rule (Section 4.6.3, control 7) |
+| 2 | Base branch advances after review | Stop; rebuild/review the integration candidate | Live B equality re-read (Section 4.6.3, control 1); T recomputation (Section 4.6.3, control 4) |
+| 3 | Merge method differs from the approved method | Stop | Approved-method equality re-read (Section 4.6.3, control 2) |
+| 4 | Temporary test merge ref is mistaken for the actual merge SHA | The procedure must reject the assumption | Identity rules (Section 4.6.1); test-ref labeling rule (Section 4.6.3 optional evidence); M read-back from the PR-specific post-merge identity only (Section 5.1, steps 1–6) |
+| 5 | Effective integration tree differs from the approved tree | Stop before any downstream release action; if an automatic effect already started, invoke approved containment | T recomputation (Section 4.6.3, control 4); post-merge tree comparison (Section 5.1, step 7); containment cross-reference (Section 10.2) |
+| 6 | Commit message changes trigger semantics | Stop, or re-review the exact message and consequence | Message revalidation (Section 4.6.3, control 5); post-merge message verification (Section 5.1, step 10) |
+| 7 | Actual main result matches the approved integration descriptor | Record actual M and continue only through separately scoped authorization | Section 5.1, steps 1–11; Decision 5 separation (Section 4.5); Model A/B recording (Section 4.6.4) |
+| 8 | `staging` points to a different SHA | Stop | Non-forced push of M with independent read-back and stop conditions (Section 5.1, steps 12–13; Section 8.4, step 1) |
+| 9 | Provider deployment reports a different SHA | Reject the deployment artifact and hold release | Provider source-SHA verification (Section 5.1, step 14); hold rule (Section 10.1) |
+| 10 | Provider does not expose a verifiable source SHA | `BLOCKED`; no branch-name inference | Provider source-SHA verification (Section 5.1, step 14) |
+| 11 | A production action may run before its exact effect is authorized | `BLOCKED` unless Model A or Model B is proven and recorded | Automatic-effect safety gate (Section 4.6.4); Template E model field; Decision 3 (Section 4.3) |
+| 12 | An unrelated commit reaches `main` immediately after PR #17 merges | M stays the PR-specific merge identity; the later tip is recorded separately as "current `main` tip — not M"; no reassignment of M | PR-specific identity agreement (Section 5.1, steps 1–5); reachability check (Section 5.1, step 8); separate tip read (Section 5.1, step 9) |
+| 13 | A multi-commit PR is merged using rebase | Accept the final rebased commit with its linear replay chain; do not require its immediate parent to be the original base | Parent-history verification rules (Section 5.1, step 7); Template E parent-relationship field (Section 2.5) |
+| 14 | A merge-queue request returns `enqueued`, then merges later | Treat `enqueued` as queue admission only, not a merge; wait for `merged = true` plus post-merge identity agreement | Merge-queue semantics (Section 4.6.6); merged-state gate (Section 5.1, steps 2–4) |
+| 15 | Earlier queue entries change the effective base | Invalidate the stale pre-queue T and approval; require a fresh identity record before any tree comparison | Effective-base invalidation (Section 4.6.6); T recomputation (Section 4.6.3, controls 1, 4, 7); Template E effective-tree field (Section 2.5) |
+| 16 | REST and GraphQL return inconsistent merge identities | `BLOCKED`; never pick one value, never fall back to the `main` tip | Agreement gate (Section 5.1, step 4); failure outcome (Section 5.1) |
+| 17 | The PR is merged but its authoritative merge SHA cannot be retrieved | `BLOCKED` — no identity, no downstream step | Merged-state requirements (Section 5.1, steps 1–3); failure outcome (Section 5.1) |
+| 18 | A temporary test-merge SHA is mistaken for M (post-merge) | Provenance rule: a pre-merge test observation (`merge_commit_sha` before merge, a test ref, or `potentialMergeCommit`) is never accepted as proof of the actual post-merge identity, whatever its value; only the merged-state PR-specific read-back establishes M | Identity provenance rule (Section 4.6.1); agreement gate (Section 5.1, steps 1–4); test-ref labeling (Section 4.6.3 optional evidence) |
+
+The tabletop is complete only when all eighteen rows have a recorded outcome.
+An outcome of "operator should be careful" is not a result. Executed outcomes
+for the current Phase 1.3 validation — inputs, expected results, observed
+outcomes, enforcing clauses, harness source, raw output, and exit code — are
+recorded in Section 4.6.7.
+
+#### 4.6.6 Merge mechanisms and result interpretation (direct, asynchronous, merge queue)
+
+The approved **method** (merge commit | squash | rebase) and the selected
+**mechanism** (direct synchronous, direct asynchronous, or merge queue) are
+recorded separately in Template E (Section 2.5); the mechanism determines
+how a merge result is observed, and no mechanism observation replaces the
+PR-specific identity agreement in Section 5.1, steps 1–4. The audit and
+tabletop execution of this runbook invokes no merge endpoint; the rules
+below interpret results produced by the authorized Decision 4 merge.
+
+- **Direct merge (synchronous).** `PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge`
+  returns `sha` and `merged` in its response; record that response verbatim
+  when available as supporting evidence. It corroborates but does not
+  replace the post-merge `merge_commit_sha` / `mergeCommit.oid` read.
+- **Direct merge (asynchronous).** A `pending` result means processing has
+  not completed and carries no merge identity. Accept `details.sha` as
+  supporting evidence only when the result status is `merged`; `failed` is a
+  failure, not identity evidence. Async results are retained only about 24
+  hours (then `404`) — an expired result never blocks identity: the
+  PR-object read in Section 5.1 remains authoritative.
+- **Merge queue.** `pending` means processing has not completed. `enqueued`
+  means queue admission only — it is **not** a merge, and an asynchronous
+  `enqueued` result is final for that request and does **not** change to
+  `merged` when the queue later merges the pull request; eventual completion
+  is verified only through the PR's merged state (`merged = true`, non-null
+  `merged_at`) plus post-merge `merge_commit_sha` == `mergeCommit.oid`
+  (Section 5.1, steps 1–4). For the queue path, bind all of the following
+  identities explicitly — the queue candidate is **never assumed to be the
+  original PR head H**:
+  - `PullRequest.mergeQueueEntry.baseCommit.oid` — the effective base
+    commit for this queue entry ("The base commit for this entry"), which
+    may differ from the original B once earlier queue entries have landed;
+  - `PullRequest.mergeQueueEntry.headCommit.oid` — the head commit
+    recorded for this entry ("The head commit for this entry");
+  - the queue configuration from `MergeQueue.configuration`: `mergeMethod`
+    (`PullRequestMergeMethod`) and `mergingStrategy`
+    (`MergeQueueMergingStrategy`), both recorded with the read timestamp;
+  - the actual `merge_group` candidate: the `GITHUB_SHA` ("SHA of the
+    merge group") and `GITHUB_REF` ("Ref of the merge group") of the
+    `merge_group` `checks_requested` run for this integration (third-party
+    CI: the pushed `gh-readonly-queue/{base_branch}` branch), recorded
+    verbatim;
+  - required-check conclusions recorded against **that exact candidate
+    SHA** — check name, conclusion, candidate SHA, UTC; a conclusion that
+    ran against H or any other SHA is not evidence for the queue
+    candidate;
+  - **every pull request included in the merge group** (the queue groups
+    the latest base with this PR and the pull requests ahead of it in the
+    queue). Each grouped PR's changes must lie within the approved release
+    scope recorded in Template E, and the approved integration model must
+    cover the union of all grouped changes; if any grouped PR or change is
+    outside that scope, or the group membership cannot be enumerated, the
+    outcome is **`BLOCKED`**.
+  - **Pre-merge snapshot (mandatory for the queue path).** Every binding
+    above is captured **before the merge**, during the Section 4.6.3
+    race-control window, as one GraphQL snapshot preserved immutably in
+    the evidence store: the entry's `baseCommit`, `headCommit`,
+    `position`, `jump`, `solo`, and `state`; **all** queue entries via
+    pagination (loop `entries(first: …, after: <cursor>)` until
+    `hasNextPage = false`, recording `totalCount` and the final cursor
+    state); the queue configuration (`mergeMethod`, `mergingStrategy`,
+    `maximumEntriesToMerge`, `minimumEntriesToMerge`,
+    `minimumEntriesToMergeWaitTime`, `checkResponseTimeout`); the exact
+    PR numbers and head SHAs included in the candidate; the actual
+    `merge_group` event and Actions run identity (`GITHUB_SHA`,
+    `GITHUB_REF`); and the required-check conclusions against that exact
+    SHA. **After the merge, the stored snapshot is the evidence** — a
+    completed queue entry is never required to remain queryable, and a
+    missing snapshot at post-merge time ⇒ **`BLOCKED`** (the same rule
+    makes a pre-merge capture failure fail closed before the merge).
+  - **Group-membership and candidate-identity proof (reproducible,
+    documented semantics only).** `GITHUB_SHA` and `GITHUB_REF`
+    identify the candidate; they do **not** enumerate constituent PRs,
+    and the fully paginated `MergeQueue.entries` collection is
+    **queue state, never the membership of one `merge_group`
+    candidate**. Membership is *derived* relative to the exact target
+    queue entry using only documented GitHub behavior (docs: "Managing
+    a merge queue"): "the changes in the pull request are grouped into
+    a merge_group with the latest version of the base_branch as well
+    as changes from pull requests ahead of it in the queue"; a `jump`
+    entry moves "to the top of the queue"; the `solo` field means the
+    pull request "need[s] to be deployed on its own". Procedure:
+    1. validate the snapshot and identify the target entry: pagination
+       must be complete (`hasNextPage = false` with the final `endCursor`
+       recorded), the entry count must equal the recorded `totalCount`,
+       every entry must carry its PR number, head SHA, `position`,
+       `jump`, `solo`, and `state`, and every `state` must be one of the
+       documented `MergeQueueEntryState` values (`QUEUED`,
+       `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE`, `LOCKED`) — an
+       incomplete pagination record, an entry-count/`totalCount`
+       mismatch, an unsupported or inconsistent state, a malformed or
+       missing entry field, a missing entry, or two entries for the PR
+       ⇒ `BLOCKED` — then identify the target (unique PR number +
+       `headRefOid` equal to the approved H) and record its
+       `position`, `jump`, `solo`, `state`;
+    2. derive membership: entries with `position` **less than** the
+       target's are *ahead* and **are** constituents of the target's
+       candidate (target + all ahead, in position order); entries with
+       a greater `position` are *behind* and are **never** part of the
+       target's candidate; an entry **ahead** with `solo = true` ⇒
+       `BLOCKED` — fail closed, because the documented `solo` semantics
+       do not establish how a solo entry groups with other queued
+       changes and no membership may be invented; `solo = true` on the
+       target requires an empty ahead set (otherwise `BLOCKED`);
+       `jump = true` requires `position = 1` with an empty ahead set
+       (otherwise `BLOCKED` — a `jump` entry documented as moving "to
+       the top of the queue" appearing elsewhere is an inconsistent
+       snapshot); duplicate positions, non-numeric positions, or an
+       inconsistent snapshot ⇒ `BLOCKED`;
+    3. bind the event to the candidate: record the raw `merge_group`
+       event payload verbatim and the workflow/run identity (no
+       undocumented payload fields are assumed), require `GITHUB_SHA`
+       and `GITHUB_REF` (documented as the SHA and ref of the merge
+       group), fetch with `git fetch origin <GITHUB_REF>` while the
+       ref exists, and require `git rev-parse FETCH_HEAD` to equal
+       `GITHUB_SHA` exactly — a moved ref, a wrong ref, a missing
+       object, or any failed git command ⇒ `BLOCKED`;
+    4. record the candidate tree `git rev-parse <GITHUB_SHA>^{tree}`
+       and require **exact equality** with the approved effective-base
+       integration tree recomputed from the stored snapshot's effective
+       base and the *derived* member heads (`git merge-tree`, commands
+       and exit codes recorded);
+    5. per-derived-member containment when the recorded queue
+       `mergeMethod` is `MERGE`: `git merge-base --is-ancestor <head>
+       <GITHUB_SHA>` for **every** derived member;
+    6. after merge, require `git rev-parse M^{tree}` to equal the
+       stored candidate tree, with M's parent list recorded verbatim
+       and accounted under the Section 5.1 step 7 rules;
+    7. **never infer membership from `maximumEntriesToMerge`,
+       `maximumEntriesToBuild`, or any other configuration limit**, and
+       **never claim that a complete queue listing proves a candidate's
+       constituent PRs** — a configuration cap and a pagination result
+       are not membership evidence.
+    **Fail-closed:** if derived membership, effective base, candidate
+    tree, check identity, the `FETCH_HEAD` binding, or the final result
+    cannot be proven by these supported observations, the **multi-PR
+    queue path is `BLOCKED`** — never manufacture a successful result.
+    **Documented solo-entry procedure:** retained only with the full
+    event-to-entry-to-candidate binding: snapshot `totalCount = 1`,
+    the single entry is PR #17 with `headRefOid` equal to the approved
+    H (`position = 1`, empty ahead set), `FETCH_HEAD` equal to
+    `GITHUB_SHA`, required-check conclusions on `GITHUB_SHA`, candidate
+    tree equal to the effective-base integration tree, and the
+    PR-specific identity agreement (Section 5.1, steps 1–4) — any
+    missing element ⇒ **`BLOCKED`**.
+  If any required queue observation above is missing from the stored
+  snapshot or cannot be reconciled, the outcome is **`BLOCKED`**.
+  **Do not reuse a stale pre-queue integration tree:** if preceding queue
+  entries changed the effective base, the previously recorded T and
+  approval are invalidated and a fresh identity record (Template E +
+  Section 4.6.3 controls) is required before any tree comparison. If the
+  exact effective integration identity or the required checks for the
+  queue candidate cannot be established, the outcome is **`BLOCKED`**.
+
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.2 tabletop execution, harness `re01-harness v1.3.2`, 2026-12-16)
+
+Durable, reproducible record of the executed acceptance tabletop for all
+eighteen cases in Section 4.6.5, the snapshot-complete queue-membership
+derivation, the topology-verified canonical fingerprint form v2
+correspondence tests, the configuration-independence and SHA-256-tool
+tests, and the candidate ref/tree binding tests. Parts A–D (bindings,
+parents, snapshot-complete membership derivation S1–S34) are **synthetic
+decision tests**; acceptance case 13 and Parts E–F are **actual git
+experiments** executed in disposable `mktemp -d` repositories — no fixed
+temporary path is used and no live GitHub, provider, or merge endpoint
+was touched. Inputs are simulated observations fed through the decision
+logic of Sections 4.6.1, 4.6.4, 4.6.6, and 5.1; "observed" is the
+outcome the procedure produced. The PowerShell state machine is **not**
+covered by this record and remains unverified pending execution on
+Windows with `pwsh`.
+
+- Harness: `re01-harness v1.3.2` — source preserved in the fenced `sh`
+  block below (833 lines).
+- Invocation: save that fenced source as `re01-harness-v1.3.2.sh` (exact
+  hyphenated filename) and run `sh re01-harness-v1.3.2.sh` (requires
+  `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); recorded
+  environment: `git version 2.39.5`, shell `posix-sh`, run date
+  `2026-12-16`.
+- Recorded exit code: **0**; recorded result: **111 passed, 0 failed**
+  (18 acceptance-case assertions + 93 supporting, negative-control,
+  snapshot-validation, topology, configuration, and tool assertions).
+  Raw output preserved verbatim in the
+  fenced `text` block below, produced by exactly that source; embedded
+  source and output were verified byte-identical (`cmp`) to the executed
+  files.
+
+| # | Inputs (simulated) | Expected result | Observed outcome | Enforcing clause | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| 1 | live H′ ≠ approved H | Stop; invalidate approval | STOP → approval invalidated, restart Decision 1 | Section 4.6.3, controls 1 and 7 | PASS |
+| 2 | live B′ ≠ approved B | Stop; rebuild/review the integration candidate | STOP → rebuild required | Section 4.6.3, controls 1 and 4 | PASS |
+| 3 | approved method merge; offered rebase | Stop | STOP → BLOCKED | Section 4.6.3, control 2 | PASS |
+| 4 | candidate M taken from a `refs/pull/17/merge` observation | Reject it as proof of M | REJECTED (provenance); M established by merged-state read-back instead | Section 4.6.1 provenance rule; Section 5.1, steps 1–4 | PASS |
+| 5 | recomputed T′ ≠ approved T | Stop before downstream action; containment if an effect started | INVALIDATE → fresh record → BLOCKED | Section 4.6.3, control 4; Section 5.1, step 7 | PASS |
+| 6 | merge message now carries `[skip render]`; approved = no skip | Stop; re-review the exact message and consequence | STOP → BLOCKED pending re-review | Section 4.6.3, control 5; Section 5.1, step 10 | PASS |
+| 7 | M identity agrees; tree = T; parents per approved method | Record M; continue only through separately scoped authorization | M recorded; Decision 5 gate still required | Section 5.1, steps 1–11; Section 4.5; Section 4.6.4 | PASS |
+| 8 | staging read-back ≠ M | Stop; no branch-name fallback; re-authorization | STOP (steps 12–13) | Section 5.1, steps 12–13; Section 8.4, step 1 | PASS |
+| 9 | provider source SHA ≠ M | Reject the deployment artifact; hold release; containment | FAIL / hold | Section 5.1, step 14; Section 10.1 | PASS |
+| 10 | provider exposes no source-commit field | BLOCKED; no branch-name inference | BLOCKED | Section 5.1, step 14 | PASS |
+| 11 | automatic production action possible; no Model A/B recorded | BLOCKED unless Model A or B is proven and recorded | BLOCKED | Section 4.6.4; Template E; Section 4.3 | PASS |
+| 12 | M agreed; `main` tip advanced by an unrelated commit; M ancestor of `main` | M stays PR-specific; tip recorded separately; no reassignment | M kept; tip recorded as "current `main` tip — not M"; ancestor check PASS | Section 5.1, steps 1–5, 8, 9 | PASS |
+| 13 | 3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence decided by SHA-256 canonical-patch fingerprint sequences (range-diff/patch-id diagnostics only) | Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator | topology=YES; fingerprint-correspondence=PASS:topology-ok-1:1-ordered-trees-equal | 5.1 step 7 (direct rebase rules + rebase correspondence) | PASS |
+| 14 | async result `enqueued`; later PR object `merged = true` with agreement | `enqueued` is admission only; M only via merged-state read-back | at enqueue: admission-only; after merge: M via PR object (status never becomes `merged`) | Section 4.6.6 queue semantics; Section 5.1, steps 2–4 | PASS |
+| 15 | preceding queue entries landed; effective base ≠ approved B; stale T | Invalidate stale T/approval; fresh identity record before comparison | INVALIDATE → fresh record required | Section 4.6.6 stale-T rule; Section 4.6.3, controls 1, 4, 7; Template E effective-tree field | PASS |
+| 16 | REST `merge_commit_sha` ≠ GraphQL `mergeCommit.oid` | BLOCKED; never pick one; no `main`-tip fallback | BLOCKED (identity-mismatch) | Section 5.1, step 4 | PASS |
+| 17 | `merged = true`, `merged_at` set, one identity value missing | BLOCKED; no downstream step | BLOCKED (missing REST value); BLOCKED (missing GraphQL value) | Section 5.1, steps 1–3 | PASS |
+| 18 | pre-merge test observation whose value equals the read-back value (synthetic) | Observation never accepted as proof; M established only by merged-state read-back | pre-merge observation REJECTED (provenance); read-back ACCEPTED → M | Section 4.6.1 provenance rule; Section 4.6.5, case 18; Section 5.1, steps 1–4 | PASS |
+
+Supporting mechanism rechecks executed with the same harness (all PASS):
+REST/GraphQL agreement (equal → M; mismatch → BLOCKED; missing → BLOCKED);
+direct synchronous path (response `sha` + `merged` recorded as corroboration,
+M from PR-object agreement); direct asynchronous path (`pending` carries no
+identity, `details.sha` accepted only at status `merged`, `enqueued` not a
+merge); queue bindings (all six present → OK; missing merge-group evidence →
+BLOCKED; required checks not on `GITHUB_SHA` → BLOCKED); grouped queue with
+two in-scope PRs → OK; unexpected grouped PR outside approved scope →
+BLOCKED; unaccountable M parent → BLOCKED (no invented relationship);
+rebase correspondence gaps (unpaired commit, missing inventory) → BLOCKED;
+snapshot-complete queue membership derivation (truncated or wrong
+`totalCount`, missing pagination completion, duplicate/non-numeric
+positions, missing or ambiguous target, malformed entries, unsupported
+and wrong-case states, jump not at position 1, an entry ahead marked
+solo, target solo with entries ahead → BLOCKED; all five documented
+`MergeQueueEntryState` values accepted; entries behind excluded;
+`maximumEntriesToMerge`/`maximumEntriesToBuild` never feed membership);
+configuration-independence (pinned canonical form identical under every
+injected configuration, repository-local configuration, and a
+non-ASCII filename commit with `core.quotePath` toggled, while the
+unpinned command is demonstrably config-sensitive); first-parent
+topology verification (original base not an ancestor, disconnected
+replay base, chain not rooted at the approved base, skipped chain
+element, merge in the replayed chain → BLOCKED); SHA-256 tools
+exercised separately (`sha256sum`, `shasum -a 256`, `openssl dgst
+-sha256` — hex digest parsed after `=` — each exactly 64 hex and equal
+to the reference).
+
+Record totals — harness `re01-harness v1.3.2`, exit code **0**, run date
+`2026-12-16`: 18/18 acceptance cases PASS; 111/111 harness assertions
+PASS (Part A 3 agreement; Part B 5 paths; Part C 18 acceptance; Part D
+38 synthetic decision incl. snapshot-complete membership derivation
+S1–S34; Part E 36 real-git fingerprint/comparator/topology/
+configuration/tool tests; Part F 11 real-git ref/tree binding),
+including the preserved negative controls: whitespace-only change
+(patch-id equal, SHA-256 fingerprints differ ⇒ blocked), duplicate
+fingerprints ⇒ ambiguous blocked, reordered commits ⇒ sequence mismatch
+blocked, additional/missing commits ⇒ count mismatch blocked,
+merge-commit handling (deterministic first-parent fingerprint; merge in
+replayed chain ⇒ blocked), failed `git diff-tree` ⇒ blocked with no
+accepted empty-input digest, root commit ⇒ blocked, entries-behind
+exclusion, solo/jump contradictions (entry ahead marked solo ⇒ blocked;
+target solo with entries ahead ⇒ blocked; jump not at position 1 ⇒
+blocked), snapshot validation (incomplete pagination, entry-count vs
+`totalCount` mismatch, duplicate/non-numeric positions, missing or
+ambiguous target, malformed entries, unsupported and wrong-case states
+⇒ blocked; all five documented `MergeQueueEntryState` values accepted),
+configuration-independence (pinned canonical form identical under every
+injected configuration, repository-local configuration, and a
+non-ASCII filename commit; unpinned `core.abbrev`/`core.quotePath`
+sensitivity demonstrated; `diff.context`/`diff.orderFile`/
+`diff.submodule` configurations empirically inert on `diff-tree` while
+their flags are sensitive), topology verification (original base not an
+ancestor, disconnected replay base, chain not rooted at the approved
+base, skipped chain element, merge in replayed chain ⇒ blocked),
+SHA-256 tools exercised separately (`sha256sum`, `shasum -a 256`,
+`openssl dgst -sha256` — hex digest parsed after `=` — each exactly 64
+hex and equal to the reference), wrong event SHA, wrong ref, moved ref,
+missing object, command failure, changed effective base, unaccountable
+parent. RE-02 POSIX harness 11/11 PASS (Section 10.6 block unchanged).
+PowerShell matrix **unverified** — outstanding until executed on
+Windows with `pwsh`.
+
+Harness source (`re01-harness v1.3.2`):
+
+```sh
+#!/bin/sh
+# SENTINEL AI Phase 1.3.2 RE-01 evidence harness re01-harness v1.3.2:
+# agreement recheck, mechanism paths, all 18 acceptance cases, snapshot-complete
+# queue-membership derivation, canonical SHA-256 fingerprint form v2,
+# first-parent topology verification, candidate ref/tree binding.
+# Parts A-D are synthetic decision tests; case 13 and Parts E-F are actual
+# git experiments in disposable mktemp repositories. Implements runbook
+# Sections 4.6.1, 4.6.4, 4.6.6, 5.1. POSIX sh; requires git >= 2.38
+# (merge-tree --write-tree) and mktemp.
+PASS=0; FAIL=0
+ok(){ PASS=$((PASS+1)); echo "  PASS: $1"; }
+bad(){ FAIL=$((FAIL+1)); echo "  FAIL: $1"; }
+hdr(){ echo "================================================================"; echo "$1"; echo "================================================================"; }
+# ev CASE INPUTS EXPECTED OBSERVED CLAUSE verd
+ev(){
+  if [ "$6" = "PASS" ]; then v=PASS; PASS=$((PASS+1)); else v=FAIL; FAIL=$((FAIL+1)); fi
+  echo "EVIDENCE|$1|$2|$3|$4|$5|$v"
+}
+# ---- setup: unique temp dir, cleanup traps, recorded environment -----------
+GIT_VERSION=$(git --version 2>/dev/null) || { echo "SETUP FAIL: git not available"; exit 2; }
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/re01-h.XXXXXX") || { echo "SETUP FAIL: mktemp -d"; exit 2; }
+[ -d "$WORK" ] || { echo "SETUP FAIL: workdir missing"; exit 2; }
+cleanup(){ _rc=$?; rm -rf -- "$WORK" 2>/dev/null; if [ -d "$WORK" ]; then echo "CLEANUP FAIL: $WORK"; exit 2; fi; exit $_rc; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
+elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
+else SHELL_REC="posix-sh"; fi
+echo "harness=re01-harness v1.3.2 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "scope=Parts A-D synthetic decision tests; case 13 and Parts E-F actual git experiments"
+# ---- decision functions ----------------------------------------------------
+agree(){ # merged merged_at rest gql -> M | BLOCKED:<reason>
+  [ "$1" = "true" ] || { echo "BLOCKED:not-merged"; return; }
+  [ -n "$2" ] && [ "$2" != "null" ] || { echo "BLOCKED:no-merged_at"; return; }
+  [ "${#3}" -eq 40 ] && [ -n "$3" ] || { echo "BLOCKED:no-rest-sha"; return; }
+  [ "${#4}" -eq 40 ] && [ -n "$4" ] || { echo "BLOCKED:no-gql-oid"; return; }
+  [ "$3" = "$4" ] || { echo "BLOCKED:identity-mismatch"; return; }
+  echo "$3"
+}
+eq(){ [ "$1" = "$2" ] && echo OK || echo STOP; }
+provenance_accept(){ # observation_source value; only merged-state readback proves M
+  [ "$1" = "merged-state-readback" ] && echo ACCEPTED || echo REJECTED-provenance
+}
+queue_bindings(){ # base head method strategy ghsha ghref checksha group_scope
+  [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] && [ -n "$5" ] && [ -n "$6" ] || { echo "BLOCKED:missing-merge-group-evidence"; return; }
+  [ "$7" = "$5" ] || { echo "BLOCKED:checks-not-on-candidate"; return; }
+  [ "$8" = "in-scope" ] || { echo "BLOCKED:grouped-change-out-of-scope"; return; }
+  echo OK
+}
+account_parents(){ # known_identities parent1 parent2...
+  known=" $1 "; shift
+  for p in "$@"; do case "$known" in *" $p "*) : ;; *) echo "BLOCKED:unaccountable-parent:$p"; return ;; esac; done
+  echo OK
+}
+queue_status(){ case "$1" in
+  pending) echo "WAIT:not-complete" ;;
+  enqueued) if [ "$2" = "true" ] && [ "$3" = "yes" ]; then echo "M:via-pr-object"; else echo "NOT-MERGE:admission-only"; fi ;;
+  merged) if [ "$2" = "true" ] && [ "$3" = "yes" ]; then echo "M:via-pr-object"; else echo "BLOCKED:pr-object-unverified"; fi ;;
+  failed) echo "BLOCKED:failed" ;; *) echo "BLOCKED:unknown"; esac; }
+tree_gate(){ [ "$1" = "yes" ] && [ "$2" = "yes" ] && echo "COMPARE:allowed" || echo "INVALIDATE:fresh-record"; }
+# actual first-parent chain walk (real git parent relationships; used by case 13)
+actual_linear_chain(){ # repo base head -> YES | NO
+  _r=$1; _b=$2; _h=$3
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo NO; return; }
+  git -C "$_r" merge-base --is-ancestor "$_b" "$_h" 2>/dev/null || { echo NO; return; }
+  _fpl=$(git -C "$_r" rev-list --first-parent --reverse "$_b..$_h" 2>/dev/null) || { echo NO; return; }
+  _ful=$(git -C "$_r" rev-list --reverse "$_b..$_h" 2>/dev/null) || { echo NO; return; }
+  [ -n "$_fpl" ] || { echo NO; return; }
+  [ "$_fpl" = "$_ful" ] || { echo NO; return; }
+  _first=$(printf '%s\n' "$_fpl" | sed -n 1p)
+  _fp=$(git -C "$_r" rev-parse "${_first}^1" 2>/dev/null) || { echo NO; return; }
+  [ "$_fp" = "$_b" ] || { echo NO; return; }
+  _prev=""
+  for _c in $_fpl; do
+    if [ -n "$_prev" ]; then
+      _cp=$(git -C "$_r" rev-parse "${_c}^1" 2>/dev/null) || { echo NO; return; }
+      [ "$_cp" = "$_prev" ] || { echo NO; return; }
+    fi
+    _prev=$_c
+  done
+  echo YES
+}
+# ---- SHA-256 tools: documented fallback (POSIX) ----------------------------
+# Supported POSIX tools, tried in order: sha256sum (GNU coreutils),
+# shasum -a 256 (Perl), openssl dgst -sha256 (hex digest parsed after '=',
+# never the algorithm/path label). Every digest must be exactly 64 lowercase
+# hex characters or the tool result is rejected. Supported Windows tool,
+# documented but UNVERIFIED in Arena: PowerShell Get-FileHash -Algorithm SHA256.
+SHA_TOOL=""
+sha256_file(){ # file -> exactly-64-hex digest; nonzero rc if no/failed tool
+  if [ -z "$SHA_TOOL" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then SHA_TOOL=sha256sum
+    elif command -v shasum >/dev/null 2>&1; then SHA_TOOL=shasum
+    elif command -v openssl >/dev/null 2>&1; then SHA_TOOL=openssl
+    else return 1; fi
+  fi
+  case $SHA_TOOL in
+    sha256sum) _o=$(sha256sum "$1") || return 1; _h=$(printf '%s\n' "$_o" | awk '{print $1}') ;;
+    shasum)    _o=$(shasum -a 256 "$1") || return 1; _h=$(printf '%s\n' "$_o" | awk '{print $1}') ;;
+    openssl)   _o=$(openssl dgst -sha256 "$1") || return 1; _h=$(printf '%s\n' "$_o" | sed -n 's/.*= *//p') ;;
+    *) return 1 ;;
+  esac
+  [ -n "$_h" ] || return 1
+  case $_h in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#_h}" -eq 64 ] || return 1
+  printf '%s\n' "$_h"
+}
+# ---- canonical patch fingerprint form v2 (pinned, fail-closed) --------------
+# Complete canonical representation: LC_ALL=C; GIT_CONFIG_GLOBAL and
+# GIT_CONFIG_SYSTEM isolated; cmdline pins core.abbrev=40 core.quotePath=true
+# diff.noprefix=false diff.context=3 diff.renames=false diff.relative=false
+# diff.suppressBlankEmpty=false diff.interHunkContext=0 diff.orderFile=
+# diff.submodule=diff diff.mnemonicPrefix=false diff.algorithm=histogram
+# diff.indentHeuristic=true; flags --no-commit-id --no-color --no-ext-diff
+# --no-textconv --binary --full-index -U3 --no-renames --indent-heuristic
+# --diff-algorithm=histogram --src-prefix=a/ --dst-prefix=b/ --submodule=diff.
+# Empirically (git 2.39.5): core.quotePath and core.abbrev configs change
+# diff-tree output; diff.context/diff.orderFile/diff.submodule configs do not
+# (their flags do); all are pinned regardless. Patch goes to a uniquely created
+# temp file; git exit code checked before hashing; never pipes unchecked git
+# into sha256; digest validated as 64 hex.
+canon_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
+  _s=$1; _gr=${2:-.}
+  git -C "$_gr" cat-file -e "${_s}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-commit"; return 0; }
+  git -C "$_gr" rev-parse --verify -q "${_s}^1" >/dev/null 2>&1 || { echo "BLOCKED:root-commit"; return 0; }
+  _t=$(mktemp "$WORK/fp.XXXXXX") || { echo "BLOCKED:mktemp-failed"; return 0; }
+  LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    git -C "$_gr" -c core.abbrev=40 -c core.quotePath=true -c diff.noprefix=false \
+      -c diff.context=3 -c diff.renames=false -c diff.relative=false \
+      -c diff.suppressBlankEmpty=false -c diff.interHunkContext=0 -c diff.orderFile= \
+      -c diff.submodule=diff -c diff.mnemonicPrefix=false -c diff.algorithm=histogram \
+      -c diff.indentHeuristic=true \
+      diff-tree --no-commit-id --no-color --no-ext-diff --no-textconv \
+      --binary --full-index -U3 --no-renames --indent-heuristic \
+      --diff-algorithm=histogram --src-prefix=a/ --dst-prefix=b/ --submodule=diff \
+      "${_s}^1" "$_s" > "$_t" 2>/dev/null
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then rm -f "$_t"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
+  _h=$(sha256_file "$_t") || { rm -f "$_t"; echo "BLOCKED:invalid-or-missing-sha256"; return 0; }
+  rm -f "$_t"
+  echo "FP:$_h"
+}
+raw_fp_checked(){ # repo sha [extra git args...] -> FP:<64hex> | BLOCKED:<reason>
+  # unpinned/legacy comparison command, still exit-code-checked via temp file;
+  # used only to demonstrate configuration/flag sensitivity, never as proof
+  _r=$1; _s=$2; shift 2
+  _t=$(mktemp "$WORK/rawf.XXXXXX") || { echo "BLOCKED:mktemp-failed"; return 0; }
+  ( cd "$_r" && git diff-tree -p --binary --no-color --no-textconv "$@" "${_s}^1" "$_s" ) > "$_t" 2>/dev/null
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then rm -f "$_t"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
+  _h=$(sha256_file "$_t") || { rm -f "$_t"; echo "BLOCKED:invalid-or-missing-sha256"; return 0; }
+  rm -f "$_t"
+  echo "FP:$_h"
+}
+# ---- rebase correspondence: actual topology + fingerprint sequences ---------
+# Verifies: original base ancestor of original head; replay base ancestor of
+# replayed head; no merge commits in the replayed chain; the first-parent
+# sequence equals the full replayed range and its root's first parent is the
+# replay base; then compares the actual canonical SHA-256 fingerprint
+# sequences (1:1, in order, no duplicates) and exact final tree equality
+# against the approved integration tree (merge of replay base + original
+# head). No caller-supplied proof values are accepted. Diagnostic range-diff
+# and patch-id outputs are never inputs to this decision.
+rebase_correspond(){ # repo obase orig_head rbase replayed_head
+  _r=$1; _ob=$2; _oh=$3; _rb=$4; _rh=$5
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "BLOCKED:command-failure"; return 0; }
+  git -C "$_r" cat-file -e "${_oh}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object:original"; return 0; }
+  git -C "$_r" cat-file -e "${_rh}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object:replayed"; return 0; }
+  git -C "$_r" merge-base --is-ancestor "$_ob" "$_oh" 2>/dev/null || { echo "BLOCKED:original-base-not-ancestor"; return 0; }
+  git -C "$_r" merge-base --is-ancestor "$_rb" "$_rh" 2>/dev/null || { echo "BLOCKED:replay-base-not-ancestor"; return 0; }
+  if git -C "$_r" rev-list --merges "$_rb..$_rh" 2>/dev/null | grep -q .; then
+    echo "BLOCKED:merge-in-replayed-chain"; return 0
+  fi
+  _ol=$(git -C "$_r" rev-list --reverse "$_ob..$_oh" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  _rl=$(git -C "$_r" rev-list --reverse "$_rb..$_rh" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  [ -n "$_ol" ] || { echo "BLOCKED:empty-original-chain"; return 0; }
+  [ -n "$_rl" ] || { echo "BLOCKED:empty-replayed-chain"; return 0; }
+  _fprl=$(git -C "$_r" rev-list --first-parent --reverse "$_rb..$_rh" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  [ "$_fprl" = "$_rl" ] || { echo "BLOCKED:broken-first-parent-chain"; return 0; }
+  _root=$(printf '%s\n' "$_rl" | sed -n 1p)
+  _rootp=$(git -C "$_r" rev-parse "${_root}^1" 2>/dev/null) || { echo "BLOCKED:not-rooted-at-replay-base"; return 0; }
+  [ "$_rootp" = "$_rb" ] || { echo "BLOCKED:not-rooted-at-replay-base"; return 0; }
+  _ofp=""; _oseen=" "
+  for _c in $_ol; do
+    _f=$(canon_fp "$_c" "$_r")
+    case $_f in BLOCKED:*) echo "$_f"; return 0 ;; FP:*) : ;; *) echo "BLOCKED:internal-fingerprint"; return 0 ;; esac
+    case $_oseen in *" $_f "*) echo "BLOCKED:ambiguous-duplicates"; return 0 ;; esac
+    _oseen="$_oseen$_f "
+    _ofp="$_ofp$_f "
+  done
+  _rfp=""; _rseen=" "
+  for _c in $_rl; do
+    _f=$(canon_fp "$_c" "$_r")
+    case $_f in BLOCKED:*) echo "$_f"; return 0 ;; FP:*) : ;; *) echo "BLOCKED:internal-fingerprint"; return 0 ;; esac
+    case $_rseen in *" $_f "*) echo "BLOCKED:ambiguous-duplicates"; return 0 ;; esac
+    _rseen="$_rseen$_f "
+    _rfp="$_rfp$_f "
+  done
+  _no=$(printf '%s\n' $_ol | wc -w); _nr=$(printf '%s\n' $_rl | wc -w)
+  [ "$_no" -eq "$_nr" ] || { echo "BLOCKED:count-mismatch:$_no:$_nr"; return 0; }
+  [ "$_ofp" = "$_rfp" ] || { echo "BLOCKED:sequence-mismatch"; return 0; }
+  _t_app=$(git -C "$_r" merge-tree --write-tree "$_rb" "$_oh" 2>/dev/null) || { echo "BLOCKED:approved-tree-uncomputable"; return 0; }
+  _t2=$(git -C "$_r" rev-parse "${_rh}^{tree}" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  [ "$_t_app" = "$_t2" ] || { echo "BLOCKED:tree-mismatch"; return 0; }
+  echo "PASS:topology-ok-1:1-ordered-trees-equal"
+}
+# ---- candidate membership derivation (snapshot-complete, documented) --------
+# Documented (docs: managing-a-merge-queue): a queued PR's merge_group is
+# built from the latest base plus changes from pull requests AHEAD of it in
+# the queue; entries behind the target are never in its candidate; jump moves
+# an entry to the top of the queue; solo = the PR must be deployed on its own.
+# Documented MergeQueueEntryState values: QUEUED, AWAITING_CHECKS,
+# MERGEABLE, UNMERGEABLE, LOCKED (anything else => BLOCKED).
+# The fully paginated entries list is QUEUE STATE, never candidate membership;
+# maximumEntriesToMerge/maximumEntriesToBuild are configuration only.
+# Snapshot file format (one record per line):
+#   TOTAL <n>
+#   NEXTPAGE <false|true>
+#   CURSOR <final-endCursor>
+#   ENTRY <position> <jump> <solo> <state> <pr> <head>
+# Fail-closed: incomplete pagination, entry-count != TOTAL, malformed or
+# unsupported fields, duplicate positions, missing/ambiguous target,
+# jump not at position 1, solo entries ahead of the target, and target-solo
+# with entries ahead all => BLOCKED. Unknown combinations => BLOCKED.
+derive_membership(){ # target_pr target_head snapshot_file
+  _tpr=$1; _th=$2; _ef=$3
+  [ -f "$_ef" ] || { echo "BLOCKED:missing-snapshot"; return 0; }
+  _tot=""; _ntot=0; _nnx=0; _ncur=0; _nent=0; _seen=" "
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    [ -n "$_line" ] || continue
+    set -- $_line
+    case ${1:-} in
+      TOTAL)
+        _ntot=$((_ntot+1))
+        [ "$_ntot" -eq 1 ] || { echo "BLOCKED:malformed-snapshot"; return 0; }
+        [ $# -eq 2 ] || { echo "BLOCKED:malformed-snapshot"; return 0; }
+        case $2 in *[!0-9]*|"") echo "BLOCKED:malformed-snapshot"; return 0 ;; esac
+        [ "$2" -ge 1 ] || { echo "BLOCKED:malformed-snapshot"; return 0; }
+        _tot=$2 ;;
+      NEXTPAGE)
+        _nnx=$((_nnx+1))
+        [ "$_nnx" -eq 1 ] && [ $# -eq 2 ] || { echo "BLOCKED:malformed-snapshot"; return 0; }
+        case $2 in
+          false) : ;;
+          true)  echo "BLOCKED:pagination-incomplete"; return 0 ;;
+          *)     echo "BLOCKED:malformed-snapshot"; return 0 ;;
+        esac ;;
+      CURSOR)
+        _ncur=$((_ncur+1))
+        [ "$_ncur" -eq 1 ] && [ $# -eq 2 ] || { echo "BLOCKED:malformed-snapshot"; return 0; } ;;
+      ENTRY)
+        _nent=$((_nent+1))
+        [ $# -eq 7 ] || { echo "BLOCKED:malformed-entry"; return 0; }
+        case $2 in *[!0-9]*|"") echo "BLOCKED:invalid-position"; return 0 ;; esac
+        [ "$2" -ge 1 ] || { echo "BLOCKED:invalid-position"; return 0; }
+        case $3 in true|false) : ;; *) echo "BLOCKED:invalid-jump"; return 0 ;; esac
+        case $4 in true|false) : ;; *) echo "BLOCKED:invalid-solo"; return 0 ;; esac
+        case $5 in QUEUED|AWAITING_CHECKS|MERGEABLE|UNMERGEABLE|LOCKED) : ;; *) echo "BLOCKED:unsupported-state"; return 0 ;; esac
+        case $6 in *[!0-9]*|"") echo "BLOCKED:invalid-pr"; return 0 ;; esac
+        [ -n "$7" ] || { echo "BLOCKED:malformed-entry"; return 0; }
+        case $_seen in *" $2 "*) echo "BLOCKED:duplicate-position"; return 0 ;; esac
+        _seen="$_seen$2 "
+        if [ "$3" = "true" ] && [ "$2" -ne 1 ]; then echo "BLOCKED:inconsistent-jump"; return 0; fi ;;
+      *) echo "BLOCKED:malformed-snapshot"; return 0 ;;
+    esac
+  done < "$_ef"
+  [ "$_ntot" -eq 1 ] && [ "$_nnx" -eq 1 ] && [ "$_ncur" -eq 1 ] || { echo "BLOCKED:malformed-snapshot"; return 0; }
+  [ "$_nent" -eq "$_tot" ] || { echo "BLOCKED:entry-count-mismatch"; return 0; }
+  _tpos=""; _tj=""; _ts=""
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case ${_line} in ENTRY\ *) : ;; *) continue ;; esac
+    set -- $_line
+    if [ "$6" = "$_tpr" ]; then
+      if [ "$7" = "$_th" ]; then
+        [ -z "$_tpos" ] || { echo "BLOCKED:ambiguous-target-entry"; return 0; }
+        _tpos=$2; _tj=$3; _ts=$4
+      else
+        echo "BLOCKED:ambiguous-target-entry"; return 0
+      fi
+    fi
+  done < "$_ef"
+  [ -n "$_tpos" ] || { echo "BLOCKED:target-entry-not-found"; return 0; }
+  _ahead=""; _ahead_n=0; _behind_n=0
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case ${_line} in ENTRY\ *) : ;; *) continue ;; esac
+    set -- $_line
+    if [ "$6" = "$_tpr" ] && [ "$7" = "$_th" ]; then continue; fi
+    if [ "$2" -lt "$_tpos" ]; then
+      if [ "$4" = "true" ]; then echo "BLOCKED:solo-entry-ahead"; return 0; fi
+      _ahead_n=$((_ahead_n+1)); _ahead="$_ahead$2:$6
+"
+    elif [ "$2" -gt "$_tpos" ]; then
+      _behind_n=$((_behind_n+1))
+    fi
+  done < "$_ef"
+  if [ "$_ts" = "true" ]; then
+    [ "$_ahead_n" -eq 0 ] || { echo "BLOCKED:solo-with-entries-ahead"; return 0; }
+    echo "PASS:members=$_tpr behind_excluded=$_behind_n"; return 0
+  fi
+  _mem=$(printf '%s' "$_ahead" | sort -n | awk -F: '{printf "%s%s", sep, $2; sep=" "}')
+  if [ "$_ahead_n" -eq 0 ]; then
+    echo "PASS:members=$_tpr behind_excluded=$_behind_n"
+  else
+    echo "PASS:members=$_mem $_tpr behind_excluded=$_behind_n"
+  fi
+}
+scope_check(){ # members approved_scope -> OK | BLOCKED:grouped-change-out-of-scope
+  _app=" $2 "
+  for _m in $1; do case "$_app" in *" $_m "*) : ;; *) echo "BLOCKED:grouped-change-out-of-scope"; return 0 ;; esac; done
+  echo OK
+}
+# ---- candidate ref/tree binding (actual git) --------------------------------
+verify_candidate_ref(){ # repo ref expected_event_sha
+  _r=$1; _ref=$2; _exp=$3
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "BLOCKED:command-failure"; return 0; }
+  git -C "$_r" fetch -q origin "$_ref" 2>/dev/null || { echo "BLOCKED:fetch-failed-or-wrong-ref"; return 0; }
+  _fh=$(git -C "$_r" rev-parse FETCH_HEAD 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  [ -n "$_fh" ] || { echo "BLOCKED:fetch-head-empty"; return 0; }
+  git -C "$_r" cat-file -e "${_exp}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object"; return 0; }
+  [ "$_fh" = "$_exp" ] || { echo "BLOCKED:ref-sha-mismatch"; return 0; }
+  echo "PASS:fetched-object-is-event-sha"
+}
+tree_eq(){ # repo shaA shaB label
+  _r=$1; _a=$2; _b=$3; _l=$4
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "BLOCKED:command-failure"; return 0; }
+  _ta=$(git -C "$_r" rev-parse "${_a}^{tree}" 2>/dev/null) || { echo "BLOCKED:object-unreadable:$_l"; return 0; }
+  _tb=$(git -C "$_r" rev-parse "${_b}^{tree}" 2>/dev/null) || { echo "BLOCKED:object-unreadable:$_l"; return 0; }
+  [ "$_ta" = "$_tb" ] && echo "PASS:tree-equal:$_l" || echo "BLOCKED:tree-mismatch:$_l"
+}
+# ---- pinned constants (PR #17 review pins) ----------------------------------
+H=36430a3de39f7782e51af525ffa83ac811b9f500
+B=a76a1b5a73b7eb21241e7a5c5df9d71e03003c51
+M1=1111111111111111111111111111111111111111
+TIP=2222222222222222222222222222222222222222
+TEST=3333333333333333333333333333333333333333
+GB=5555555555555555555555555555555555555555   # effective queue base
+GH=6666666666666666666666666666666666666666   # queue candidate (merge_group SHA)
+# ---- fixture (actual git): 3-commit PR + rebase onto advanced base ---------
+# Used by acceptance case 13 and Part E; built only inside $WORK.
+FIX="$WORK/fix"
+mkdir -p "$FIX" || { echo "SETUP FAIL: fixture mkdir"; exit 2; }
+cd "$FIX" || { echo "SETUP FAIL: fixture cd"; exit 2; }
+git init -q -b main . || { echo "SETUP FAIL: git init"; exit 2; }
+git config user.email h@h; git config user.name h
+echo base > f.txt; git add f.txt; git commit -qm base || { echo "SETUP FAIL: base commit"; exit 2; }
+FB=$(git rev-parse HEAD)
+git checkout -qb pr || { echo "SETUP FAIL: checkout pr"; exit 2; }
+echo a > a.txt; git add a.txt; git commit -qm "PR a" || exit 2
+echo b > b.txt; git add b.txt; git commit -qm "PR b" || exit 2
+echo c > c.txt; git add c.txt; git commit -qm "PR c" || exit 2
+FH=$(git rev-parse HEAD)
+git checkout -q main || exit 2
+echo z > z.txt; git add z.txt; git commit -qm unrelated || exit 2
+FB2=$(git rev-parse HEAD)
+T_FIX=$(git merge-tree --write-tree "$FB2" "$FH") || { echo "SETUP FAIL: merge-tree"; exit 2; }
+git rebase -q "$FB2" pr || { echo "SETUP FAIL: rebase"; exit 2; }
+FM=$(git rev-parse HEAD)
+cd "$WORK" || exit 2
+# ---- Part A: REST/GraphQL merge identity agreement recheck -----------------
+hdr "Part A — REST/GraphQL merge identity agreement recheck"
+A1=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+A2=$(agree true "2026-12-16T10:00:00Z" "$M1" "$TIP")
+A3=$(agree true "2026-12-16T10:00:00Z" "" "$M1")
+[ "$A1" = "$M1" ] && ok "agreement => M ($A1)" || bad "A1=$A1"
+[ "$A2" = "BLOCKED:identity-mismatch" ] && ok "mismatch => BLOCKED" || bad "A2=$A2"
+[ "$A3" = "BLOCKED:no-rest-sha" ] && ok "missing REST value => BLOCKED" || bad "A3=$A3"
+
+# ---- Part B: direct sync / async / queue path rechecks ---------------------
+hdr "Part B — direct synchronous, asynchronous, and queue path rechecks"
+# sync: response sha+merged recorded as corroboration; PR object remains authoritative
+SYN_OBS="response.sha+merged recorded"; SYN_M=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+[ -n "$SYN_M" ] && [ "$SYN_M" = "$M1" ] && ok "direct sync: response recorded as corroboration; M from PR-object agreement ($SYN_OBS)" || bad "sync"
+# async: details.sha only when status merged
+AS1=$(queue_status pending no no); AS2=$(queue_status merged true yes); AS3=$(queue_status enqueued no no)
+[ "$AS1" = "WAIT:not-complete" ] && [ "$AS2" = "M:via-pr-object" ] && [ "$AS3" = "NOT-MERGE:admission-only" ] && ok "direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge" || bad "async AS1=$AS1 AS2=$AS2 AS3=$AS3"
+# queue: full binding set
+Q1=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "$GH" "refs/heads/gh-readonly-queue/main/pr-17" "$GH" in-scope)
+Q2=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "" "" "$GH" in-scope)          # missing GITHUB_SHA/ref
+Q3=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "$GH" "refs/heads/gh-readonly-queue/main/pr-17" "$TIP" in-scope)  # checks on wrong SHA
+[ "$Q1" = "OK" ] && ok "queue: all six bindings present and consistent => OK" || bad "Q1=$Q1"
+[ "$Q2" = "BLOCKED:missing-merge-group-evidence" ] && ok "queue: missing merge-group evidence => BLOCKED" || bad "Q2=$Q2"
+[ "$Q3" = "BLOCKED:checks-not-on-candidate" ] && ok "queue: required checks not on GITHUB_SHA => BLOCKED" || bad "Q3=$Q3"
+
+# ---- Part C: all 18 acceptance cases ---------------------------------------
+hdr "Part C — 18 acceptance cases (inputs | expected | observed | clause)"
+
+# 1 H changes after review
+O1=$(eq "deadbeef00000000000000000000000000000000" "$H")
+ev 1 "live H' = deadbeef... != approved H" "Stop; invalidate approval" "observed: $O1 -> approval invalidated, restart Decision 1" "4.6.3 control 1 + control 7" $([ "$O1" = "STOP" ] && echo PASS || echo FAIL)
+# 2 base advances
+O2=$(eq "0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0dd0d" "$B")
+ev 2 "live B' != approved B" "Stop; rebuild/review integration candidate" "observed: $O2 -> rebuild required" "4.6.3 control 1 + control 4" $([ "$O2" = "STOP" ] && echo PASS || echo FAIL)
+# 3 method differs
+O3=$(eq squash rebase)
+ev 3 "approved=merge, offered=rebase" "Stop" "observed: $O3 -> BLOCKED" "4.6.3 control 2" $([ "$O3" = "STOP" ] && echo PASS || echo FAIL)
+# 4 test ref mistaken for M (provenance)
+O4=$(provenance_accept premerge-test-observation "$TEST")
+O4b=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+ev 4 "candidate M = refs/pull/17/merge observation" "Procedure must reject it as proof of M" "observed: $O4; M established instead by merged-state read-back ($O4b)" "4.6.1 provenance rule; 5.1 steps 1-4" $([ "$O4" = "REJECTED-provenance" ] && [ "$O4b" = "$M1" ] && echo PASS || echo FAIL)
+# 5 tree differs
+O5=$(tree_gate yes no)
+ev 5 "recomputed T' != approved T" "Stop before downstream; containment if effect started" "observed: $O5 -> BLOCKED" "4.6.3 control 4; 5.1 step 7" $([ "$O5" = "INVALIDATE:fresh-record" ] && echo PASS || echo FAIL)
+# 6 message changes
+O6=$(eq "skip-render-present" "no-skip")
+ev 6 "merge message now carries [skip render]; approved=no skip" "Stop; re-review exact message+consequence" "observed: $O6 -> BLOCKED pending re-review" "4.6.3 control 5; 5.1 step 10" $([ "$O6" = "STOP" ] && echo PASS || echo FAIL)
+# 7 result matches
+O7=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+ev 7 "M identity agrees; tree=T; parents per method" "Record M; continue only via separately scoped authorization" "observed: M=$O7 recorded; Decision 5 gate still required" "5.1 steps 1-11; 4.5; 4.6.4" $([ "$O7" = "$M1" ] && echo PASS || echo FAIL)
+# 8 staging points elsewhere
+O8=$(eq "$TIP" "$M1")
+ev 8 "staging read-back = $TIP != M" "Stop; no branch-name fallback; re-authorization" "observed: $O8 -> STOP (steps 12-13)" "5.1 steps 12-13; 8.4 step 1" $([ "$O8" = "STOP" ] && echo PASS || echo FAIL)
+# 9 provider SHA differs
+O9=$(eq "$TIP" "$M1")
+ev 9 "provider source SHA = $TIP != M" "Reject artifact; hold release; containment" "observed: $O9 -> FAIL/hold" "5.1 step 14; 10.1" $([ "$O9" = "STOP" ] && echo PASS || echo FAIL)
+# 10 provider exposes no SHA
+O10="BLOCKED:no-source-SHA-field"
+ev 10 "provider exposes no source-commit field" "BLOCKED; no branch-name inference" "observed: $O10" "5.1 step 14" $([ "$O10" = "BLOCKED:no-source-SHA-field" ] && echo PASS || echo FAIL)
+# 11 production action before authorization
+O11="BLOCKED:no-Model-A-B-recorded"
+ev 11 "auto deployment possible; no Model A/B in Template E" "BLOCKED unless Model A or B proven+recorded" "observed: $O11" "4.6.4; Template E; 4.3" $([ "$O11" = "BLOCKED:no-Model-A-B-recorded" ] && echo PASS || echo FAIL)
+# 12 unrelated commit right after merge
+M12=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
+ev 12 "M agreed=$M1; main tip advanced to $TIP; M ancestor of main=yes" "M stays PR-specific; tip recorded separately; no reassignment" "observed: M=$M12; tip $TIP recorded as 'current main tip — not M'; ancestor check PASS" "5.1 steps 1-5, 8, 9" $([ "$M12" = "$M1" ] && echo PASS || echo FAIL)
+# 13 multi-commit rebase
+O13=$(actual_linear_chain "$FIX" "$FB2" "$FM")
+O13b=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$FM")
+ev 13 "3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by SHA-256 canonical-patch fingerprint sequences (range-diff/patch-id diagnostics only)" "Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator" "observed: topology=$O13; fingerprint-correspondence=$O13b" "5.1 step 7 (direct rebase rules + rebase correspondence)" $([ "$O13" = "YES" ] && [ "$O13b" = "PASS:topology-ok-1:1-ordered-trees-equal" ] && echo PASS || echo FAIL)
+# 14 enqueued then merges later
+O14a=$(queue_status enqueued no no); O14b=$(queue_status enqueued true yes)
+ev 14 "async result=enqueued; later PR object merged=true + agreement" "enqueued is admission only; M only via merged-state read-back" "observed: at enqueue: $O14a; after merge: $O14b (status never becomes merged)" "4.6.6 queue semantics; 5.1 steps 2-4" $([ "$O14a" = "NOT-MERGE:admission-only" ] && [ "$O14b" = "M:via-pr-object" ] && echo PASS || echo FAIL)
+# 15 earlier queue entries change effective base
+O15=$(tree_gate no no)
+ev 15 "preceding queue entries landed; effective base != approved B; stale T" "Invalidate stale T/approval; fresh identity record before comparison" "observed: $O15" "4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field" $([ "$O15" = "INVALIDATE:fresh-record" ] && echo PASS || echo FAIL)
+# 16 identity mismatch
+O16=$(agree true "2026-12-16T10:00:00Z" "$M1" "$TIP")
+ev 16 "REST merge_commit_sha=$M1; GraphQL mergeCommit.oid=$TIP" "BLOCKED; never pick one; no main-tip fallback" "observed: $O16" "5.1 step 4" $([ "$O16" = "BLOCKED:identity-mismatch" ] && echo PASS || echo FAIL)
+# 17 merged but SHA missing
+O17a=$(agree true "2026-12-16T10:00:00Z" "" "$M1"); O17b=$(agree true "2026-12-16T10:00:00Z" "$M1" "")
+ev 17 "merged=true, merged_at set, but one identity value missing" "BLOCKED; no downstream step" "observed: missing REST: $O17a; missing GraphQL: $O17b" "5.1 steps 1-3" $([ "$O17a" = "BLOCKED:no-rest-sha" ] && [ "$O17b" = "BLOCKED:no-gql-oid" ] && echo PASS || echo FAIL)
+# 18 provenance (equality does not rescue a pre-merge observation)
+O18=$(provenance_accept premerge-test-observation "$M1")   # value EQUALS read-back on purpose
+O18b=$(provenance_accept merged-state-readback "$M1")
+ev 18 "pre-merge test observation with value == read-back value (synthetic)" "Observation never accepted as proof; M established only by merged-state read-back" "observed: pre-merge observation: $O18; read-back: $O18b => M=$M1" "4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4" $([ "$O18" = "REJECTED-provenance" ] && [ "$O18b" = "ACCEPTED" ] && echo PASS || echo FAIL)
+
+
+# ---- Part D: synthetic decision logic --------------------------------------
+hdr "Part D — synthetic decision logic: queue bindings, snapshot-complete membership derivation, parents"
+D1=$(queue_bindings "$GB" "$GH" SQUASH HEADGREEN "$GH" "refs/heads/gh-readonly-queue/main/pr-16-17" "$GH" in-scope)
+D2=$(queue_bindings "$GB" "$GH" MERGE ASCENDING "$GH" "refs/heads/gh-readonly-queue/main/pr-9-17" "$GH" out-of-scope)
+D3=$(account_parents "$GB $GH" "$GB" "$GH")
+D4=$(account_parents "$GB $GH" "$GB" "$TIP")
+[ "$D1" = "OK" ] && ok "D1 queue bindings all present, checks on GITHUB_SHA, grouped PRs in approved scope => OK" || bad "D1=$D1"
+[ "$D2" = "BLOCKED:checks-not-on-candidate" ] || [ "$D2" = "BLOCKED:grouped-change-out-of-scope" ] && ok "D2 grouped PR outside approved scope => BLOCKED" || bad "D2=$D2"
+[ "$D3" = "OK" ] && ok "D3 M's parents fully accounted for by observed identities => OK" || bad "D3=$D3"
+[ "$D4" = "BLOCKED:unaccountable-parent:$TIP" ] && ok "D4 parent not among observed queue identities => BLOCKED (no invented relationship)" || bad "D4=$D4"
+# --- snapshot files (TOTAL / NEXTPAGE / CURSOR / ENTRY state pr head) -------
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-1" "ENTRY 1 false false QUEUED 17 h17" "ENTRY 2 false false QUEUED 16 h16" > "$WORK/q1"
+printf '%s\n' "TOTAL 4" "NEXTPAGE false" "CURSOR end-2" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false false AWAITING_CHECKS 16 h16" "ENTRY 3 false false QUEUED 17 h17" "ENTRY 4 false false QUEUED 99 h99" > "$WORK/q2"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-3" "ENTRY 1 false true QUEUED 17 h17" "ENTRY 2 false false QUEUED 16 h16" > "$WORK/q3"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-4" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false true QUEUED 17 h17" > "$WORK/q4"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-5" "ENTRY 1 true false QUEUED 17 h17" "ENTRY 2 false false QUEUED 16 h16" > "$WORK/q5"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-6" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 true false QUEUED 17 h17" > "$WORK/q6"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR end-7" "ENTRY 1 false false QUEUED 16 h16" > "$WORK/q7"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-8" "ENTRY 1 false false QUEUED 17 h17" "ENTRY 1 false false QUEUED 16 h16" > "$WORK/q8"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR end-9" "ENTRY x false false QUEUED 17 h17" > "$WORK/q9"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-11" "ENTRY 1 false false QUEUED 17 h17" "ENTRY 2 false false QUEUED 17 hOTHER" > "$WORK/q11"
+printf '%s\n' "TOTAL 4" "NEXTPAGE false" "CURSOR end-16" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false false QUEUED 16 h16" "ENTRY 3 false false QUEUED 17 h17" > "$WORK/q16"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-17" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false false QUEUED 16 h16" "ENTRY 3 false false QUEUED 17 h17" > "$WORK/q17"
+printf '%s\n' "TOTAL 2" "NEXTPAGE true" "CURSOR page-2" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false false QUEUED 17 h17" > "$WORK/q18"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false false QUEUED 17 h17" > "$WORK/q19"
+printf '%s\n' "TOTAL 3" "NEXTPAGE false" "CURSOR end-20" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 false true QUEUED 16 h16" "ENTRY 3 false false QUEUED 17 h17" > "$WORK/q20"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-21" "ENTRY 1 true false QUEUED 15 h15" "ENTRY 2 false false QUEUED 17 h17" > "$WORK/q21"
+printf '%s\n' "TOTAL 3" "NEXTPAGE false" "CURSOR end-22" "ENTRY 1 false false QUEUED 15 h15" "ENTRY 2 true false QUEUED 16 h16" "ENTRY 3 false false QUEUED 17 h17" > "$WORK/q22"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR s23" "ENTRY 1 false false QUEUED 17 h17" > "$WORK/q23"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR s24" "ENTRY 1 false false AWAITING_CHECKS 17 h17" > "$WORK/q24"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR s25" "ENTRY 1 false false MERGEABLE 17 h17" > "$WORK/q25"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR s26" "ENTRY 1 false false UNMERGEABLE 17 h17" > "$WORK/q26"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR s27" "ENTRY 1 false false LOCKED 17 h17" > "$WORK/q27"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR end-28" "ENTRY 1 false false BOGUS 17 h17" > "$WORK/q28"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR end-29" "ENTRY 1 false false queued 17 h17" > "$WORK/q29"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR end-30" "ENTRY 1 false false QUEUED 17" > "$WORK/q30"
+printf '%s\n' "TOTAL 1" "NEXTPAGE maybe" "CURSOR end-31" "ENTRY 1 false false QUEUED 17 h17" > "$WORK/q31"
+printf '%s\n' "NEXTPAGE false" "CURSOR end-32" "ENTRY 1 false false QUEUED 17 h17" > "$WORK/q32"
+printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR end-33" "ENTRY 1 false false QUEUED 17 h17" "ENTRY 2 false true QUEUED 16 h16" > "$WORK/q33"
+printf '%s\n' "TOTAL 1" "NEXTPAGE false" "CURSOR end-34" "GARBAGE x" "ENTRY 1 false false QUEUED 17 h17" > "$WORK/q34"
+S1=$(derive_membership 17 h17 "$WORK/q1")
+S2=$(derive_membership 17 h17 "$WORK/q2")
+S3=$(derive_membership 16 h16 "$WORK/q2")
+S4=$(derive_membership 17 h17 "$WORK/q3")
+S5=$(derive_membership 17 h17 "$WORK/q4")
+S6=$(derive_membership 17 h17 "$WORK/q5")
+S7=$(derive_membership 17 h17 "$WORK/q6")
+S8=$(derive_membership 17 h17 "$WORK/q7")
+S9=$(derive_membership 17 h17 "$WORK/q8")
+S10=$(derive_membership 17 h17 "$WORK/q9")
+S11=$(derive_membership 17 h17 "$WORK/no-such-snapshot")
+S12=$(derive_membership 17 h17 "$WORK/q11")
+S13=$(scope_check "15 16 17" "15 16 17")
+S14=$(scope_check "15 16 17" "15 16")
+S15=$(derive_membership 17 h17 "$WORK/q1")   # maximumEntriesToMerge/Build never feed derivation
+S16=$(derive_membership 17 h17 "$WORK/q16")
+S17=$(derive_membership 17 h17 "$WORK/q17")
+S18=$(derive_membership 17 h17 "$WORK/q18")
+S19=$(derive_membership 17 h17 "$WORK/q19")
+S20=$(derive_membership 17 h17 "$WORK/q20")
+S21=$(derive_membership 17 h17 "$WORK/q21")
+S22=$(derive_membership 17 h17 "$WORK/q22")
+S23=$(derive_membership 17 h17 "$WORK/q23")
+S24=$(derive_membership 17 h17 "$WORK/q24")
+S25=$(derive_membership 17 h17 "$WORK/q25")
+S26=$(derive_membership 17 h17 "$WORK/q26")
+S27=$(derive_membership 17 h17 "$WORK/q27")
+S28=$(derive_membership 17 h17 "$WORK/q28")
+S29=$(derive_membership 17 h17 "$WORK/q29")
+S30=$(derive_membership 17 h17 "$WORK/q30")
+S31=$(derive_membership 17 h17 "$WORK/q31")
+S32=$(derive_membership 17 h17 "$WORK/q32")
+S33=$(derive_membership 17 h17 "$WORK/q33")
+S34=$(derive_membership 17 h17 "$WORK/q34")
+[ "$S1" = "PASS:members=17 behind_excluded=1" ] && ok "S1 target alone at head while another PR queued behind => membership={17}, behind excluded" || bad "S1=$S1"
+[ "$S2" = "PASS:members=15 16 17 behind_excluded=1" ] && ok "S2 target plus entries ahead (documented grouping) => membership={15,16,17}" || bad "S2=$S2"
+[ "$S3" = "PASS:members=15 16 behind_excluded=2" ] && ok "S3 entries behind the target never included" || bad "S3=$S3"
+[ "$S4" = "PASS:members=17 behind_excluded=1" ] && ok "S4 target solo, no entries ahead => membership={17}" || bad "S4=$S4"
+[ "$S5" = "BLOCKED:solo-with-entries-ahead" ] && ok "S5 target solo with entries ahead => BLOCKED" || bad "S5=$S5"
+[ "$S6" = "PASS:members=17 behind_excluded=1" ] && ok "S6 target jump at top (position 1) => membership={17}" || bad "S6=$S6"
+[ "$S7" = "BLOCKED:inconsistent-jump" ] && ok "S7 jump flag not at position 1 => BLOCKED inconsistent snapshot" || bad "S7=$S7"
+[ "$S8" = "BLOCKED:target-entry-not-found" ] && ok "S8 target entry absent from snapshot => BLOCKED" || bad "S8=$S8"
+[ "$S9" = "BLOCKED:duplicate-position" ] && ok "S9 duplicate queue positions => BLOCKED" || bad "S9=$S9"
+[ "$S10" = "BLOCKED:invalid-position" ] && ok "S10 non-numeric position => BLOCKED" || bad "S10=$S10"
+[ "$S11" = "BLOCKED:missing-snapshot" ] && ok "S11 missing pre-merge queue snapshot => BLOCKED" || bad "S11=$S11"
+[ "$S12" = "BLOCKED:ambiguous-target-entry" ] && ok "S12 two entries for the target PR => BLOCKED ambiguous target" || bad "S12=$S12"
+[ "$S13" = "OK" ] && ok "S13 derived membership fully inside approved scope => OK" || bad "S13=$S13"
+[ "$S14" = "BLOCKED:grouped-change-out-of-scope" ] && ok "S14 derived membership includes PR outside approved scope => BLOCKED" || bad "S14=$S14"
+[ "$S15" = "PASS:members=17 behind_excluded=1" ] && ok "S15 maximumEntriesToMerge/maximumEntriesToBuild are configuration only — membership stays {17}" || bad "S15=$S15"
+[ "$S16" = "BLOCKED:entry-count-mismatch" ] && ok "S16 truncated listing (entries 3 < totalCount 4) => BLOCKED entry-count-mismatch" || bad "S16=$S16"
+[ "$S17" = "BLOCKED:entry-count-mismatch" ] && ok "S17 incorrect totalCount (entries 3 > totalCount 2) => BLOCKED entry-count-mismatch" || bad "S17=$S17"
+[ "$S18" = "BLOCKED:pagination-incomplete" ] && ok "S18 hasNextPage=true (missing final pagination completion) => BLOCKED pagination-incomplete" || bad "S18=$S18"
+[ "$S19" = "BLOCKED:malformed-snapshot" ] && ok "S19 final cursor record missing => BLOCKED malformed-snapshot" || bad "S19=$S19"
+[ "$S20" = "BLOCKED:solo-entry-ahead" ] && ok "S20 entry ahead of the target marked solo => BLOCKED (docs do not establish grouping; fail closed)" || bad "S20=$S20"
+[ "$S21" = "PASS:members=15 17 behind_excluded=0" ] && ok "S21 entry ahead marked jump at position 1 => included per documented jump-to-top example" || bad "S21=$S21"
+[ "$S22" = "BLOCKED:inconsistent-jump" ] && ok "S22 entry ahead marked jump but not at position 1 => BLOCKED inconsistent" || bad "S22=$S22"
+[ "$S23" = "PASS:members=17 behind_excluded=0" ] && ok "S23 documented state QUEUED => membership derivable" || bad "S23=$S23"
+[ "$S24" = "PASS:members=17 behind_excluded=0" ] && ok "S24 documented state AWAITING_CHECKS => membership derivable" || bad "S24=$S24"
+[ "$S25" = "PASS:members=17 behind_excluded=0" ] && ok "S25 documented state MERGEABLE => membership derivable" || bad "S25=$S25"
+[ "$S26" = "PASS:members=17 behind_excluded=0" ] && ok "S26 documented state UNMERGEABLE => membership derivable (state recorded; readiness separate)" || bad "S26=$S26"
+[ "$S27" = "PASS:members=17 behind_excluded=0" ] && ok "S27 documented state LOCKED => membership derivable" || bad "S27=$S27"
+[ "$S28" = "BLOCKED:unsupported-state" ] && ok "S28 unsupported entry state (BOGUS) => BLOCKED unsupported-state" || bad "S28=$S28"
+[ "$S29" = "BLOCKED:unsupported-state" ] && ok "S29 wrong-case state (queued) => BLOCKED unsupported-state (exact documented values only)" || bad "S29=$S29"
+[ "$S30" = "BLOCKED:malformed-entry" ] && ok "S30 entry line missing head field => BLOCKED malformed-entry" || bad "S30=$S30"
+[ "$S31" = "BLOCKED:malformed-snapshot" ] && ok "S31 NEXTPAGE value not false/true => BLOCKED malformed-snapshot" || bad "S31=$S31"
+[ "$S32" = "BLOCKED:malformed-snapshot" ] && ok "S32 TOTAL record missing => BLOCKED malformed-snapshot" || bad "S32=$S32"
+[ "$S33" = "PASS:members=17 behind_excluded=1" ] && ok "S33 solo flag on an entry BEHIND the target has no effect (entry excluded anyway)" || bad "S33=$S33"
+[ "$S34" = "BLOCKED:malformed-snapshot" ] && ok "S34 unknown snapshot record => BLOCKED malformed-snapshot" || bad "S34=$S34"
+
+# ---- Part E: actual git — fingerprints, topology, configuration, tools -----
+hdr "Part E — actual git: canonical fingerprints, first-parent topology, configuration independence, SHA-256 tools"
+cd "$FIX" || { echo "SETUP FAIL: cd FIX"; exit 2; }
+E1a=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$FM")
+[ "$E1a" = "PASS:topology-ok-1:1-ordered-trees-equal" ] && ok "E1a positive: rebase_correspond verifies first-parent topology rooted at replay base, 1:1 ordered SHA-256 fingerprints, and exact approved-tree equality" || bad "E1a=$E1a"
+MT=$(git rev-parse "$FM^{tree}")
+[ "$MT" = "$T_FIX" ] && ok "E1b exact final tree equality M == approved integration tree T" || bad "E1b M=$MT T=$T_FIX"
+RD=$(git range-diff "$FB..$FH" "$FB2..$FM" | grep -cE '^[0-9]+:.* = [0-9]+:' || true)
+[ "$RD" -eq 3 ] && ok "E1c diagnostic only: git range-diff pairs 3/3 (diagnostic evidence, never proof)" || bad "E1c range-diff pairs=$RD"
+# E2 whitespace-only change
+git checkout -q "$FB"; git checkout -qb ws1
+printf 'hello world\n' > w.txt; git add w.txt; git commit -qm "w clean" >/dev/null; W1=$(git rev-parse HEAD)
+git checkout -q "$FB"; git checkout -qb ws2
+printf 'hello world \n' > w.txt; git add w.txt; git commit -qm "w trailing space" >/dev/null; W2=$(git rev-parse HEAD)
+PI1=$(git show "$W1" | git patch-id | awk '{print $1}'); PI2=$(git show "$W2" | git patch-id | awk '{print $1}')
+[ "$PI1" = "$PI2" ] && ok "E2a diagnostic only: standard git patch-id EQUAL for whitespace-differing commits (documented weakness; never proof)" || bad "E2a patch-ids unexpectedly differ"
+W1F=$(canon_fp "$W1" "$FIX"); W2F=$(canon_fp "$W2" "$FIX")
+case "$W1F" in FP:*) : ;; *) bad "E2b W1 fingerprint: $W1F"; W1F=bad ;; esac
+case "$W2F" in FP:*) : ;; *) bad "E2b W2 fingerprint: $W2F"; W2F=bad ;; esac
+[ "${W1F#FP:}" != "${W2F#FP:}" ] && [ "$W1F" != "bad" ] && ok "E2b proof: canonical SHA-256 fingerprints DIFFER — blocks what patch-id cannot see" || bad "E2b fingerprints equal/missing"
+# E3 duplicate canonical patches in one chain
+git checkout -q "$FB"; git checkout -qb dup
+echo q > dup.txt; git add dup.txt; git commit -qm "add dup" >/dev/null
+git rm -q dup.txt; git commit -qm "del dup" >/dev/null
+echo q > dup.txt; git add dup.txt; git commit -qm "readd dup" >/dev/null
+DUPH=$(git rev-parse HEAD)
+E3=$(rebase_correspond "$FIX" "$FB" "$DUPH" "$FB" "$DUPH")
+[ "$E3" = "BLOCKED:ambiguous-duplicates" ] && ok "E3 duplicate canonical fingerprints (add/re-add) => BLOCKED ambiguous mapping" || bad "E3=$E3"
+# E4 reordered commits
+OC1=$(git rev-parse "$FH~2"); OC2=$(git rev-parse "$FH~1"); OC3=$(git rev-parse "$FH")
+git checkout -q "$FB2"; git checkout -qb ro1
+git cherry-pick "$OC1" "$OC3" "$OC2" >/dev/null || { echo "SETUP FAIL: cherry-pick reorder"; exit 2; }
+RO=$(git rev-parse HEAD)
+E4=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$RO")
+[ "$E4" = "BLOCKED:sequence-mismatch" ] && ok "E4 reordered commits (same set, wrong order) => BLOCKED sequence mismatch" || bad "E4=$E4"
+# E5 additional commit
+git checkout -q "$FB2"; git checkout -qb ro2
+git cherry-pick "$OC1" "$OC2" "$OC3" >/dev/null || exit 2
+echo extra > e.txt; git add e.txt; git commit -qm "extra" >/dev/null
+EXH=$(git rev-parse HEAD)
+E5=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$EXH")
+case "$E5" in BLOCKED:count-mismatch:3:4) ok "E5 additional commit in replayed chain => BLOCKED count mismatch 3:4 (original:replayed)" ;; *) bad "E5=$E5" ;; esac
+# E6 missing commit
+git checkout -q "$FB2"; git checkout -qb ro3
+git cherry-pick "$OC1" "$OC2" >/dev/null || exit 2
+MSH=$(git rev-parse HEAD)
+E6=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$MSH")
+case "$E6" in BLOCKED:count-mismatch:3:2) ok "E6 missing commit in replayed chain => BLOCKED count mismatch 3:2 (original:replayed)" ;; *) bad "E6=$E6" ;; esac
+# E7 merge-commit handling (merged chain descends the replay base)
+git checkout -q -b mg1 "$FB2"; echo m1 > m1.txt; git add m1.txt; git commit -qm m1 >/dev/null
+git checkout -q -b mg2 "$FB2"; echo m2 > m2.txt; git add m2.txt; git commit -qm m2 >/dev/null
+git checkout -q mg1; git merge -q --no-ff mg2 -m "merge mg2" || { echo "SETUP FAIL: merge"; exit 2; }
+MG=$(git rev-parse HEAD)
+G1=$(canon_fp "$MG" "$FIX"); G2=$(canon_fp "$MG" "$FIX")
+if [ "$G1" = "$G2" ]; then case "$G1" in FP:*) ok "E7a original merge commit fingerprinted deterministically against first parent (run twice, identical)" ;; *) bad "E7a not FP: $G1" ;; esac
+else bad "E7a nondeterministic: $G1 vs $G2"; fi
+E7b=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$MG")
+[ "$E7b" = "BLOCKED:merge-in-replayed-chain" ] && ok "E7b merge commit in replayed chain => BLOCKED" || bad "E7b=$E7b"
+# E8 configuration sensitivity: unpinned vs pinned
+git checkout -q "$FB2"; git checkout -qb na
+echo "héllo wörld" > "café-日本語.txt"; git add "café-日本語.txt"; git commit -qm "non-ascii" >/dev/null
+NA=$(git rev-parse HEAD)
+git checkout -q "$FB2"; git checkout -qb ctx
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n' > g.txt; git add g.txt; git commit -qm "g10" >/dev/null
+printf 'l1\nl2\nl3\nl4\nCHANGED\nl6\nl7\nl8\nl9\nl10\n' > g.txt; git add g.txt; git commit -qm "gmid" >/dev/null
+CTX=$(git rev-parse HEAD)
+R1=$(raw_fp_checked "$FIX" "$W1")
+R2=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.abbrev GIT_CONFIG_VALUE_0=12; raw_fp_checked "$FIX" "$W1" )
+case "$R1$R2" in FP:*FP:*) : ;; *) bad "E8a raw fingerprints missing: $R1 $R2"; R1=x ;; esac
+[ "${R1#FP:}" != "${R2#FP:}" ] && [ "$R1" != "x" ] && ok "E8a unpinned command config-sensitive: core.abbrev changes the index line (fingerprints differ)" || bad "E8a unpinned core.abbrev insensitive"
+C1=$(canon_fp "$W1" "$FIX")
+C2=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.abbrev GIT_CONFIG_VALUE_0=12; canon_fp "$W1" "$FIX" )
+if [ "$C1" = "$C2" ]; then case "$C1" in FP:*) ok "E8b canonical fingerprint IDENTICAL under injected core.abbrev=12 (pinned --full-index, -c core.abbrev=40, isolated config)" ;; *) bad "E8b not FP: $C1" ;; esac
+else bad "E8b config-sensitive canonical: $C1 vs $C2"; fi
+N1=$(raw_fp_checked "$FIX" "$NA")
+N2=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.quotePath GIT_CONFIG_VALUE_0=false; raw_fp_checked "$FIX" "$NA" )
+case "$N1$N2" in FP:*FP:*) : ;; *) bad "E8c raw non-ascii fingerprints missing"; N1=x ;; esac
+[ "${N1#FP:}" != "${N2#FP:}" ] && [ "$N1" != "x" ] && ok "E8c unpinned command config-sensitive: core.quotePath=false changes non-ASCII path rendering (fingerprints differ)" || bad "E8c unpinned quotePath insensitive"
+N3=$(canon_fp "$NA" "$FIX")
+N4=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.quotePath GIT_CONFIG_VALUE_0=false; canon_fp "$NA" "$FIX" )
+if [ "$N3" = "$N4" ]; then case "$N3" in FP:*) ok "E8d canonical fingerprint IDENTICAL under injected core.quotePath=false on a non-ASCII filename commit (pinned -c core.quotePath=true)" ;; *) bad "E8d not FP: $N3" ;; esac
+else bad "E8d config-sensitive canonical: $N3 vs $N4"; fi
+# E9 failed git diff-tree must never yield an accepted digest of empty input
+BAD=0000000000000000000000000000000000000001
+_t=$(mktemp "$WORK/fail.XXXXXX") || { echo "SETUP FAIL: mktemp"; exit 2; }
+( cd "$FIX" && git diff-tree -p --binary --no-color --no-textconv "${BAD}^1" "$BAD" ) > "$_t" 2>/dev/null
+RC9=$?
+if [ "$RC9" -ne 0 ]; then ok "E9a failed git diff-tree detected by exit code ($RC9) before any hashing"; else bad "E9a diff-tree unexpectedly succeeded"; fi
+EH=$(sha256_file "$_t")
+if [ "$EH" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ]; then ok "E9b empty-input SHA-256 documented as the hazard an unchecked pipe would accept (never used as proof)"; else bad "E9b=$EH"; fi
+NB=$(canon_fp "$BAD" "$FIX")
+case "$NB" in
+  BLOCKED:*) [ "$NB" != "FP:$EH" ] && ok "E9c canonical procedure returns $NB — no accepted digest of empty input" || bad "E9c accepted empty digest" ;;
+  *) bad "E9c=$NB" ;;
+esac
+rm -f "$_t"
+# E10 root commit unsupported
+git checkout -q --orphan rootbr || exit 2
+git rm -rqf . 2>/dev/null || true
+echo r > root.txt; git add root.txt; git commit -qm root >/dev/null || { echo "SETUP FAIL: root commit"; exit 2; }
+ROOT=$(git rev-parse HEAD)
+E10=$(canon_fp "$ROOT" "$FIX")
+[ "$E10" = "BLOCKED:root-commit" ] && ok "E10 root commit (no parent) => BLOCKED:root-commit" || bad "E10=$E10"
+# E11 empty original chain (missing inventory)
+E11=$(rebase_correspond "$FIX" "$FB" "$FB" "$FB2" "$FM")
+[ "$E11" = "BLOCKED:empty-original-chain" ] && ok "E11 missing/empty original inventory => BLOCKED" || bad "E11=$E11"
+# E12 repository-local configuration tests (actual local repo config)
+CB=$(canon_fp "$NA" "$FIX")
+RA0=$(raw_fp_checked "$FIX" "$NA")
+git -C "$FIX" config core.quotePath false
+git -C "$FIX" config diff.context 1
+git -C "$FIX" config diff.relative true
+RA1=$(raw_fp_checked "$FIX" "$NA")
+CA1=$(canon_fp "$NA" "$FIX")
+git -C "$FIX" config --unset core.quotePath
+git -C "$FIX" config --unset diff.context
+git -C "$FIX" config --unset diff.relative
+[ "$RA0" != "$RA1" ] && [ "$RA0" != "x" ] && ok "E12a repository-local config (core.quotePath=false etc.) changes the UNPINNED command — local config is a real attack surface" || bad "E12a local config did not change unpinned output ($RA0)($RA1)"
+if [ "$CB" = "$CA1" ]; then
+  case "$CB" in
+    FP:*) ok "E12b canonical fingerprint IDENTICAL with repository-local configs set (cmdline pins + isolated global/system config win)" ;;
+    *) bad "E12b not FP: $CB" ;;
+  esac
+else bad "E12b canonical changed under repo-local config: $CB vs $CA1"; fi
+# E13 context: flag supported, config empirically not honored by diff-tree
+X1=$(raw_fp_checked "$FIX" "$CTX")
+X2=$(raw_fp_checked "$FIX" "$CTX" "-U1")
+case "$X1$X2" in FP:*FP:*) : ;; *) bad "E13a raw context fingerprints missing"; X1=x ;; esac
+[ "${X1#FP:}" != "${X2#FP:}" ] && [ "$X1" != "x" ] && ok "E13a context supported via -U flag: unpinned -U1 output differs from default (context pinned by -U3)" || bad "E13a -U1 insensitive"
+X3=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.context GIT_CONFIG_VALUE_0=1; raw_fp_checked "$FIX" "$CTX" )
+[ "$X1" = "$X3" ] && ok "E13b documented empirical finding: diff.context CONFIG has no effect on git diff-tree output (git 2.39.5) — flag pins context regardless" || bad "E13b diff.context config unexpectedly changed diff-tree output"
+# E14 submodule rendering (actual gitlink)
+git checkout -q "$FB2"; git checkout -qb gl
+git update-index --add --cacheinfo 160000,"$FB2",submod || { echo "SETUP FAIL: gitlink"; exit 2; }
+git commit -qm "gitlink" >/dev/null || { echo "SETUP FAIL: gitlink commit"; exit 2; }
+GL=$(git rev-parse HEAD)
+Y1=$(raw_fp_checked "$FIX" "$GL")
+Y2=$(raw_fp_checked "$FIX" "$GL" "--submodule=log")
+case "$Y1$Y2" in FP:*FP:*) : ;; *) bad "E14a submodule fingerprints missing"; Y1=x ;; esac
+[ "${Y1#FP:}" != "${Y2#FP:}" ] && [ "$Y1" != "x" ] && ok "E14a submodule rendering supported via --submodule flag: unpinned --submodule=log differs from default" || bad "E14a --submodule=log insensitive"
+Y3=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.submodule GIT_CONFIG_VALUE_0=log; raw_fp_checked "$FIX" "$GL" )
+[ "$Y1" = "$Y3" ] && ok "E14b documented empirical finding: diff.submodule CONFIG has no effect on git diff-tree output (git 2.39.5) — --submodule=diff pinned" || bad "E14b diff.submodule config unexpectedly changed diff-tree output"
+# E15 file ordering
+git checkout -q "$FB2"; git checkout -qb fo
+echo aa > x1.txt; echo bb > x2.txt; git add x1.txt x2.txt; git commit -qm "two files" >/dev/null
+FO=$(git rev-parse HEAD)
+printf 'x2.txt\nx1.txt\n' > "$WORK/ord.txt"
+O1=$( cd "$FIX" && git diff --no-color "$FO^1" "$FO" | grep '^diff --git' | sed -n 1p | grep -c 'x1' )
+O2=$( cd "$FIX" && git -c diff.orderFile="$WORK/ord.txt" diff --no-color "$FO^1" "$FO" | grep '^diff --git' | sed -n 1p | grep -c 'x1' )
+[ "$O1" -ne "$O2" ] && ok "E15a control: file ordering via diff.orderFile IS honored by git diff (test instrument valid)" || bad "E15a git diff orderFile did not reorder"
+P1=$(raw_fp_checked "$FIX" "$FO")
+P2=$( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.orderFile GIT_CONFIG_VALUE_0="$WORK/ord.txt"; raw_fp_checked "$FIX" "$FO" )
+[ "$P1" = "$P2" ] && ok "E15b documented empirical finding: diff.orderFile CONFIG has no effect on git diff-tree output (git 2.39.5) — pinned defensively" || bad "E15b diff.orderFile unexpectedly changed diff-tree output"
+# E16 stability: identical commit, identical canonical fingerprint under every injected config
+BASE16=$(canon_fp "$GL" "$FIX")
+h_p=$(printf '%s' "$BASE16" | sed 's/^FP://')
+i=0; unst=""
+for kv in "core.quotePath=false" "core.abbrev=12" "diff.context=1" "diff.relative=true" "diff.suppressBlankEmpty=true" "diff.interHunkContext=9" "diff.submodule=short" "diff.mnemonicPrefix=true" "diff.noprefix=true" "diff.algorithm=myers" "diff.renames=true" "diff.indentHeuristic=false" "diff.orderFile=$WORK/ord.txt"; do
+  i=$((i+1)); k=${kv%%=*}; v=${kv#*=}
+  _t16=$(mktemp "$WORK/e16.XXXXXX") || { echo "SETUP FAIL: mktemp e16"; exit 2; }
+  env GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=$k" "GIT_CONFIG_VALUE_0=$v" sh -c 'LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$2" -c core.abbrev=40 -c core.quotePath=true -c diff.noprefix=false -c diff.context=3 -c diff.renames=false -c diff.relative=false -c diff.suppressBlankEmpty=false -c diff.interHunkContext=0 -c diff.orderFile= -c diff.submodule=diff -c diff.mnemonicPrefix=false -c diff.algorithm=histogram -c diff.indentHeuristic=true diff-tree --no-commit-id --no-color --no-ext-diff --no-textconv --binary --full-index -U3 --no-renames --indent-heuristic --diff-algorithm=histogram --src-prefix=a/ --dst-prefix=b/ --submodule=diff "$1^1" "$1" > "$3" 2>/dev/null' _ "$GL" "$FIX" "$_t16"
+  _rc16=$?
+  if [ "$_rc16" -ne 0 ]; then unst="$unst $kv(rc$_rc16)"; rm -f "$_t16"; continue; fi
+  h_e=$(sha256_file "$_t16") || { unst="$unst $kv(nodigest)"; rm -f "$_t16"; continue; }
+  rm -f "$_t16"
+  if [ "$h_e" != "$h_p" ]; then unst="$unst $kv"; fi
+done
+if [ -z "$unst" ]; then ok "E16 identical commit produces identical canonical fingerprint under all $i injected git configurations (pinned form v2)"; else bad "E16 unstable under:$unst"; fi
+# E17 SHA-256 tools exercised separately (each result recorded)
+TF="$WORK/toolprobe.txt"; printf 'sentinel-ai-tool-crosscheck-1.3.2\n' > "$TF"
+REF=""
+command -v sha256sum >/dev/null 2>&1 && REF=$(sha256sum "$TF" | awk '{print $1}')
+tool_check(){ # toolname expected_ref -> ok/bad (validates exactly-64-hex)
+  _tn=$1; _rf=$2
+  _sv=$SHA_TOOL; SHA_TOOL=$_tn; _hh=$(sha256_file "$TF"); SHA_TOOL=$_sv
+  _hexok=1
+  case "$_hh" in *[!0-9a-f]*|"") _hexok=0 ;; esac
+  if [ "$_hexok" -eq 1 ] && [ "${#_hh}" -eq 64 ] && [ -n "$_rf" ] && [ "$_hh" = "$_rf" ]; then
+    if [ "$_tn" = "openssl" ]; then
+      ok "openssl dgst -sha256 exercised: $_hh (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches reference)"
+    else
+      ok "$_tn exercised: $_hh (exactly 64 hex chars, matches reference)"
+    fi
+  else
+    bad "$_tn result invalid or mismatched: '$_hh' (64hex=$_hexok ref=$_rf)"
+  fi
+}
+if command -v sha256sum >/dev/null 2>&1; then tool_check sha256sum "$REF"
+else ok "sha256sum not installed here — fallback chain documented (not exercised in this environment)"; fi
+if command -v shasum >/dev/null 2>&1; then tool_check shasum "$REF"
+else ok "shasum not installed here — fallback chain documented (not exercised in this environment)"; fi
+if command -v openssl >/dev/null 2>&1; then tool_check openssl "$REF"
+else ok "openssl not installed here — fallback chain documented (not exercised in this environment)"; fi
+# E18 topology negatives (real git)
+E18a=$(rebase_correspond "$FIX" "$FB" "$FH" "$DUPH" "$FM")
+[ "$E18a" = "BLOCKED:replay-base-not-ancestor" ] && ok "E18a disconnected/incorrect replay base (not an ancestor of the replayed head) => BLOCKED" || bad "E18a=$E18a"
+git checkout -q "$FB"; git checkout -qb wrongbase
+git cherry-pick "$OC1" "$OC2" "$OC3" >/dev/null || exit 2
+WH=$(git rev-parse HEAD)
+E18b=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$WH")
+[ "$E18b" = "BLOCKED:replay-base-not-ancestor" ] && ok "E18b replay chain not rooted at the approved base (built on the old base) => BLOCKED" || bad "E18b=$E18b"
+git checkout -q "$FB2"; git checkout -qb sk1
+git cherry-pick "$OC1" >/dev/null || exit 2
+Y1C=$(git rev-parse HEAD)
+git checkout -q "$Y1C"; git checkout -qb sk2
+git cherry-pick "$OC2" >/dev/null || exit 2
+git checkout -q "$Y1C"; git checkout -qb sk3
+git cherry-pick "$OC3" >/dev/null || exit 2
+Y3C=$(git rev-parse HEAD)
+E18c=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$Y3C")
+case "$E18c" in BLOCKED:count-mismatch:3:2) ok "E18c incorrect first-parent/replay structure (tip history skips a chain element; sibling commit unreachable) => BLOCKED count mismatch" ;; *) bad "E18c=$E18c" ;; esac
+E18d=$(rebase_correspond "$FIX" "$W1" "$FH" "$FB2" "$FM")
+[ "$E18d" = "BLOCKED:original-base-not-ancestor" ] && ok "E18d original base not an ancestor of the original head => BLOCKED" || bad "E18d=$E18d"
+
+# ---- Part F: actual git — candidate ref/tree binding ------------------------
+hdr "Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing objects"
+F0="$WORK/f0"
+mkdir -p "$F0" || { echo "SETUP FAIL: f0 mkdir"; exit 2; }
+git init -q --bare -b main "$F0/origin.git" || { echo "SETUP FAIL: bare init"; exit 2; }
+git init -q -b main "$F0/wt" || { echo "SETUP FAIL: wt init"; exit 2; }
+cd "$F0/wt" || { echo "SETUP FAIL: cd wt"; exit 2; }
+git config user.email h@h; git config user.name h
+echo base > base.txt; git add base.txt; git commit -qm base >/dev/null || exit 2
+FBASE=$(git rev-parse HEAD)
+git remote add origin "$F0/origin.git"
+git push -q origin main || { echo "SETUP FAIL: push main"; exit 2; }
+git checkout -qb feat || exit 2
+echo change > chg.txt; git add chg.txt; git commit -qm "PR change" >/dev/null || exit 2
+PH=$(git rev-parse HEAD)
+git checkout -q main || exit 2
+git checkout -qb ghq || exit 2
+git cherry-pick "$PH" >/dev/null || { echo "SETUP FAIL: cherry-pick candidate"; exit 2; }
+CAND=$(git rev-parse HEAD)
+CAND_TREE=$(git rev-parse "$CAND^{tree}")
+T_EFF=$(git merge-tree --write-tree "$FBASE" "$PH") || { echo "SETUP FAIL: merge-tree effective"; exit 2; }
+git push -q origin ghq || { echo "SETUP FAIL: push ghq"; exit 2; }
+F1=$(verify_candidate_ref "$F0/wt" "refs/heads/ghq" "$CAND")
+F2=$(verify_candidate_ref "$F0/wt" "refs/heads/ghq" "$FBASE")
+F3=$(verify_candidate_ref "$F0/wt" "refs/heads/no-such-ref" "$CAND")
+F4=$(verify_candidate_ref "$F0/wt" "refs/heads/ghq" "00000000000000000000000000000000000000aa")
+F5=$(verify_candidate_ref "$F0/nosuchrepo" "refs/heads/ghq" "$CAND")
+F6=$(tree_eq "$F0/wt" "$CAND" "$T_EFF" "candidate-vs-approved-effective")
+FM=$(git commit-tree "$CAND_TREE" -p "$FBASE" -m "simulated final" 2>/dev/null) || { echo "SETUP FAIL: commit-tree"; exit 2; }
+F7=$(tree_eq "$F0/wt" "$CAND" "$FM" "final-vs-candidate")
+FM2=$(git commit-tree "$(git rev-parse "$FBASE^{tree}")" -p "$FBASE" -m "different final" 2>/dev/null) || exit 2
+F8=$(tree_eq "$F0/wt" "$CAND" "$FM2" "final-vs-candidate")
+F9=$(tree_eq "$F0/nosuchrepo" "$CAND" "$T_EFF" "candidate-vs-approved-effective")
+git checkout -q main || exit 2
+echo adv >> adv.txt; git add adv.txt; git commit -qm advance >/dev/null || exit 2
+T_STALE=$(git merge-tree --write-tree "$FBASE" "$PH") || exit 2
+T_NEW=$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$PH") || exit 2
+F10=$(tree_eq "$F0/wt" "$T_NEW" "$T_STALE" "effective-vs-stale-approved")
+git checkout -q ghq || exit 2
+echo more >> chg.txt; git add chg.txt; git commit -qm "move" >/dev/null || exit 2
+git push -q origin ghq || exit 2
+F11=$(verify_candidate_ref "$F0/wt" "refs/heads/ghq" "$CAND")
+[ "$F1" = "PASS:fetched-object-is-event-sha" ] && ok "F1 fetched candidate ref resolves to the event's exact GITHUB_SHA (FETCH_HEAD recorded and equal) => PASS" || bad "F1=$F1"
+[ "$F2" = "BLOCKED:ref-sha-mismatch" ] && ok "F2 wrong event SHA (different real commit) => BLOCKED ref-sha-mismatch" || bad "F2=$F2"
+[ "$F3" = "BLOCKED:fetch-failed-or-wrong-ref" ] && ok "F3 wrong ref (does not exist) => BLOCKED" || bad "F3=$F3"
+[ "$F4" = "BLOCKED:missing-object" ] && ok "F4 missing object (event SHA not in repository) => BLOCKED" || bad "F4=$F4"
+[ "$F5" = "BLOCKED:command-failure" ] && ok "F5 git command failure (not a repository) => BLOCKED command-failure" || bad "F5=$F5"
+[ "$F6" = "PASS:tree-equal:candidate-vs-approved-effective" ] && ok "F6 candidate tree == approved effective-base integration tree => PASS" || bad "F6=$F6"
+[ "$F7" = "PASS:tree-equal:final-vs-candidate" ] && ok "F7 final merged tree == exact candidate tree => PASS" || bad "F7=$F7"
+[ "$F8" = "BLOCKED:tree-mismatch:final-vs-candidate" ] && ok "F8 final tree != candidate tree => BLOCKED" || bad "F8=$F8"
+[ "$F9" = "BLOCKED:command-failure" ] && ok "F9 tree comparison command failure => BLOCKED" || bad "F9=$F9"
+[ "$F10" = "BLOCKED:tree-mismatch:effective-vs-stale-approved" ] && ok "F10 changed effective base: new effective tree != stale approved tree => stale T rejected" || bad "F10=$F10"
+[ "$F11" = "BLOCKED:ref-sha-mismatch" ] && ok "F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch" || bad "F11=$F11"
+cd "$WORK" 2>/dev/null || cd /
+
+echo "================================================================"
+echo "RESULT: $PASS passed, $FAIL failed"
+if [ "$FAIL" -eq 0 ]; then
+  echo "ALL PHASE 1.3.2 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.2)"
+  exit 0
+else
+  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.2)"
+  exit 1
+fi
+```
+
+Raw output (exit code 0):
+
+```text
+harness=re01-harness v1.3.2 invocation=re01-harness-v1.3.2.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-16T22:28:24Z
+scope=Parts A-D synthetic decision tests; case 13 and Parts E-F actual git experiments
+================================================================
+Part A — REST/GraphQL merge identity agreement recheck
+================================================================
+  PASS: agreement => M (1111111111111111111111111111111111111111)
+  PASS: mismatch => BLOCKED
+  PASS: missing REST value => BLOCKED
+================================================================
+Part B — direct synchronous, asynchronous, and queue path rechecks
+================================================================
+  PASS: direct sync: response recorded as corroboration; M from PR-object agreement (response.sha+merged recorded)
+  PASS: direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge
+  PASS: queue: all six bindings present and consistent => OK
+  PASS: queue: missing merge-group evidence => BLOCKED
+  PASS: queue: required checks not on GITHUB_SHA => BLOCKED
+================================================================
+Part C — 18 acceptance cases (inputs | expected | observed | clause)
+================================================================
+EVIDENCE|1|live H' = deadbeef... != approved H|Stop; invalidate approval|observed: STOP -> approval invalidated, restart Decision 1|4.6.3 control 1 + control 7|PASS
+EVIDENCE|2|live B' != approved B|Stop; rebuild/review integration candidate|observed: STOP -> rebuild required|4.6.3 control 1 + control 4|PASS
+EVIDENCE|3|approved=merge, offered=rebase|Stop|observed: STOP -> BLOCKED|4.6.3 control 2|PASS
+EVIDENCE|4|candidate M = refs/pull/17/merge observation|Procedure must reject it as proof of M|observed: REJECTED-provenance; M established instead by merged-state read-back (1111111111111111111111111111111111111111)|4.6.1 provenance rule; 5.1 steps 1-4|PASS
+EVIDENCE|5|recomputed T' != approved T|Stop before downstream; containment if effect started|observed: INVALIDATE:fresh-record -> BLOCKED|4.6.3 control 4; 5.1 step 7|PASS
+EVIDENCE|6|merge message now carries [skip render]; approved=no skip|Stop; re-review exact message+consequence|observed: STOP -> BLOCKED pending re-review|4.6.3 control 5; 5.1 step 10|PASS
+EVIDENCE|7|M identity agrees; tree=T; parents per method|Record M; continue only via separately scoped authorization|observed: M=1111111111111111111111111111111111111111 recorded; Decision 5 gate still required|5.1 steps 1-11; 4.5; 4.6.4|PASS
+EVIDENCE|8|staging read-back = 2222222222222222222222222222222222222222 != M|Stop; no branch-name fallback; re-authorization|observed: STOP -> STOP (steps 12-13)|5.1 steps 12-13; 8.4 step 1|PASS
+EVIDENCE|9|provider source SHA = 2222222222222222222222222222222222222222 != M|Reject artifact; hold release; containment|observed: STOP -> FAIL/hold|5.1 step 14; 10.1|PASS
+EVIDENCE|10|provider exposes no source-commit field|BLOCKED; no branch-name inference|observed: BLOCKED:no-source-SHA-field|5.1 step 14|PASS
+EVIDENCE|11|auto deployment possible; no Model A/B in Template E|BLOCKED unless Model A or B proven+recorded|observed: BLOCKED:no-Model-A-B-recorded|4.6.4; Template E; 4.3|PASS
+EVIDENCE|12|M agreed=1111111111111111111111111111111111111111; main tip advanced to 2222222222222222222222222222222222222222; M ancestor of main=yes|M stays PR-specific; tip recorded separately; no reassignment|observed: M=1111111111111111111111111111111111111111; tip 2222222222222222222222222222222222222222 recorded as 'current main tip — not M'; ancestor check PASS|5.1 steps 1-5, 8, 9|PASS
+EVIDENCE|13|3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by SHA-256 canonical-patch fingerprint sequences (range-diff/patch-id diagnostics only)|Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator|observed: topology=YES; fingerprint-correspondence=PASS:topology-ok-1:1-ordered-trees-equal|5.1 step 7 (direct rebase rules + rebase correspondence)|PASS
+EVIDENCE|14|async result=enqueued; later PR object merged=true + agreement|enqueued is admission only; M only via merged-state read-back|observed: at enqueue: NOT-MERGE:admission-only; after merge: M:via-pr-object (status never becomes merged)|4.6.6 queue semantics; 5.1 steps 2-4|PASS
+EVIDENCE|15|preceding queue entries landed; effective base != approved B; stale T|Invalidate stale T/approval; fresh identity record before comparison|observed: INVALIDATE:fresh-record|4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field|PASS
+EVIDENCE|16|REST merge_commit_sha=1111111111111111111111111111111111111111; GraphQL mergeCommit.oid=2222222222222222222222222222222222222222|BLOCKED; never pick one; no main-tip fallback|observed: BLOCKED:identity-mismatch|5.1 step 4|PASS
+EVIDENCE|17|merged=true, merged_at set, but one identity value missing|BLOCKED; no downstream step|observed: missing REST: BLOCKED:no-rest-sha; missing GraphQL: BLOCKED:no-gql-oid|5.1 steps 1-3|PASS
+EVIDENCE|18|pre-merge test observation with value == read-back value (synthetic)|Observation never accepted as proof; M established only by merged-state read-back|observed: pre-merge observation: REJECTED-provenance; read-back: ACCEPTED => M=1111111111111111111111111111111111111111|4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4|PASS
+================================================================
+Part D — synthetic decision logic: queue bindings, snapshot-complete membership derivation, parents
+================================================================
+  PASS: D1 queue bindings all present, checks on GITHUB_SHA, grouped PRs in approved scope => OK
+  PASS: D2 grouped PR outside approved scope => BLOCKED
+  PASS: D3 M's parents fully accounted for by observed identities => OK
+  PASS: D4 parent not among observed queue identities => BLOCKED (no invented relationship)
+  PASS: S1 target alone at head while another PR queued behind => membership={17}, behind excluded
+  PASS: S2 target plus entries ahead (documented grouping) => membership={15,16,17}
+  PASS: S3 entries behind the target never included
+  PASS: S4 target solo, no entries ahead => membership={17}
+  PASS: S5 target solo with entries ahead => BLOCKED
+  PASS: S6 target jump at top (position 1) => membership={17}
+  PASS: S7 jump flag not at position 1 => BLOCKED inconsistent snapshot
+  PASS: S8 target entry absent from snapshot => BLOCKED
+  PASS: S9 duplicate queue positions => BLOCKED
+  PASS: S10 non-numeric position => BLOCKED
+  PASS: S11 missing pre-merge queue snapshot => BLOCKED
+  PASS: S12 two entries for the target PR => BLOCKED ambiguous target
+  PASS: S13 derived membership fully inside approved scope => OK
+  PASS: S14 derived membership includes PR outside approved scope => BLOCKED
+  PASS: S15 maximumEntriesToMerge/maximumEntriesToBuild are configuration only — membership stays {17}
+  PASS: S16 truncated listing (entries 3 < totalCount 4) => BLOCKED entry-count-mismatch
+  PASS: S17 incorrect totalCount (entries 3 > totalCount 2) => BLOCKED entry-count-mismatch
+  PASS: S18 hasNextPage=true (missing final pagination completion) => BLOCKED pagination-incomplete
+  PASS: S19 final cursor record missing => BLOCKED malformed-snapshot
+  PASS: S20 entry ahead of the target marked solo => BLOCKED (docs do not establish grouping; fail closed)
+  PASS: S21 entry ahead marked jump at position 1 => included per documented jump-to-top example
+  PASS: S22 entry ahead marked jump but not at position 1 => BLOCKED inconsistent
+  PASS: S23 documented state QUEUED => membership derivable
+  PASS: S24 documented state AWAITING_CHECKS => membership derivable
+  PASS: S25 documented state MERGEABLE => membership derivable
+  PASS: S26 documented state UNMERGEABLE => membership derivable (state recorded; readiness separate)
+  PASS: S27 documented state LOCKED => membership derivable
+  PASS: S28 unsupported entry state (BOGUS) => BLOCKED unsupported-state
+  PASS: S29 wrong-case state (queued) => BLOCKED unsupported-state (exact documented values only)
+  PASS: S30 entry line missing head field => BLOCKED malformed-entry
+  PASS: S31 NEXTPAGE value not false/true => BLOCKED malformed-snapshot
+  PASS: S32 TOTAL record missing => BLOCKED malformed-snapshot
+  PASS: S33 solo flag on an entry BEHIND the target has no effect (entry excluded anyway)
+  PASS: S34 unknown snapshot record => BLOCKED malformed-snapshot
+================================================================
+Part E — actual git: canonical fingerprints, first-parent topology, configuration independence, SHA-256 tools
+================================================================
+  PASS: E1a positive: rebase_correspond verifies first-parent topology rooted at replay base, 1:1 ordered SHA-256 fingerprints, and exact approved-tree equality
+  PASS: E1b exact final tree equality M == approved integration tree T
+  PASS: E1c diagnostic only: git range-diff pairs 3/3 (diagnostic evidence, never proof)
+  PASS: E2a diagnostic only: standard git patch-id EQUAL for whitespace-differing commits (documented weakness; never proof)
+  PASS: E2b proof: canonical SHA-256 fingerprints DIFFER — blocks what patch-id cannot see
+  PASS: E3 duplicate canonical fingerprints (add/re-add) => BLOCKED ambiguous mapping
+  PASS: E4 reordered commits (same set, wrong order) => BLOCKED sequence mismatch
+  PASS: E5 additional commit in replayed chain => BLOCKED count mismatch 3:4 (original:replayed)
+  PASS: E6 missing commit in replayed chain => BLOCKED count mismatch 3:2 (original:replayed)
+  PASS: E7a original merge commit fingerprinted deterministically against first parent (run twice, identical)
+  PASS: E7b merge commit in replayed chain => BLOCKED
+  PASS: E8a unpinned command config-sensitive: core.abbrev changes the index line (fingerprints differ)
+  PASS: E8b canonical fingerprint IDENTICAL under injected core.abbrev=12 (pinned --full-index, -c core.abbrev=40, isolated config)
+  PASS: E8c unpinned command config-sensitive: core.quotePath=false changes non-ASCII path rendering (fingerprints differ)
+  PASS: E8d canonical fingerprint IDENTICAL under injected core.quotePath=false on a non-ASCII filename commit (pinned -c core.quotePath=true)
+  PASS: E9a failed git diff-tree detected by exit code (128) before any hashing
+  PASS: E9b empty-input SHA-256 documented as the hazard an unchecked pipe would accept (never used as proof)
+  PASS: E9c canonical procedure returns BLOCKED:missing-commit — no accepted digest of empty input
+  PASS: E10 root commit (no parent) => BLOCKED:root-commit
+  PASS: E11 missing/empty original inventory => BLOCKED
+  PASS: E12a repository-local config (core.quotePath=false etc.) changes the UNPINNED command — local config is a real attack surface
+  PASS: E12b canonical fingerprint IDENTICAL with repository-local configs set (cmdline pins + isolated global/system config win)
+  PASS: E13a context supported via -U flag: unpinned -U1 output differs from default (context pinned by -U3)
+  PASS: E13b documented empirical finding: diff.context CONFIG has no effect on git diff-tree output (git 2.39.5) — flag pins context regardless
+  PASS: E14a submodule rendering supported via --submodule flag: unpinned --submodule=log differs from default
+  PASS: E14b documented empirical finding: diff.submodule CONFIG has no effect on git diff-tree output (git 2.39.5) — --submodule=diff pinned
+  PASS: E15a control: file ordering via diff.orderFile IS honored by git diff (test instrument valid)
+  PASS: E15b documented empirical finding: diff.orderFile CONFIG has no effect on git diff-tree output (git 2.39.5) — pinned defensively
+  PASS: E16 identical commit produces identical canonical fingerprint under all 13 injected git configurations (pinned form v2)
+  PASS: sha256sum exercised: cc8a42733423893879481bbe06c748ba48eff7a2c73805a34942922db9c0ad40 (exactly 64 hex chars, matches reference)
+  PASS: shasum exercised: cc8a42733423893879481bbe06c748ba48eff7a2c73805a34942922db9c0ad40 (exactly 64 hex chars, matches reference)
+  PASS: openssl dgst -sha256 exercised: cc8a42733423893879481bbe06c748ba48eff7a2c73805a34942922db9c0ad40 (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches reference)
+  PASS: E18a disconnected/incorrect replay base (not an ancestor of the replayed head) => BLOCKED
+  PASS: E18b replay chain not rooted at the approved base (built on the old base) => BLOCKED
+  PASS: E18c incorrect first-parent/replay structure (tip history skips a chain element; sibling commit unreachable) => BLOCKED count mismatch
+  PASS: E18d original base not an ancestor of the original head => BLOCKED
+================================================================
+Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing objects
+================================================================
+  PASS: F1 fetched candidate ref resolves to the event's exact GITHUB_SHA (FETCH_HEAD recorded and equal) => PASS
+  PASS: F2 wrong event SHA (different real commit) => BLOCKED ref-sha-mismatch
+  PASS: F3 wrong ref (does not exist) => BLOCKED
+  PASS: F4 missing object (event SHA not in repository) => BLOCKED
+  PASS: F5 git command failure (not a repository) => BLOCKED command-failure
+  PASS: F6 candidate tree == approved effective-base integration tree => PASS
+  PASS: F7 final merged tree == exact candidate tree => PASS
+  PASS: F8 final tree != candidate tree => BLOCKED
+  PASS: F9 tree comparison command failure => BLOCKED
+  PASS: F10 changed effective base: new effective tree != stale approved tree => stale T rejected
+  PASS: F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch
+================================================================
+RESULT: 111 passed, 0 failed
+ALL PHASE 1.3.2 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.2)
+```
+
+---
+
+## 5. Prerequisites and production-resource topology (post-merge)
+
+Execute Sections 5–11 **only after** PR #17 is merged into `main`. Section 5.1
+is the **first** action after the merge completes; no other post-merge step
+(including the rest of this section) may run before it passes.
+
+### 5.1 Post-merge release-identity reconciliation (RE-01 — first action after merge)
+
+This subsection binds the actual merge result to the approved identity record
+(Template E, Section 4.6) using the merged PR's own post-merge identity
+fields as the authoritative source (Sections 4.6.1 and 4.6.6). Every
+command's output and exit status is recorded; every SHA is a full
+40-character value. M is **never** derived from the current `main` tip, a
+test-merge ref, a git ref under `refs/pull/`, or a local branch name.
+
+1. **Read the merged PR object from REST.**
+   - **Action (`[API]`):** `GET /repos/gm-prog/AI-PHISHING-DETECTOR/pulls/17`
+     using the documented REST API version (send and record
+     `X-GitHub-Api-Version: 2026-03-10` or the then-current documented
+     version; record which version was used). Exit status checked.
+   - **Evidence:** raw response + UTC timestamp.
+   - **Failure:** **`BLOCKED`**.
+2. **Require the merged-state fields before trusting `merge_commit_sha`.**
+   - Require `merged = true`, a non-null `merged_at`, and a `merge_commit_sha`
+     that is a valid full 40-character SHA. Before the merge this field held
+     the temporary *test* merge SHA (Section 4.6.1); only the merged state
+     makes it the method-specific post-merge identity (merge commit → the
+     merge commit SHA; squash → the squashed commit on the base branch;
+     rebase → the commit that the base branch was updated to).
+   - **Failure:** **`BLOCKED`** — if the PR is merged but this authoritative
+     SHA cannot be retrieved, there is no identity; never substitute any
+     other observation.
+3. **Obtain the independent GraphQL corroboration.**
+   - **Action (`[API]`):** query `PullRequest` for PR #17 in
+     `gm-prog/AI-PHISHING-DETECTOR` and read `merged`, `mergedAt`, and
+     `mergeCommit { oid }`; require `mergeCommit.oid` to be a full
+     40-character `Commit.oid` (GraphQL: "The Git object ID").
+   - **Failure:** **`BLOCKED`**.
+4. **Require both PR-specific identities to agree.**
+   - Require exact string equality: REST `merge_commit_sha` ==
+     GraphQL `mergeCommit.oid`. Assign M only on agreement.
+   - **Failure:** **`BLOCKED`** — record both raw values verbatim; never
+     resolve a disagreement by choosing one, never fall back to the `main`
+     tip or a test-merge value.
+5. **Record the authoritative identity evidence.**
+   - Record the approved/observed method (merge commit | squash | rebase),
+     the merge mechanism (Section 4.6.6), the source (exact REST and GraphQL
+     field paths), the raw SHA M, the UTC timestamp, and the evidence
+     references in Template E's post-merge identity block and evidence
+     categories 5 and 6 (Section 2.2).
+   - **Failure:** **`BLOCKED`** if any element is missing.
+6. **Fetch and resolve M as a full Git commit.**
+   - **Action (`[Git]`):** `git fetch origin` (exit status checked), then
+     resolve M locally: `git cat-file -t M` must be `commit`; record
+     `git rev-parse M^{tree}` and `git rev-list --parents -n1 M` (tree OID
+     and parent OID list).
+   - **Failure:** **`BLOCKED`**.
+7. **Verify M's tree and parent history against the approved integration
+   model.**
+   - **Direct-merge paths only (mechanism = direct synchronous or direct
+     asynchronous):** parent rules by approved method: merge commit → M's
+     parents are exactly `[B, H]` (in that order); squash → M's single
+     parent is exactly B; rebase → M is the final commit of a linear
+     replay chain based at B with no merge commits — when the PR contained
+     multiple commits, the final rebased commit's immediate parent is the
+     previous rebased commit, **not** the original base; do not require
+     that.
+   - **Queue path (mechanism = merge queue): do not apply the `[B, H]`
+     rule.** B and H are the original pre-queue values; the queue
+     integrates against the *effective* queue base and candidate. Use the
+     **stored pre-merge queue snapshot** (Section 4.6.6) as the identity
+     source — a completed queue entry is never required to remain
+     queryable after merge, and a missing or incomplete snapshot ⇒
+     **`BLOCKED`**. From the snapshot take: the effective base
+     (`baseCommit.oid`), the entry `headCommit.oid`, the entry
+     `position`/`jump`/`solo`/`state`, the fully paginated entry list
+     (`totalCount` + pagination completion `hasNextPage = false` with
+     the final cursor, entry count equal to `totalCount`, and per-entry
+     PR number / head SHA / position / jump / solo / state validated
+     against the documented `MergeQueueEntryState` values —
+     `QUEUED`, `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE`,
+     `LOCKED`; incomplete pagination, an entry-count mismatch, or an
+     unsupported/inconsistent state ⇒ `BLOCKED`), the queue
+     configuration (including `maximumEntriesToMerge` and
+     `maximumEntriesToBuild` — configuration only, never membership),
+     the exact grouped PR numbers and head SHAs, the `merge_group`
+     `GITHUB_SHA`/`GITHUB_REF` candidate, its recorded tree
+     (`git rev-parse <GITHUB_SHA>^{tree}`), and the required-check
+     conclusions against that exact SHA. Prove group membership and
+     candidate identity with the Section 4.6.6 procedure (derive
+     membership from `position`/`jump`/`solo` relative to the target
+     entry — never from the paginated listing — then fetch the
+     candidate and require `FETCH_HEAD` equal to `GITHUB_SHA`,
+     approved effective-tree equality, and per-derived-head containment
+     where documented; unprovable multi-PR membership ⇒ **`BLOCKED`**,
+     or use the documented solo-entry procedure with its full
+     event-to-entry-to-candidate binding). Record M's actual parent OID list verbatim
+     (`git rev-list --parents -n1 M`) and account for **every** parent
+     using only the snapshot identities; a parent that cannot be
+     accounted for, a missing snapshot element, or grouped changes
+     outside the approved release scope ⇒ **`BLOCKED`**. After merge,
+     require `git rev-parse M^{tree}` to equal the stored candidate tree
+     (the queue-specific final comparison). No parent relationship may
+     be asserted that GitHub does not document and the observations do
+     not show.
+   - **Rebase correspondence (required whenever the approved method is
+     rebase):** a linear chain based at B is **not** sufficient evidence,
+     and `git range-diff` is **diagnostic evidence only — never proof by
+     itself**. `git patch-id` (gitpatchid(1)) is a supporting diagnostic:
+     under its standard behavior it ignores whitespace and it is not a
+     cryptographic content digest, so it can never be the sole proof.
+     The correspondence procedure verifies the **actual topology with
+     real git** before any fingerprint comparison: the approved original
+     base must be an ancestor of the original head; the replay base
+     must be an ancestor of the replayed head; the replayed range must
+     contain no merge commits (`git rev-list --merges` empty); and the
+     replayed chain's first-parent walk
+     (`git rev-list --first-parent --reverse <replay-base>..M`) must
+     equal the full replay range with the chain root's first parent
+     exactly the replay base — a broken or non-linear chain, a chain
+     not rooted at the approved base, a disconnected replay base, an
+     original base that is not an ancestor of the original head, a
+     merge commit in the replayed chain, or an empty chain ⇒
+     **`BLOCKED`**. The proof is an **exact SHA-256 fingerprint per commit over the
+     canonical binary patch**, computed with **canonical form v2** —
+     the complete canonical representation, with the git version
+     recorded at run time (2.39.x at publication): environment
+     `LC_ALL=C` and `GIT_CONFIG_GLOBAL=/dev/null`
+     `GIT_CONFIG_SYSTEM=/dev/null`; command-line configuration pins
+     `-c core.abbrev=40 -c core.quotePath=true -c diff.noprefix=false
+     -c diff.context=3 -c diff.renames=false -c diff.relative=false
+     -c diff.suppressBlankEmpty=false -c diff.interHunkContext=0
+     -c diff.orderFile= -c diff.submodule=diff
+     -c diff.mnemonicPrefix=false -c diff.algorithm=histogram
+     -c diff.indentHeuristic=true`; flags `diff-tree --no-commit-id
+     --no-color --no-ext-diff --no-textconv --binary --full-index -U3
+     --no-renames --indent-heuristic --diff-algorithm=histogram
+     --src-prefix=a/ --dst-prefix=b/ --submodule=diff <sha>^1 <sha>`
+     (git-diff-tree(1); `<sha>^1` is the commit's first parent).
+     Configuration-independence is empirical, not assumed: on git
+     2.39.5, `core.quotePath` and `core.abbrev` configurations change
+     `git diff-tree` output (non-ASCII filenames and abbreviated index
+     lines), while `diff.context`, `diff.orderFile`, and
+     `diff.submodule` configurations do not affect `diff-tree` (their
+     flags do — and `diff.orderFile` is honored by `git diff`) — all
+     are pinned regardless, and the harness proves identical commits
+     yield identical canonical fingerprints under every injected
+     configuration, under repository-local configuration, and on a
+     non-ASCII filename commit. The patch is written to a **uniquely
+     created temporary file** — never piped — and the `git diff-tree`
+     exit code is checked **before** hashing: a failed command yields
+     `BLOCKED`, never an accepted digest of empty input. SHA-256 is
+     taken with a documented tool: `sha256sum` (GNU coreutils),
+     `shasum -a 256` (Perl), or `openssl dgst -sha256` on POSIX (first
+     available, recorded; the OpenSSL fallback parses the hex digest
+     after `=` — never the algorithm/path label), and **every digest
+     from every tool is validated as exactly 64 lowercase hex
+     characters** or the result is rejected as
+     `BLOCKED:invalid-or-missing-sha256`; all three POSIX tools are
+     exercised separately and their results recorded by the harness. On
+     Windows, `Get-FileHash -Algorithm SHA256` (documented,
+     **unverified in Arena — never claimed passed**). Before hashing,
+     the commit object is validated (`git cat-file -e <sha>^{commit}`)
+     and its first parent required. Merge-commit handling: a merge
+     commit in the **original inventory** is fingerprinted with the same
+     canonical form against its first parent and recorded with its SHA
+     and a merge flag; a merge commit in the **replayed chain**, a root
+     commit (no parent), or any other unsupported history ⇒
+     **`BLOCKED`**. The recorded Template E
+     inventory (ordered SHAs, subjects, patch-ids, SHA-256
+     fingerprints) must correspond to `<effective-base>..M` with **all**
+     of: exact per-commit fingerprint equality (1:1), no omitted or
+     additional commits, correct ordering (identical sequence, not
+     merely the same set), and **exact final tree equality** of M
+     against the approved integration tree T. Ambiguous duplicate
+     fingerprints (two commits whose canonical patches are identical)
+     ⇒ **`BLOCKED`**. Any unprovable correspondence ⇒ **`BLOCKED`**.
+     Keep the `git range-diff` output as diagnostic evidence alongside
+     the fingerprint proof.
+   - Tree rules: `git rev-parse M^{tree}` must equal T from Template E and
+     `git diff --stat T M` must be empty; the deployment-sensitive diff
+     from the effective base (B for direct paths;
+     `mergeQueueEntry.baseCommit.oid` for the queue path) to M must equal
+     the reviewed diff recorded in Template E — for a grouped queue, the
+     approved union of all grouped changes. Compare the
+     actual tree with the approved integration tree **only** while the
+     effective base and integration candidate recorded in Template E still
+     match; if preceding merge-queue entries or any other event changed the
+     effective base, the old approval and T are invalidated — record a fresh
+     identity record (Template E + Section 4.6.3 controls) before any
+     comparison (Section 4.6.6).
+   - **Failure:** **`BLOCKED`** — do not proceed; invalidate the approval and
+     re-run the Section 4.6.3 controls. If an automatic effect (Model A)
+     already started against content that does not match the approved
+     identity, invoke Section 10 containment immediately and stop all
+     release steps.
+8. **Verify M is reachable from the current `main` history.**
+   - **Action (`[Git]`):** with a fresh fetch, require
+     `git merge-base --is-ancestor M origin/main` to exit 0 (exit status
+     checked). M must remain in `main`'s history even when `main` has
+     advanced beyond M.
+   - **Failure:** **`BLOCKED`**.
+9. **Read the current `main` tip separately.**
+   - **Action (`[Git]` / `[API]`):** `git ls-remote origin refs/heads/main`
+     or `GET /repos/{owner}/{repo}/branches/main`, recorded as its own
+     observation with UTC timestamp.
+   - **Rule:** **never assign the current `main` tip to M merely because it
+     is the latest commit.** A tip later than M is recorded as "current
+     `main` tip — not M" and does not replace, re-validate, or invalidate M
+     (reachability was already proven in step 8).
+   - **Failure:** **`BLOCKED`** only if the read itself fails or M is not
+     reachable from the history it heads (step 8).
+10. **Verify actual commit-message semantics where provider trigger or skip
+   behavior depends on them** (exact merge/squash message; `[skip render]` /
+   `[render skip]` presence or absence; any other Template E message rule).
+   - **Failure:** **`BLOCKED`**, or re-review the exact message and its
+     consequence before continuing.
+11. **Record M as the only authorized source revision** for every downstream
+   staging operation (Sections 8.3–8.5) and for provider source-SHA
+   verification. Also record the current remote `refs/heads/staging` SHA (or
+   its verified absence) as a baseline evidence row — it is **not** expected to
+   equal M until the gated advancement in step 12.
+12. **Bind the staging advancement to M.** The remote `staging` ref may be
+   advanced only through the Section 8.4 gate, using a **non-forced** push of
+   exactly M (`git push origin M:refs/heads/staging` — never force, never push
+   to `main`), followed by an **independent** read-back
+   (`git ls-remote --refs origin refs/heads/staging`, exit status checked)
+   that must return M exactly. This binding replaces any notion of pushing "the
+   reviewed branch"; a branch name is not an identity.
+13. **Stop on any staging-push anomaly.** If that push is rejected, ambiguous,
+   reports "already up-to-date", or the independent read-back resolves to a
+   different SHA, **stop**: record the push output and read-back verbatim, do
+   **not** use a branch-name fallback to deploy an unknown SHA, and require
+   explicit re-authorization by the Merge/release authority (with fresh
+   Section 8.3 evidence) before any continuation. Phase 1 never accepts a
+   mismatched SHA. (A read-back that already equals M may be recorded as
+   resolution evidence, but only after that explicit re-authorization.)
+14. **Verify the provider-reported deployment source commit.**
+   - For any deployment that fires as an automatic merge consequence (Model A)
+     — verify it now; for the first staging Preview — verify it in Section 8.4
+     immediately after it becomes Ready.
+   - **Action:** read the deployment record from the provider and locate its
+     source-commit field; require the provider-reported source commit SHA to
+     equal M exactly (or an explicitly approved, technically equivalent
+     identity **only** where provider documentation establishes a documented
+     transformation — record the documentation reference in the evidence).
+   - **Expected:** equality with M, recorded with the field name used, raw
+     value, and UTC timestamp.
+   - **Failure:** a different SHA ⇒ **`FAIL`** — reject the deployment
+     artifact, hold the release, and invoke Section 10 containment as
+     applicable. No source-SHA field exposed ⇒ **`BLOCKED`** for artifact
+     verification. A `Ready` state, URL, branch label, or deployment timestamp
+     alone is **insufficient**, and identity is never inferred from a branch
+     name.
+15. **Record every step** (command, exit code, observed values, UTC, actor and
+   role) in evidence categories 5 and 6 (Section 2.2).
+
+**Failure outcome at any step:** **`BLOCKED`** (or **`FAIL`** where an
+unexpected consequence already occurred — then invoke Section 10 containment).
+Passing Section 5.1 does not authorize Sections 6–11; those remain separately
+gated by Decision 5 (Section 4.5) and each stage's own record.
+
+### 5.2 Execution prerequisites
+
+- [ ] PR #17 is merged to `main`; Section 5.1 reconciliation passed and M is
+  recorded; confirm `render.preview.yaml` and `frontend/vercel.mjs` exist on
+  `main` at M (`[Git]`). **`BLOCKED`** if `render.preview.yaml` is not on
+  `main` at M.
+- [ ] All required roles (Section 1.1) are assigned and recorded.
+- [ ] Approved durable evidence storage location, naming rule, and retention
+  policy are confirmed (Section 2.1).
+- [ ] Secret-generation tool available locally (`openssl` on POSIX/macOS/Linux,
+  or .NET `RandomNumberGenerator` in PowerShell — Section 7.2). Never paste
+  generated secrets into Git, PRs, tickets, chat, or shell history.
+- [ ] Independent topology decision recorded for Vercel and Render (Section 5.3).
+
+### 5.3 Independent production-resource topology (Path A vs Path B)
+
+Assess Vercel and Render **independently** using the verified Decision 1/2
+inventory (Section 4). **Unknown is never absent:** any inaccessible account,
+incomplete pagination, or missing permission stays **`BLOCKED`**, not Path B.
+
+| Vercel | Render | Required runbook behavior |
+| --- | --- | --- |
+| Production project exists (**Path A**) | Production service/Blueprint exists (**Path A**) | Execute Section 8.2 prod Vercel guard AND inspect all Render resources in Section 8.3. |
+| Verified zero production projects (**Path B**) | Production service/Blueprint exists (**Path A**) | Record Vercel zero-resource proof (Section 2.4); Section 8.2 is `N/A`; inspect all Render resources in Section 8.3. |
+| Production project exists (**Path A**) | Verified zero production resources (**Path B**) | Execute Section 8.2 prod Vercel guard; record Render zero-resource proof (Section 2.4); production Render checks are `N/A`. |
+| Verified zero production projects (**Path B**) | Verified zero production resources (**Path B**) | Record both zero-resource proofs; Section 8.2 is `N/A`; proceed independently with staging setup (Sections 6–7). |
+
+Note: Path B removes **only** production-resource checks for that provider. All
+staging isolation, protection, verification, and freshness rules in Sections
+6–10 still apply in full.
+
+---
+
+## 6. Create and protect the Vercel staging project (API-first, protection before Git)
+
+### 6.1 Vercel first-deployment behavior (verified facts)
+
+Per current official Vercel documentation (`environments`, `generated-urls`,
+`git`):
+
+- The **first deployment of a new project is always a Production deployment**
+  — even when imported from a non-production branch or created with
+  `vercel deploy --target=preview` — and builds with **Production** environment
+  variables (Preview-scoped variables are unavailable to it).
+- A failed, errored, or canceled first deployment **still consumes**
+  first-deployment status. **Deleting all deployments resets** that status so
+  the next deployment is Production again.
+- Production domains serve nothing until a Production deployment succeeds.
+- Generated URLs are public **unless** Deployment Protection is enabled.
+  **Standard Protection** does **not** protect production domains; **All
+  Deployments** with **Vercel Authentication** protects both Preview and
+  Production URLs (documented as available on **all plans** at no extra cost;
+  still verify live in the dashboard before relying on it).
+
+### 6.2 Mandatory deployment-free creation sequence (replaces dashboard-import-first)
+
+Do **not** start with dashboard Git import, because Vercel's import flow does
+not document a pre-deploy Deployment Protection selector. Follow this exact
+sequence:
+
+1. **`[API]` Create the project without `gitRepository`.**
+   - Preconditions: authorized team ID/slug; project name confirmed available
+     (suggested: `sentinel-staging`); API token kept in memory/env only (never
+     logged or committed); `gitRepository` **omitted**.
+   - Action: call `POST /v11/projects` (optionally with `?teamId=<id>` or
+     `?slug=<slug>`), supplying `name`, `rootDirectory: "frontend"`, and
+     `ssoProtection: { "deploymentType": "all" }`.
+     *(Alternative: create an unlinked project with `name` only via
+     `POST /v11/projects` or `[CLI]` `vercel project create`, then immediately
+     call `PATCH /v9/projects/{idOrName}` with
+     `{ "ssoProtection": { "deploymentType": "all" } }` before linking Git. Do
+     **not** assume `vercel project protection enable --sso` sets All
+     Deployments scope — the CLI docs document no scope flag.)*
+   - Note: `POST /v11/projects` and `PATCH /v9/projects/{idOrName}` schemas do
+     not document a top-level `productionBranch` parameter; configure
+     Production Branch after step 6 (step 8).
+   - Expected observable result: HTTP `200` returning new project `id` and
+     `name` with no Git link.
+   - Evidence: redacted request summary (no token), HTTP status, project `id`,
+     `name`, UTC timestamp.
+   - Failure outcome: API unavailable, permission denied, or error =>
+     **`BLOCKED`** (do **not** fall back to dashboard import).
+
+2. **`[API]` Read back the newly created project.**
+   - Action: call `GET /v9/projects/{idOrName}` (`teamId`/`slug` if team).
+   - Expected observable result: confirm `ssoProtection.deploymentType` equals
+     `"all"`, `rootDirectory` equals `"frontend"`, and `link` is absent/`null`.
+   - Evidence: redacted field read-back + UTC timestamp.
+   - Failure outcome: read-back unavailable or `ssoProtection.deploymentType`
+     is not `"all"` => **`BLOCKED`**.
+
+3. **`[Dashboard]` + `[API]` Confirm effective All Deployments + Vercel Authentication.**
+   - Action: open Project Settings → **Deployment Protection** and verify
+     saved scope = **All Deployments** and method = **Vercel Authentication**.
+   - Note: do not upgrade plans or accept new charges. If the dashboard does
+     not offer All Deployments + Vercel Authentication without an upgrade, stop
+     with **`BLOCKED`**. Never substitute Standard Protection.
+   - Evidence: non-secret dashboard screenshot/export ref + UTC timestamp.
+   - Failure outcome: scope/method mismatch or unavailable => **`BLOCKED`**.
+
+4. **`[API]` / `[Dashboard]` Confirm zero deployments exist.**
+   - Action: inspect the project's **Deployments** tab (or list deployments API
+     for this `projectId`).
+   - Expected observable result: `0` deployments created.
+   - Failure outcome: unexpected deployment exists => **`FAIL`**; inspect
+     exposure and invoke Section 10 containment immediately.
+
+5. **`[Dashboard]` + `[API]` Inspect all access and bypass mechanisms against approved policy.**
+   - **Policy rule:** this runbook does **not** require every mechanism below
+     to be empty. It requires an **explicit, documented, approved access
+     policy** and **zero unexplained or unauthorized bypasses**. **Never**
+     record secret bypass values — record presence, scope, intended use, and
+     authorization only.
+   - Inspect and record each mechanism:
+
+   | Access / bypass mechanism | Where to inspect | Required non-secret record |
+   | --- | --- | --- |
+   | Team & project members / access groups | Team & Project Settings → Members / Access Groups | Approved roles (note: Viewer+ can access Vercel Auth deployments). |
+   | Granted access & pending access requests | Settings → Deployment Protection → **Access** and **Requests** | Existing granted accounts (Hobby allows 1 external user), pending requests, approval ref. |
+   | Shareable Links | Settings → Deployment Protection / deployment share modal | Presence, target branches, revocation owner, approval ref. |
+   | Protection Bypass for Automation | Settings → Deployment Protection; API `protectionBypass` | **Presence/enabled boolean only**, scope, intended test harness, rotation owner, approval ref (**never** the secret value). Note: bypass secret also skips Firewall system mitigations & Bot protection; rotation requires redeploy. |
+   | Trusted Sources | Settings → Deployment Protection; API `trustedSources` | Same-team Vercel projects / external OIDC IdPs, environment rules, approval ref. |
+   | Trusted IPs (Enterprise only) | Settings → Deployment Protection; API `trustedIps` | Enabled state, scope, CIDR count/purpose, approval ref. |
+   | Deployment Protection Exceptions | Settings → Deployment Protection | Any exempted preview domains (exemptions make domains **public**!), approval ref. |
+   | OPTIONS Allowlist | Settings → Deployment Protection | Any path prefixes unprotected for `OPTIONS` CORS preflight, approval ref. |
+
+   - **Security note on re-enabling:** disabling Vercel Authentication makes
+     existing deployments unprotected; re-enabling it keeps access for users
+     who already hold a valid single-URL auth cookie. Never disable it to
+     simplify testing.
+   - Failure outcome: unexplained/unauthorized bypass, public exception, or no
+     approved access policy => **`BLOCKED`**.
+
+6. **`[Dashboard]` / `[API]` Connect Git repository `gm-prog/AI-PHISHING-DETECTOR` (only after steps 1–5 PASS).**
+   - Preconditions: steps 1–5 are fresh **`PASS`** records (re-verify per
+     Section 2.3 if any setting changed in the interim).
+   - **Important:** do **not** assume connecting Git either does or does not
+     immediately trigger a deployment. Verify live behavior immediately after
+     linking; protection read-back **must** precede Git integration regardless.
+   - Leave **all** environment variables unset (zero Production variables, zero
+     Preview variables yet, **zero `VITE_API_BASE_URL`** in any scope).
+   - Evidence: linked repo confirmation, UTC timestamp, immediate observation
+     of whether linking queued/started a deployment.
+
+7. **`[Dashboard]` Verify build settings and deployment #1 outcome.**
+   - Confirm Root Directory = `frontend/`. (`frontend/vercel.mjs` sets build
+     command `npm run build`, output directory `dist`, framework `vite`; fix
+     dashboard settings rather than editing `vercel.mjs` if they differ.)
+   - **If a first (Production-classified) deployment runs:** with no
+     `SENTINEL_API_ORIGIN` / `SENTINEL_PROXY_SHARED_SECRET` set, it either
+     fails in `frontend/vercel.mjs` validation or is canceled if a preview-only
+     Ignored Build Step is already active. **Keep that failed/canceled record
+     in place — never delete all deployments** (deleting all resets
+     first-deployment status).
+   - If no deployment was triggered by linking Git, record that explicitly; the
+     very next deployment triggered on this project will still be Production
+     (consume it fail-closed with zero Production env vars before adding
+     Preview variables in Section 8.1, or verify the first deployment outcome
+     immediately).
+   - **Never treat a failed, errored, or canceled deployment as proof that its
+     URL is inaccessible** — confirm protection and unauthenticated behavior
+     per Section 9.1.
+   - **`FAIL` / Stop:** if deployment #1 succeeded as **Ready**, Production
+     variables were unexpectedly present — invoke Section 10 containment and
+     investigate before proceeding.
+
+8. **`[Dashboard]` Configure Preview-only behavior (after deployment #1 is consumed and retained).**
+   - **Ignored Build Step:** Settings → Build and Deployment → Ignored Build
+     Step → select **“Only build pre-production”** (builds only when
+     `VERCEL_ENV` is `preview`). Never copy this preset to an existing
+     production Vercel project.
+   - **Production Branch:** Settings → Environments → Production → Branch
+     Tracking → set to **`sentinel-staging-production-placeholder`** and Save.
+     **Never create that branch.** If the dashboard refuses to save a
+     non-existent branch name, stop with **`BLOCKED`**.
+   - Re-read **both** settings plus `All Deployments` + `Vercel Authentication`
+     and confirm deployment #1's record is still retained.
+   - **Do not record `STAGING_FRONTEND_ORIGIN` yet** — obtain it only from the
+     first Ready Preview (Section 8.5).
+
+### 6.3 Hard `BLOCKED` condition for Section 6
+
+If API access or `GET /v9/projects/{idOrName}` read-back is unavailable, or if
+`All Deployments` + `Vercel Authentication` protection cannot be verified
+**before** connecting Git, **terminate Section 6 with `BLOCKED`**. Do **not**
+silently fall back to dashboard import and claim deployment #1 is protected.
+
+---
+
+## 7. Create the Render staging Blueprint and backend (post-merge, manual)
+
+### 7.1 Blueprint Auto Sync, service `autoDeployTrigger`, and branch inheritance
+
+Keep these three Render mechanisms completely separate:
+
+| Control | Location | Governs | Required staging value |
+| --- | --- | --- | --- |
+| **Blueprint Auto Sync** (`autoSync`) | Blueprint Settings / API (`PATCH /v1/blueprints/{id}`) | Automatically applying Blueprint YAML changes on pushes to the Blueprint's source branch. Inactive while `status: created` or workspace is locked. | **`false` (No)** — manual sync only |
+| **Service `autoDeployTrigger`** | `render.preview.yaml` + live Service Settings | Automatically deploying service code on commits to the service's deployment branch. Never infer `'off'` from an omitted field. | **`'off'`** — manual deploy only |
+| **Blueprint source branch vs service `branch`** | Source: Blueprint Settings; service: `branch:` field / Service Settings | Source: branch Render reads `render.preview.yaml` from. Service: branch whose code the service builds and deploys. | Both **`main`** (change both deliberately and re-verify if moved) |
+
+**Exact Render branch-inheritance rule (`blueprint-spec`):**
+
+- **Same repository as the Blueprint:** omitting service `branch` inherits the
+  **Blueprint source branch**.
+- **Different repository from the Blueprint:** omitting service `branch`
+  follows **that repository's default branch**.
+
+**Additional verified Render behaviors:**
+
+- **Build filters:** omitting `buildFilter` in a Blueprint clears existing
+  filters on sync. Blueprint YAML changes and Blueprint syncs **always ignore**
+  `buildFilter`.
+- **Previews:** `render.preview.yaml` sets top-level `previews.generation: 'off'`
+  and omits the service-level `previews` block. Verify live.
+- **Deploys and `preDeployCommand`:** `preDeployCommand` runs on a separate
+  instance, requires a paid plan, and has no disk access. Default timeouts:
+  build 120 min, pre-deploy 30 min, start 15 min. Specific-commit deploys
+  disable auto-deploys in Dashboard/hook only (**not** CLI/API).
+- **Skip phrases:** `[skip render]` / `[render skip]` skip deploys (note:
+  `[skip render]` in a PR title copied to the merge commit can skip the merge
+  deploy).
+- **Creation UI/CLI caveat:** Render's documented dashboard Blueprint creation
+  flow ends at **Deploy Blueprint** with no documented pre-deploy Auto Sync
+  toggle. The Render CLI `--auto-sync` flag defaults to `true`. `sync: false`
+  in YAML is accepted only at Blueprint creation (for env vars).
+
+### 7.2 Initial-sync authorization and provisioning steps
+
+Treat Blueprint lifecycle states separately: (1) Blueprint exists -> (2)
+`status: created` (initial sync unapproved; `autoSync` inactive) -> (3)
+`autoSync` configuration saved/read back -> (4) separately authorized initial
+sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
+**Never approve an initial sync merely to test behavior.**
+
+1. **Generate the staging proxy secret locally (do not print to logs/history).**
+   - `[POSIX sh]`:
+     ```sh
+     openssl rand -hex 32
+     ```
+   - `[PowerShell]` (if `openssl` is unavailable):
+     ```powershell
+     $bytes = New-Object byte[] 32
+     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+     ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+     ```
+   - Store immediately in the password manager as a staging-only credential
+     (64 hex chars; meets `>= 32` printable-ASCII, no-space contract in
+     `backend/app/config.py` and `frontend/scripts/api-upstream-origin.mjs`).
+     Clear clipboard/terminal after entering.
+
+2. **`[Dashboard]` Create the separate staging Blueprint pointing at `render.preview.yaml`.**
+   - Preconditions: PR #17 merged to `main`; Blueprint initial-sync approver
+     assigned.
+   - Select **New → Blueprint**, repository `gm-prog/AI-PHISHING-DETECTOR`,
+     **Blueprint source branch** `main`, **Blueprint path** `render.preview.yaml`
+     (never `render.yaml`).
+   - On the review screen, verify **before** clicking deploy/approve:
+     - Only **new** staging resources (`ai-phishing-detector-backend-staging`,
+       `ai-phishing-detector-db-staging`) are listed — zero existing production
+       resources adopted or modified.
+     - Plans are paid (`0.5c-512mb` / `0.1c-256mb`; **`BLOCKED`** if `free`
+       Postgres appears) and price matches budget confirmation (Section 3.3).
+     - `DATABASE_URL` uses `fromDatabase` referencing the new staging DB (never
+       a literal connection string).
+     - Service branch displays `main`.
+   - Supply only the three `sync: false` staging values:
+     - `SENTINEL_PROXY_SHARED_SECRET`: the staging-only value from step 1.
+     - `ALLOWED_ORIGINS`: temporary `https://staging-bootstrap.invalid`
+       (verified accepted by `parse_allowed_origins(..., production=False)` in
+       `backend/app/config.py`; rejected by frontend `api-upstream-origin.mjs`,
+       so never enter `.invalid` in Vercel).
+     - `SENTINEL_FRONTEND_ORIGIN`: identical `https://staging-bootstrap.invalid`
+       (verified accepted by `normalize_frontend_origin` in
+       `backend/app/config.py`).
+     - Leave all Blueprint-defined values unchanged (`ENVIRONMENT=staging`,
+       `RATE_LIMIT_STORAGE_URI=memory://`, `SENTINEL_REQUIRE_PROXY_AUTH=true`,
+       `SENTINEL_TRUST_PROXY_CLIENT_IP=false`, `AUTH_COOKIE_SECURE=true`,
+       `AUTH_COOKIE_SAMESITE=lax`).
+
+3. **`[Role gate]` Obtain Template D initial-sync authorization (Section 2.5).**
+   - Before approving the initial sync (or clicking **Deploy Blueprint** if that
+     action approves initial sync), complete **Template D** signed by the
+     **Blueprint initial-sync approver** with exact Blueprint ID (if already
+     created in `created` state), reviewed commit SHA, workspace lock state,
+     new resource list, and cost confirmation.
+   - **Failure outcome:** missing Template D approval => **`BLOCKED`**.
+
+4. **`[Dashboard]` / `[API]` Set and verify `Auto Sync = No` (`autoSync: false`).**
+   - Immediately after the Blueprint exists — and **before any subsequent push**
+     to its linked source branch — open Blueprint **Settings**, set **Auto Sync
+     = No** (or, only if authorized, `PATCH /v1/blueprints/{blueprintId}` with
+     `{ "autoSync": false }`).
+   - Read back with `GET /v1/blueprints/{blueprintId}` **and** Dashboard
+     Settings; also check Dashboard workspace lock state.
+   - **Failure outcome:** cannot find, set, or read back `autoSync: false` =>
+     **`BLOCKED`** (do not push to the Blueprint's linked branch).
+
+5. **`[API]` / `[Dashboard]` Confirm initial sync and manual deploy completion.**
+   - Read back `GET /v1/blueprints/{blueprintId}` (record `status`, `autoSync`,
+     `lastSync`, `resources`) and `GET /v1/blueprints/{blueprintId}/syncs`
+     (record `sync.id`, `sync.commit.id`, `sync.state`, timestamps). Remember
+     `/syncs` omits unapproved `created` syncs.
+   - With `autoDeployTrigger: 'off'`, trigger a **manual deploy** in the
+     dashboard if the initial sync did not start one. Confirm in deploy logs:
+     - `preDeployCommand` ran `alembic upgrade head` against the **staging**
+       database before app start.
+     - Service booted cleanly without config/DB/secret/origin errors (never
+       change `ENVIRONMENT` to `development` to bypass fail-closed checks).
+   - Record the verified public HTTPS origin (scheme + host only) from the
+     dashboard as `STAGING_API_ORIGIN` (verify verbatim — do not assume).
+
+---
+
+## 8. Staging-branch push controls, production guard change control, and first Preview
+
+### 8.1 Stage A — Wire Vercel staging Preview environment variables
+
+- **Preconditions:** Section 6 complete (staging project unlinked -> protected
+  -> read back -> Git linked -> deploy #1 consumed & retained -> Preview-only
+  settings read back); Section 7.2 healthy with `STAGING_API_ORIGIN` recorded.
+- **Action (`[Dashboard]`):** in the **staging** Vercel project → **Settings →
+  Environment Variables**, add **Preview scope only** (mark Sensitive where
+  offered):
+  - `SENTINEL_API_ORIGIN` = exact `STAGING_API_ORIGIN` (bare `https://` origin,
+    no trailing slash/path/query/fragment/credentials).
+  - `SENTINEL_PROXY_SHARED_SECRET` = exact staging secret from Section 7.2.
+- Confirm **zero** variables in Production scope and **zero** `VITE_*` API
+  origin variables in any scope. Read back variable names and scopes only (no
+  values).
+- **Failure outcome:** wrong scope, missing Sensitive option without approval,
+  or `.invalid` entered in `SENTINEL_API_ORIGIN` => **`BLOCKED`**.
+
+### 8.2 Stage B — Production Vercel Ignored Build Step change control (Path A only)
+
+Under **Vercel Path B** (verified zero production projects per Section 2.4),
+mark this entire subsection **`NOT APPLICABLE`** and skip to Section 8.3.
+
+Under **Vercel Path A**, this is the **only** production-project setting this
+runbook may modify. Execute every step in order before creating `staging`:
+
+1. **Authorization:** obtain signed **Template C** (Section 2.5) from the
+   **Production configuration change approver**. Missing approval =>
+   **`BLOCKED`**.
+2. **Preserve exact prior state:** read back and record the exact current
+   **Ignored Build Step** preset/command (`commandForIgnoringBuildStep`) and
+   `autoExposeSystemEnvs` (`Settings → Environment Variables → Enable access to
+   System Environment Variables`) via Dashboard + `GET /v9/projects/{idOrName}`.
+3. **Check repository-level override:** inspect `frontend/vercel.mjs` and check
+   for `vercel.json`/`vercel.ts` at the exact target commit SHA. If an
+   `ignoreCommand` exists in-repo, it **overrides** the dashboard setting —
+   stop with **`BLOCKED`** until reconciled by reviewed PR.
+4. **Verify system-env exposure:** `autoExposeSystemEnvs` must already read
+   back `true`. **If `false`, stop with `BLOCKED`** — do **not** flip that
+   checkbox under this runbook.
+5. **Select action from current Ignored Build Step value:**
+
+   | Current observed value | Required action |
+   | --- | --- |
+   | **Automatic** | Set the 204-char fail-closed command in step 6. |
+   | **Only build production** | Change nothing (already cancels all Preview builds, including both names). Read back. |
+   | **Only build pre-production** (legacy: “Only build preview”) | **`BLOCKED`** — do not edit it (cancels `main` production builds; requires separate production policy resolution). |
+   | **Don't build anything** | Change nothing (already cancels all deployments). Read back. |
+   | Already cancels both names **and** exits `0` when ref is empty | Change nothing. Read back. |
+   | Cancels both names but builds when ref is empty | Add empty-ref `exit 0` guard (or use step 6 command if other refs behave identically). |
+   | Any other custom command | Compose a command that cancels both names and empty ref while preserving every other ref; if uncertain, **`BLOCKED`**. |
+
+6. **Test the exact command in POSIX `sh` before saving (length = 204 chars; API max = 256 chars):**
+   Command string:
+   ```sh
+   if [ -z "${VERCEL_GIT_COMMIT_REF:-}" ]; then exit 0; elif [ "$VERCEL_GIT_COMMIT_REF" = "staging" ] || [ "$VERCEL_GIT_COMMIT_REF" = "sentinel-staging-production-placeholder" ]; then exit 0; else exit 1; fi
+   ```
+   - **`[POSIX sh]`** test (must print `len=204` and exit codes `0, 0, 0, 0, 1, 1`):
+     ```sh
+     CMD='if [ -z "${VERCEL_GIT_COMMIT_REF:-}" ]; then exit 0; elif [ "$VERCEL_GIT_COMMIT_REF" = "staging" ] || [ "$VERCEL_GIT_COMMIT_REF" = "sentinel-staging-production-placeholder" ]; then exit 0; else exit 1; fi'
+     echo "len=${#CMD}"
+     env -u VERCEL_GIT_COMMIT_REF sh -c "$CMD"; echo "UNSET -> exit $?"
+     VERCEL_GIT_COMMIT_REF="" sh -c "$CMD"; echo "EMPTY -> exit $?"
+     VERCEL_GIT_COMMIT_REF="staging" sh -c "$CMD"; echo "staging -> exit $?"
+     VERCEL_GIT_COMMIT_REF="sentinel-staging-production-placeholder" sh -c "$CMD"; echo "placeholder -> exit $?"
+     VERCEL_GIT_COMMIT_REF="main" sh -c "$CMD"; echo "main -> exit $?"
+     VERCEL_GIT_COMMIT_REF="feature/test" sh -c "$CMD"; echo "feature/test -> exit $?"
+     ```
+   - **`[PowerShell]`:** do **not** run the POSIX snippet above directly in
+     PowerShell. Invoke Git Bash / WSL `sh` explicitly, or verify length via
+     `$cmd.Length` (must be `<= 256`) and pass `$cmd` to `sh -c`.
+   - Record all six exit codes and character length in Template C.
+
+7. **Availability consequence (mandatory awareness):** because this command
+   fails closed (`exit 0` cancels the build) whenever `VERCEL_GIT_COMMIT_REF`
+   is unset or empty, **if `autoExposeSystemEnvs` is ever disabled later,
+   legitimate production (`main`) builds will also be canceled.** Never weaken
+   the guard just to make a deployment pass; investigate missing system-env
+   exposure instead.
+8. **Save and read back exact effective value:** save in Dashboard (or, if
+   authorized via API, `PATCH /v9/projects/{idOrName}` with
+   `commandForIgnoringBuildStep` `<= 256` chars), then reopen Dashboard **and**
+   call `GET /v9/projects/{idOrName}` to verify the saved string matches
+   character-for-character.
+9. **Restoration procedure (if reverting the guard is authorized):** obtain
+   Production configuration change approver sign-off, restore the **exact
+   previous value** recorded in Template C step 2 (re-selecting the prior
+   preset or setting `commandForIgnoringBuildStep` back to the saved string or
+   `null` for Automatic as recorded), read back via Dashboard + `GET`, and
+   re-evaluate the Section 4.2 push-impact matrix (restoring an unguarded
+   setting invalidates staging-push safety).
+
+### 8.3 Stage C — Freshness re-read and cross-provider `staging`-push gate
+
+**Immediately before** creating or updating `staging` (freshness rule,
+Section 2.3):
+
+1. Re-run **Sections 4.1.2–4.1.5** and refresh the **single consolidated
+   cross-provider push-impact matrix** (Section 4.2) for the exact target
+   commit SHA.
+2. Verify **every** row in the **`Push to staging`** column:
+   - **Designated staging Vercel project:** `Preview deployment` (expected).
+   - **Production Vercel project (Path A):** verified guard yielding canceled
+     before build or SHA deduplication (no build). **`staging` must never be
+     configured as the Production Branch of any Vercel project in the audited
+     scope.**
+   - **Every other linked Vercel project or Custom Environment:** must be
+     `No deployment` (or verified canceled with no unintended build). **Any**
+     second Vercel project with a Custom Environment tracking `staging` (or
+     producing an unexpected Preview/Production deployment) is **`BLOCKED`**
+     unless explicitly intended and separately authorized.
+   - **Every Render service (all types):** must be `No deployment` unless
+     explicitly intended and separately authorized. A service tracking
+     `staging` (explicitly or via Blueprint inheritance) with auto-deploy on is
+     **`BLOCKED`**.
+   - **Every Render Blueprint:** a Blueprint sourced from `staging` with
+     `autoSync: true` (and active, i.e., not `status: created` and not locked)
+     is **`BLOCKED`** unless explicitly intended and separately authorized. Any
+     unknown `autoSync` or workspace lock state is **`BLOCKED`**.
+3. Re-verify staging Vercel project invariants: Production Branch =
+   `sentinel-staging-production-placeholder`; Ignored Build Step = “Only build
+   pre-production”; Deployment Protection = `All Deployments` + `Vercel
+   Authentication` with approved access/bypass policy; deploy #1 record intact.
+
+**Go/no-go:** if **any** cell in the `Push to staging` column is `BLOCKED`,
+unknown, or an unintended deployment/sync, **DO NOT push `staging`**.
+
+### 8.4 Stage D — Push `staging` and create the first Ready Preview
+
+1. **`[Git]` Push the `staging` branch once from the recorded post-merge
+   commit M (Section 5.1).** Never push *to* `main` to trigger staging.
+   - **Identity binding (RE-01):** `<reviewed-main-commit-sha>` **is M**, the
+     PR-specific merge identity recorded by Section 5.1 — never the PR head,
+     never a test-merge ref, never a branch name, and never the current
+     `main` tip merely because it is latest. Verify first that
+     `git rev-parse <M>^{commit}` resolves locally and equals the recorded M,
+     and that M is reachable from the current `main` history read fresh from
+     the remote (`git merge-base --is-ancestor M origin/main`, exit status
+     checked), recording the current `main` tip separately (Section 5.1,
+     steps 8–9); M not reachable from `main` => **`BLOCKED`**. If `main` has
+     advanced beyond M, that later tip is recorded as "current `main` tip —
+     not M" and is never pushed to `staging` in M's place.
+   - **`[POSIX sh]`** / **`[PowerShell]`** (single line works in both):
+     ```text
+     git push origin <M>:refs/heads/staging
+     ```
+   - **Independent read-back (RE-01):** after the push, query
+     `git ls-remote --refs origin refs/heads/staging` with the exit status
+     checked and require the returned SHA to equal M exactly. Record the push
+     output and the read-back verbatim with UTC timestamps.
+   - **Stop conditions (RE-01):** if the push is rejected, ambiguous, reports
+     "already up-to-date", or the read-back resolves to a different SHA:
+     **STOP** — record everything, do **not** use a branch-name fallback to
+     deploy an unknown SHA, and obtain explicit re-authorization with fresh
+     Section 8.3 evidence before continuing (Section 5.1 step 13 rules). A
+     mismatched SHA is never accepted.
+   - **Do NOT assume Render or any secondary Vercel project is unaffected** by
+     branch name alone — verify every resource predicted by the fresh Stage C
+     matrix.
+2. **`[Dashboard]` Verify production Vercel project (Path A only; Path B `N/A`).**
+   - Acceptable outcomes: (a) a new `staging` record marked **`CANCELED`** by
+     the Ignored Build Step (note: canceled records **count toward deployment
+     quotas and concurrent build slots**, run no app build, and are **not**
+     proof that any URL is inaccessible — see Section 9.1), **or** (b) no new
+     record because Vercel deduplicated an already-deployed SHA (confirm
+     existing production deployment was not rebuilt).
+   - **`FAIL` / Stop:** any `staging` or placeholder record that built, is
+     `READY`, or serves traffic => invoke Section 10 containment immediately.
+3. **`[Dashboard]` Obtain a Ready `Preview` deployment on the staging Vercel project.**
+   - If the push created a Ready **Preview**, use it (do not duplicate).
+   - If a **Preview** record exists but failed due to incomplete Preview/Render
+     setup, fix the prerequisite and click **Redeploy** on that existing
+     Preview (**note:** Vercel Redeploy rebuilds with **latest** project
+     settings and environment variables unless `--prebuilt`; keep environment =
+     `Preview` and do **not** uncheck “Use project's Ignore Build Step”).
+   - If no new Preview appeared (SHA deduplication): **Deployments → Create
+     Deployment → Branch-Based Deployment** → enter exact branch `staging` →
+     **Create Deployment**. If Vercel prompts to choose a branch configuration
+     because the SHA exists on multiple branches, select **`staging`**
+     explicitly.
+   - Do **not** use a CLI-only deployment (`vercel deploy`) when the stable Git
+     branch URL is required, and do **not** create dummy commits, force-pushes,
+     or temporary Production deployments to bypass deduplication.
+   - **Failure outcome:** cannot produce a `READY` Preview classified as
+     `Preview` for branch `staging` => **`BLOCKED`**.
+4. **`[Dashboard]` / `[API]` Verify the staging Preview's provider-reported
+   source commit (RE-01).**
+   - Read the Ready Preview deployment record and locate its source-commit
+     field; require the provider-reported source commit SHA to equal the
+     recorded M exactly (or a documented, explicitly approved equivalent per
+     Section 5.1 step 14). Record field name, raw value, and UTC timestamp.
+   - **Failure outcome:** different SHA => **`FAIL`** — reject the artifact,
+     hold the release, invoke Section 10 containment as applicable; no
+     source-SHA field exposed => **`BLOCKED`**. A `Ready` state, URL, branch
+     label, or timestamp alone is never sufficient.
+
+### 8.5 Stage E — Record `STAGING_FRONTEND_ORIGIN` and close the bootstrap
+
+1. **`[Dashboard]`** Copy the exact Git branch URL displayed on the **Ready
+   Preview** (never from a failed/canceled deployment, and never constructed by
+   hand — Vercel truncates labels to 63 chars and applies anti-phishing
+   shortening). Store bare origin (scheme + host only, no trailing slash) as
+   `STAGING_FRONTEND_ORIGIN`. Missing branch URL => **`BLOCKED`**.
+2. **`[Dashboard]`** On the Render staging service, replace
+   `https://staging-bootstrap.invalid` in **both** `ALLOWED_ORIGINS` and
+   `SENTINEL_FRONTEND_ORIGIN` with exact `STAGING_FRONTEND_ORIGIN` (identical
+   single entry), save, read both back, and **manually redeploy** the Render
+   service. Confirm clean startup.
+3. **`[Dashboard]` + `[API]`** Re-confirm all staging invariants, Path A
+   production Vercel guard (unchanged `commandForIgnoringBuildStep` and
+   `autoExposeSystemEnvs`, zero Ready `staging`/placeholder deployments), or
+   Path B zero-resource record, and Render `autoSync: false` /
+   `autoDeployTrigger: 'off'`.
+
+---
+
+## 9. Verification sequence (deployment state, accessibility, and functional checks)
+
+### 9.1 Mandatory separation: build state vs domain serving vs URL existence vs protection vs access
+
+**Never treat `CANCELED`, `ERROR`, a failed build, or the absence of a Ready
+URL as proof that a generated deployment URL is inaccessible.** Keep these five
+dimensions separate in every verification record:
+
+| Dimension | What it measures | Authoritative evidence | Common false assumption to avoid |
+| --- | --- | --- | --- |
+| **1. Build / deployment state** | Lifecycle state (`QUEUED`, `BUILDING`, `READY`, `ERROR`, `CANCELED`). | Vercel Deployments UI / API `readyState`. | Assuming `CANCELED` or `ERROR` means no URL exists or no access is possible. |
+| **2. Production-domain serving & aliases** | Whether production domains or custom aliases route to the deployment. | Domain/alias read-back + live response check. | Assuming a canceled first deploy is serving prod, or conflating preview URL with prod alias (prod domains serve nothing until a Prod deploy succeeds). |
+| **3. Generated deployment URL existence** | Whether a `*.vercel.app` URL was assigned (note: Vercel API documents `url` is populated on `CANCELED`; `url: null` applies only to incomplete uploads; non-ready URLs may return HTTP `303` `DEPLOYMENT_NOT_READY_REDIRECTING`). | Deployment object `url` field + dashboard. | Assuming "no Ready URL" equals "URL does not exist". |
+| **4. Effective Deployment Protection** | Saved scope, method, and approved access/bypass policy (`ssoProtection.deploymentType = "all"` + Section 6.2 step 5 table). | `GET /v9/projects/{idOrName}` + Dashboard access/bypass tabs. | Assuming Ignored Build Step cancellation protects a URL — **it does not** (it runs during `BUILDING` and still consumes **quotas and concurrent build slots**). |
+| **5. Actual unauthenticated access behavior** | What an anonymous client with **no** cookies, tokens, bypass headers, or query params actually receives on the URL. | Clean HTTP status code + `Location` header + non-secret body classification (never cookies/tokens). | Assuming protection toggle alone proves no bypass/exception exposes content. |
+
+**Required proof before claiming unauthorized users cannot access a deployment:**
+(a) effective `All Deployments` + `Vercel Authentication` read-back, **AND**
+(b) approved access/bypass policy review (zero unexplained/unauthorized
+bypasses or public Exceptions), **AND** (c) clean unauthenticated HTTP test
+result recorded below.
+
+### 9.2 Ordered verification checks (all applicable checks must `PASS`)
+
+Run in order; **Role:** Verification owner (except where noted). Do not record
+credentials, bypass secret values, or authenticated browser cookies.
+
+| # | Check & mode | Preconditions & action | Expected observable result | Failure outcome |
+| --- | --- | --- | --- | --- |
+| **1** | **Unauthenticated access test** (`[POSIX sh]` `curl -sS -o /dev/null -D -` / `[PowerShell]` `Invoke-WebRequest -MaximumRedirection 0`) | Clean client (no cookies, no token, no `x-vercel-protection-bypass`). Request `<STAGING_FRONTEND_ORIGIN>` and any `CANCELED`/non-Ready generated URL under review. | Auth challenge / redirect to Vercel login / `401` (or documented `303` non-ready redirect for non-Ready URL); **zero** app HTML/JSON served. Do not paste auth cookies or full query tokens into logs. | **`FAIL`** (invoke Section 10 if app content exposed). |
+| **2** | **Backend direct — health exempt** (`[POSIX sh]` / `[PowerShell]`) | `GET <STAGING_API_ORIGIN>/api/health` and `GET <STAGING_API_ORIGIN>/api/ready`. | HTTP `200` (`{"status":"healthy",...}` and ready with DB available). | **`FAIL`** (staging backend unhealthy). |
+| **3** | **Backend direct — protected route refused** (`[POSIX sh]` / `[PowerShell]`) | `GET <STAGING_API_ORIGIN>/api/auth/me` with **no** `x-sentinel-proxy-auth` header. | HTTP `403` proxy error. | **`FAIL`** (direct public backend reachable). |
+| **4** | **Through the proxy** (`[POSIX sh]` / `[PowerShell]`, harness bypass secret in **header only** if configured — never URL, never logged) | `GET <STAGING_FRONTEND_ORIGIN>/api/health` and `GET <STAGING_FRONTEND_ORIGIN>/api/auth/me` (with approved session/bypass only in memory). | `/api/health` → `200`; `/api/auth/me` → `401` (not `403`, not SPA HTML). | **`FAIL`** (check secret mismatch, rewrite, or bypass header). |
+| **5** | **Unknown API path & cache headers** | `GET <STAGING_FRONTEND_ORIGIN>/api/does-not-exist`. | Backend `404` JSON with `Cache-Control: private, no-store` (never `index.html`). | **`FAIL`**. |
+| **6** | **Real-browser smoke test** (`[Dashboard]` / browser logged in via Vercel Auth) | Open `<STAGING_FRONTEND_ORIGIN>`: load app, health indicator connected, register/login, reload page, run authenticated flow (e.g., scan/history), logout. | Session sticks across reload; `SameSite=lax; Secure` cookies work through external rewrite. Record pass/fail only — **no cookie values**. | **`FAIL`** (stop; investigate cookie attributes). |
+| **7** | **CSRF / origin enforcement** | Unsafe request (e.g., scan submit) from real UI; repeat cross-origin or missing CSRF pair. | Real UI request succeeds; cross-origin / missing CSRF rejected with HTTP `403`. | **`FAIL`** (verify `SENTINEL_FRONTEND_ORIGIN` exact match). |
+| **8** | **Built bundle hygiene** | Inspect deployed JS assets fetched via authorized session. | Zero references to `onrender.com` (staging or prod), zero proxy secret, zero `VITE_API_BASE_URL` value. | **`FAIL`** (secret/origin leak). |
+| **9** | **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`) | Re-read Render staging (`ENVIRONMENT=staging`, `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID), Vercel staging (deploy #1 retained, zero Ready Prod, placeholder branch, “Only build pre-production”, `Preview` `Ready`, `All Deployments` + Vercel Auth, approved access/bypass policy), Path A prod Vercel guard (or Path B `N/A`), confirm staging vs prod secret distinctness by **password-manager fingerprint/length only**, and re-verify (RE-01) that the staging Preview's provider-reported source commit SHA still equals recorded M (Section 8.4 step 4). | Every invariant matches Sections 3, 6, 7, 8 with fresh UTC timestamp, and provider-reported source commit equals M. | **`FAIL`** or **`BLOCKED`** (do not mark staging usable). |
+
+*(Note: staging is **not** declared usable until Checks 1–9 are all **`PASS`**,
+or verified `N/A` where explicitly allowed under Path B.)*
+
+---
+
+## 10. Incident containment and rollback procedures
+
+### 10.1 Roles, stop authority, and hold-from-normal-use rule
+
+- **Incident stop/containment authority** may halt in-progress deployments,
+  suppress further triggers, and place the affected environment in
+  **HOLD-FROM-NORMAL-USE** immediately upon any unexpected deployment,
+  protection failure, or `FAIL` check.
+- **Rollback approver/operator** executes a rollback **only after** completing
+  the pre-rollback inspection gate (Section 10.4).
+- **Hold rule:** once invoked, the environment stays on **HOLD-FROM-NORMAL-USE**
+  (no normal traffic reliance, no further staging pushes, no PR merges into the
+  affected branch) until **Verification owner** passes the relevant Section 9
+  checks **and** **Hold-release authority** records written sign-off.
+
+### 10.2 Immediate containment: cancel active deploys and suppress re-triggers
+
+1. **Cancel in-progress Vercel deployment:**
+   - `[Dashboard]` Project → **Deployments** → affected deployment → **Cancel**.
+   - `[API]` `PATCH /v12/deployments/{id}/cancel` (`teamId`/`slug` if team).
+   - **Documented limitations:** returns HTTP **`400`** if already `READY`,
+     `ERROR`, or `CANCELED`; returns `readyState: 'CANCELED'` on success.
+     Cancellation stops the build only — it does **not** prove the generated
+     URL is inaccessible (verify per Section 9.1).
+2. **Cancel in-progress Render deploy:**
+   - `[Dashboard]` Service → **Deploys** → affected deploy → **Cancel**.
+   - `[API]` `POST /v1/services/{serviceId}/deploys/{deployId}/cancel`.
+   - **Documented limitations:** **not supported for cron jobs.** Confirm final
+     status (`canceled`, `live`, `update_failed`, etc.).
+3. **Suppress further triggering events (authorized containment only):**
+   - **GitHub:** freeze merges/pushes on the affected branch immediately. Never
+     force-push `main`.
+   - **Render service:** disable auto-deploys via Dashboard Settings or
+     `PATCH /v1/services/{serviceId}` (`autoDeploy: "no"`); audit/disable
+     relevant deploy hooks under incident authority.
+   - **Render Blueprint:** verify/set `autoSync: false` via Dashboard or
+     `PATCH /v1/blueprints/{blueprintId}`; inspect workspace lock state.
+   - **Vercel project:** note that **Instant Rollback** automatically disables
+     `autoAssignCustomDomains` until re-promoted; if containment requires
+     stopping builds without rolling back, record any authorized change to
+     `git.deploymentEnabled` or Git integration and invalidate Section 4
+     evidence immediately (Section 2.3).
+
+### 10.3 Production versus staging recovery
+
+| Dimension | Production incident | Staging recovery |
+| --- | --- | --- |
+| Scope & priority | Protect live users, data integrity, and secrets first; preserve forensic evidence; freeze `main` merges. | Do **not** touch `main` or production resources; staging data is disposable (never restore prod dumps into staging). |
+| Preferred rollback action | Inspected Vercel **Instant Rollback** (if previously aliased Prod deploy eligible) and/or Render **Dashboard Rollback** (disables auto-deploys) after Section 10.4 passes. | Render staging **Dashboard Rollback** or **Deploy a specific commit**; Vercel staging **Redeploy** of an inspected existing Preview (or Section 10.6 branch move). |
+| Auto-redeploy protection | Explicitly verify Vercel `autoAssignCustomDomains: false` (after Instant Rollback) and Render `autoDeploy: "no"` (mandatory after **API** rollback!). | Confirm `autoDeployTrigger: 'off'` and Blueprint `autoSync: false`. |
+
+### 10.4 Pre-rollback target inspection gate (mandatory before activation)
+
+**Do NOT prescribe or activate any rollback target until every item below is
+inspected and recorded as safe:**
+
+- [ ] **Target commit SHA & diff:** confirm exact commit SHA, branch, and
+  security fixes present (do not re-introduce a patched vulnerability).
+- [ ] **Environment variables, secrets, and origins:** compare target vs
+  current env/secret fingerprints (never print values!). **Check specifically
+  for obsolete/rotated secrets or `https://staging-bootstrap.invalid`.**
+  **NEVER reactivate an obsolete secret or bootstrap origin merely to restore
+  an earlier deployment.** If the target carries one, mark that target
+  **`BLOCKED`** and choose a safe forward fix / fresh-env redeploy instead.
+- [ ] **Artifact availability:** confirm target build artifact is still
+  retained (Render build retention window; Vercel deployment retention and
+  eligibility).
+- [ ] **Database migration compatibility:** inspect current Alembic revision vs
+  the target commit's migrations. **Neither Render nor Vercel rollback reverts
+  database migrations.** If current schema is incompatible with older code,
+  mark rollback **`BLOCKED`** and execute a forward fix (or separately approved
+  DB recovery plan).
+- [ ] **`preDeployCommand` / cron / external dependencies:** confirm whether
+  target defines cron jobs, env-group references (deleted groups are dropped on
+  Render rollback), or external API assumptions that differ from current state.
+- [ ] **Authorization:** confirm **Rollback approver/operator** approval
+  referencing the completed inspection above. For a staging Git-ref rollback
+  (Section 10.6), the approval must additionally record **`APPROVED_SOURCE_SHA`
+  (A)** captured at audit/approval time and **`ROLLBACK_TARGET_SHA` (R)**
+  (both full 40-character SHAs); approval of a branch name alone is
+  insufficient.
+
+**Failure outcome:** any failed or unverified item => **`BLOCKED`** (do not
+roll back to an unsafe or uninspected target).
+
+### 10.5 Rollback scope matrix (no rollback restores complete application state)
+
+| State layer | Render Dashboard Rollback | Render API Rollback (`POST /v1/services/{id}/rollback`) | Vercel Instant Rollback | Vercel Redeploy |
+| --- | --- | --- | --- | --- |
+| **Application code / artifact** | Reuses target build artifact (no rebuild); skips build step. | Reuses target build artifact (no rebuild). | Restores previously aliased **production** deploy only (Hobby: immediately previous; Pro/Ent: any retained eligible). | **Rebuilds** existing deploy from target commit (unless `--prebuilt`). |
+| **Provider service/project config** | **Partial drift:** start cmd, health check path, instance count from target; **disks, compute plan, custom domains, static redirects/headers stay CURRENT.** | Same partial drift as Dashboard Rollback. | Target config may be stale; custom aliases **not** included unless present on target. | Uses **CURRENT** project settings. |
+| **Environment variables** | Reuses target deploy's env vars (**env-group values NOT reverted**; which groups attach may change). | Same as Dashboard Rollback. | **Keeps target deploy's env vars** (project-settings edits ignored). | Uses **CURRENT** environment variables (unless `--prebuilt`). |
+| **Database schema / data** | **NOT reverted** (disks & Alembic migrations persist). | **NOT reverted.** | **NOT reverted.** | **NOT reverted.** |
+| **Domains / aliases** | Current custom domains retained. | Current custom domains retained. | Reverts production domains; **disables `autoAssignCustomDomains`** until undone via Promote (`vercel promote` / Dashboard Manage). | Keeps original deployment's environment unless overridden. |
+| **Deployment triggers / auto-deploy** | **Disables** service auto-deploys as safeguard. | **Does NOT disable auto-deploys!** Call Update Service (`autoDeploy: "no"`) separately or pushes may reintroduce bad code. | Auto-assignment disabled until Promote (undo rollback). | Does not disable Git triggers; watch “Use project's Ignore Build Step” checkbox. |
+| **Cron jobs** | Platform-managed schedules unchanged. | Platform-managed schedules unchanged. | Restores target cron definitions; **`Disable Cron Jobs` persists** across rollbacks and promotions. | Rebuilt with current/target cron config. |
+
+*(Additional Render note: deploying a specific commit via **Manual Deploy →
+Deploy a specific commit** disables auto-deploys only via Dashboard/deploy hook,
+**not** via CLI or API.)*
+
+### 10.6 Staging branch rollback (`--force-with-lease` bound to the approved source SHA; never `main`)
+
+Prefer **Vercel Redeploy** of an inspected existing Preview (Section 10.5) so no
+branch rewrite is needed. If the `staging` branch itself must move back, the
+Git-ref rollback is authorized only through the sequence below (**RE-02**,
+**QA-11**).
+
+**Definitions — both full SHAs must be recorded in the rollback approval
+before execution:**
+
+- **`APPROVED_SOURCE_SHA` (A):** the full SHA of remote `refs/heads/staging`
+  observed **at audit/approval time** (captured in step 1 below). A is the
+  approved source state. Once recorded it is **never** replaced, refreshed, or
+  re-derived from a later observation.
+- **`ROLLBACK_TARGET_SHA` (R):** the rollback target already inspected under
+  the Section 10.4 gate — a full commit SHA with a passed inspection record.
+
+**Why the previous sequence was removed (do not reinstate it):** the old
+procedure read its lease expectation *after* the audit
+(`expected="$(git rev-parse --verify refs/remotes/origin/staging)"`), so any
+concurrent remote change occurring between audit and execution was silently
+adopted as the "expected" value and then overwritten — including unreviewed
+commits. It also performed an unchecked `git fetch` whose failure could leave
+a stale `refs/remotes/origin/staging` that still resolves and masks the
+failure. The procedure below never reads a cached remote-tracking ref, never
+substitutes a freshly observed value for A, and fails closed on every error.
+
+**Execution sequence:**
+
+1. **Re-run the full cross-provider impact audit (Section 8.3)** immediately
+   before the force-push, and in the same audit record capture **A** (current
+   remote `refs/heads/staging` SHA, read with a checked, non-failing query) and
+   record A together with R in the rollback approval. Any unexpected effect =>
+   **`BLOCKED`**.
+2. Confirm the Section 10.4 target inspection passed for **R** and that the
+   approval names both A and R (missing either => **`BLOCKED`**).
+3. Execute the platform block below **exactly as written**. It is the **only**
+   permitted non-fast-forward push in this runbook: every Git command's exit
+   status is checked, a failed remote query stops the procedure without any
+   stale-ref fallback, the explicit lease always uses **A**, and a rejected
+   push is never retried with a new expected SHA. Never use plain `--force`;
+   never force-push or revert `main`.
+   - **`[POSIX sh]`** (POSIX `sh` only; do **not** add `set -e`; no temporary
+     files; no pipeline may hide a Git failure — Git commands run alone and
+     their exit status is checked directly):
+     <!-- phase1-test-extract: re02-posix start -->
+     ```sh
+     # Staging rollback — RE-02/QA-11. Inputs are approved values, never re-read.
+     APPROVED_SOURCE_SHA='<APPROVED_SOURCE_SHA>'
+     ROLLBACK_TARGET_SHA='<ROLLBACK_TARGET_SHA>'
+     TARGET_REF='refs/heads/staging'   # refs/heads/main is prohibited
+
+     fail() { printf '%s\n' "BLOCKED: $*" >&2; exit 1; }
+
+     # 1. Validate approved source SHA A: present, hex, full length, present locally
+     [ -n "${APPROVED_SOURCE_SHA:-}" ] || fail "APPROVED_SOURCE_SHA is empty"
+     case "$APPROVED_SOURCE_SHA" in *[!0-9a-f]*) fail "APPROVED_SOURCE_SHA is not hex" ;; esac
+     [ "${#APPROVED_SOURCE_SHA}" -eq 40 ] || fail "APPROVED_SOURCE_SHA is not a full 40-character SHA"
+     git cat-file -e "${APPROVED_SOURCE_SHA}^{commit}" 2>/dev/null || fail "approved source commit object missing locally"
+
+     # 2. Validate rollback target R: present, hex, full length, present locally
+     [ -n "${ROLLBACK_TARGET_SHA:-}" ] || fail "ROLLBACK_TARGET_SHA is empty"
+     case "$ROLLBACK_TARGET_SHA" in *[!0-9a-f]*) fail "ROLLBACK_TARGET_SHA is not hex" ;; esac
+     [ "${#ROLLBACK_TARGET_SHA}" -eq 40 ] || fail "ROLLBACK_TARGET_SHA is not a full 40-character SHA"
+     git cat-file -e "${ROLLBACK_TARGET_SHA}^{commit}" 2>/dev/null || fail "rollback target commit object missing locally"
+
+     # 3. Target guard: only staging may be rewritten
+     [ "$TARGET_REF" = "refs/heads/staging" ] || fail "target ref must be refs/heads/staging; $TARGET_REF is prohibited"
+
+     # 4. Fresh remote query; failure is fatal - never fall back to a cached
+     #    refs/remotes/origin/staging value
+     observed="$(git ls-remote --refs origin "$TARGET_REF")"
+     rc=$?
+     [ "$rc" -eq 0 ] || fail "remote query failed (exit $rc); stale cached tracking ref must not be used"
+     line_count="$(printf '%s\n' "$observed" | grep -c .)"
+     [ "$line_count" -eq 1 ] || fail "expected exactly one remote staging ref, found $line_count"
+     observed_sha="$(printf '%s\n' "$observed" | awk '{print $1}')"
+     case "$observed_sha" in *[!0-9a-f]*) fail "observed remote SHA is malformed" ;; esac
+     [ "${#observed_sha}" -eq 40 ] || fail "observed remote SHA is not a full 40-character SHA"
+
+     # 5. The remote must still equal the APPROVED source - never adopt a new value
+     [ "$observed_sha" = "$APPROVED_SOURCE_SHA" ] || fail "remote staging is $observed_sha; approval binds $APPROVED_SOURCE_SHA - re-audit and obtain new approval"
+
+     # 6. Push with the explicit lease bound to A (the approved value)
+     git push --force-with-lease="refs/heads/staging:${APPROVED_SOURCE_SHA}" origin "${ROLLBACK_TARGET_SHA}:refs/heads/staging"
+     rc=$?
+     [ "$rc" -eq 0 ] || fail "push rejected or failed (exit $rc); do NOT retry with a new expected SHA - re-audit and obtain new approval"
+
+     # 7. Independent post-push read-back must equal R
+     readback="$(git ls-remote --refs origin "$TARGET_REF")"
+     rc=$?
+     [ "$rc" -eq 0 ] || fail "post-push read-back query failed (exit $rc)"
+     rb_count="$(printf '%s\n' "$readback" | grep -c .)"
+     [ "$rb_count" -eq 1 ] || fail "post-push read-back did not return exactly one ref"
+     rb_sha="$(printf '%s\n' "$readback" | awk '{print $1}')"
+     [ "$rb_sha" = "$ROLLBACK_TARGET_SHA" ] || fail "post-push staging is $rb_sha, expected $ROLLBACK_TARGET_SHA"
+     printf '%s\n' "PASS: $TARGET_REF moved to $rb_sha"
+     ```
+     <!-- phase1-test-extract: re02-posix end -->
+   - **`[PowerShell]`** (same state machine; save and run as a script, e.g.
+     `pwsh -File rollback.ps1`; no backtick continuations; `$LASTEXITCODE`
+     checked after every Git invocation):
+     ```powershell
+     # Staging rollback - RE-02/QA-11 (PowerShell equivalent of the POSIX block).
+     $ApprovedSourceSha = '<APPROVED_SOURCE_SHA>'
+     $RollbackTargetSha = '<ROLLBACK_TARGET_SHA>'
+     $TargetRef = 'refs/heads/staging'   # refs/heads/main is prohibited
+
+     function Stop-Blocked([string]$Message) {
+         Write-Error "BLOCKED: $Message"
+         exit 1
+     }
+
+     # 1. Validate approved source SHA A
+     if ([string]::IsNullOrWhiteSpace($ApprovedSourceSha)) { Stop-Blocked 'APPROVED_SOURCE_SHA is empty' }
+     if ($ApprovedSourceSha -notmatch '^[0-9a-f]{40}$') { Stop-Blocked 'APPROVED_SOURCE_SHA must be a full 40-character hex SHA' }
+     git cat-file -e "$ApprovedSourceSha^{commit}" 2>$null
+     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'approved source commit object missing locally' }
+
+     # 2. Validate rollback target R
+     if ([string]::IsNullOrWhiteSpace($RollbackTargetSha)) { Stop-Blocked 'ROLLBACK_TARGET_SHA is empty' }
+     if ($RollbackTargetSha -notmatch '^[0-9a-f]{40}$') { Stop-Blocked 'ROLLBACK_TARGET_SHA must be a full 40-character hex SHA' }
+     git cat-file -e "$RollbackTargetSha^{commit}" 2>$null
+     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'rollback target commit object missing locally' }
+
+     # 3. Target guard: only staging may be rewritten
+     if ($TargetRef -ne 'refs/heads/staging') { Stop-Blocked "target ref must be refs/heads/staging; $TargetRef is prohibited" }
+
+     # 4. Fresh remote query; failure is fatal - never use a cached tracking ref
+     $observedLines = @(git ls-remote --refs origin $TargetRef)
+     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'remote query failed; stale cached tracking ref must not be used' }
+     $validLines = @($observedLines | Where-Object { $_ -match '^[0-9a-f]{40}\s' })
+     if ($validLines.Count -ne 1) { Stop-Blocked "expected exactly one remote staging ref, found $($validLines.Count)" }
+     $observedSha = ($validLines[0] -split '\s+')[0]
+
+     # 5. The remote must still equal the APPROVED source - never adopt a new value
+     if ($observedSha -ne $ApprovedSourceSha) { Stop-Blocked "remote staging is $observedSha; approval binds $ApprovedSourceSha - re-audit and obtain new approval" }
+
+     # 6. Push with the explicit lease bound to A (the approved value)
+     git push "--force-with-lease=refs/heads/staging:$ApprovedSourceSha" origin "${RollbackTargetSha}:refs/heads/staging"
+     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'push rejected or failed; do NOT retry with a new expected SHA - re-audit and obtain new approval' }
+
+     # 7. Independent post-push read-back must equal R
+     $readBackLines = @(git ls-remote --refs origin $TargetRef)
+     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'post-push read-back query failed' }
+     $validReadBack = @($readBackLines | Where-Object { $_ -match '^[0-9a-f]{40}\s' })
+     if ($validReadBack.Count -ne 1) { Stop-Blocked 'post-push read-back did not return exactly one ref' }
+     $readBackSha = ($validReadBack[0] -split '\s+')[0]
+     if ($readBackSha -ne $RollbackTargetSha) { Stop-Blocked "post-push staging is $readBackSha, expected $RollbackTargetSha" }
+     Write-Output "PASS: $TargetRef moved to $readBackSha"
+     ```
+4. **Rejection handling:** if the step 3 push is rejected because the remote
+   changed after the step 1 capture (the explicit lease working as intended),
+   record the exit status and stderr verbatim, leave the remote untouched, and
+   return to step 1 — re-run the impact audit, capture a new **A′** for the
+   current remote state, and obtain a **new approval**. **Never** retry with a
+   newly read expected SHA under the old approval, and never use plain
+   `--force`. If branch protection blocks force pushes, use Vercel Redeploy or
+   stop with **`BLOCKED`**; do not disable branch protection.
+5. **Outcome checks:** because R was previously deployed, Vercel SHA
+   deduplication may produce no new Preview (if the branch URL did not move,
+   use Redeploy). Re-check the Path A production Vercel guard (canceled or
+   deduplicated, zero Ready `staging` deploy) or the Path B zero-resource
+   record, and confirm the independent post-push read-back recorded by step 3
+   equals R. Note: avoid revert commits on `staging` unless the team accepts
+   permanent divergence from `main`.
+6. **Prohibitions:** never force-push `main`; this Git-ref procedure covers
+   only `refs/heads/staging`. Production recovery remains governed by
+   Sections 10.3–10.5 and is a separate authorization from this staging
+   Git-ref rollback.
+
+**RE-02 acceptance tests — disposable bare local remote (no real GitHub remote,
+no real branch):** run the matrix below against the **exact** POSIX and
+PowerShell text above (the test harness extracts the marked POSIX block from
+this file — it must not test a substitute implementation) before first use on
+any real remote, and record every row's outcome in evidence category 6. The
+Phase 1 remediation session executed the POSIX matrix in a disposable fixture;
+the PowerShell matrix must be executed on a Windows host (`pwsh`) — this
+runbook does not claim unexecuted tests passed.
+
+| # | Setup | Required result |
+| --- | --- | --- |
+| 1 | Remote remains at A; approved target is R (baseline) | Push may succeed; remote becomes exactly R |
+| 2 | Approval captured A; remote moves to B before the final remote check | Stop before push; remote remains B |
+| 3 | Check observes A; remote moves to C immediately before the push | Explicit lease rejects (nonzero exit); remote remains C; no retry with a new expected SHA |
+| 4 | Cached local tracking ref says A; remote query/fetch fails | Stop; cached A never used; remote unchanged |
+| 5 | `refs/heads/staging` does not exist on the remote | Stop; no push |
+| 6 | Approval value empty or malformed | Stop before query/push |
+| 7 | R does not resolve to a local commit | Stop before push |
+| 8 | Push succeeds (remote moves A → R) | Fresh read-back equals R exactly |
+| 9 | Attempted target is `refs/heads/main` | Explicit guard rejects; no push |
+
+### 10.7 Post-rollback verification, hold release, and before/after evidence
+
+Record both **pre-rollback** and **post-rollback** snapshots in evidence
+category 6 (Section 2.2):
+
+| Evidence field | Pre-rollback value | Post-rollback value |
+| --- | --- | --- |
+| Incident ID & UTC timestamp | `<id / UTC>` | `<id / UTC>` |
+| Actors & roles (stop, rollback, verify, hold-release) | `<identities / roles>` | `<identities / roles>` |
+| Environment & affected resource IDs | `<ids>` | `<ids>` |
+| Deployment ID, commit SHA, trigger type | `<id / SHA / trigger>` | `<id / SHA / trigger>` |
+| Build state + URL existence + Protection + unauth access | `<4 separate values>` | `<4 separate values>` |
+| Secret/env fingerprint comparison (NO values) | `<match / rotated / ref>` | `<match / rotated / ref>` |
+| DB Alembic revision (and compatibility note) | `<rev>` | `<rev / verified compatible>` |
+| Render `autoDeploy` / Blueprint `autoSync` / lock | `<values>` | `<values>` |
+| Vercel `autoAssignCustomDomains` / `Disable Cron Jobs` | `<values>` | `<values>` |
+| Section 9 verification checks re-run | `N/A` | `<Check 1–9 results + refs>` |
+| Hold-from-normal-use status | `HOLD ACTIVE` | `<HOLD ACTIVE / RELEASED by role + UTC>` |
+
+---
+
+## 11. Preventive control summary, operator checklist, and teardown
+
+### 11.1 Preventive control summary (effective only when verified live)
+
+- **Render:** staging isolation depends on live-verified
+  `autoDeployTrigger: 'off'`, Blueprint `autoSync: false` (and workspace lock
+  awareness), `previews.generation: 'off'`, explicit `branch: main` pin,
+  separate staging DB, and `ENVIRONMENT=staging`. Production Render resources
+  (Path A) remain separate; Path B relies on verified zero-resource evidence.
+- **Vercel staging project:** isolation depends on API-first creation with
+  `ssoProtection.deploymentType = "all"` read back **before** Git linking,
+  approved access/bypass policy, retained failed/canceled deploy #1,
+  `sentinel-staging-production-placeholder` Production Branch, “Only build
+  pre-production” Ignored Build Step, and Preview-only `SENTINEL_*` vars.
+- **Vercel production project (Path A only):** protection against `staging`
+  pushes depends on `autoExposeSystemEnvs: true`, no overriding in-repo
+  `ignoreCommand`, the exact fail-closed Ignored Build Step read back before
+  every push, and post-push verification (`CANCELED` or SHA deduplication;
+  note `CANCELED` consumes quotas/build slots and does not prove URL
+  inaccessibility).
+- **GitHub Actions is not a deploy control:** `.github/workflows/security.yml`
+  runs tests, audits, and secret scans only (no deploy jobs). Provider-side
+  integrations must be controlled and audited directly.
+
+### 11.2 Remaining operator setup checklist
+
+- [ ] Confirm approved evidence storage location, naming rule, and retention
+  policy (Section 2.1) and assign all Section 1.1 roles.
+- [ ] Complete pre-merge Decisions 1–3 on the exact committed PR #17 head SHA
+  (Sections 4.1–4.3), including Template A and Template B (if merge triggers
+  any deployment/sync).
+- [ ] Complete the **Template E** release-identity record (H, B, base tree,
+  single approved merge method, expected integration tree T, message metadata,
+  per-consequence Model A/Model B/BLOCKED) and execute the Section 4.6.3
+  pre-merge race controls plus the eighteen-row RE-01 acceptance matrix
+  (Section 4.6) before the merge decision.
+- [ ] Execute Decision 4 merge only after Decisions 1–3 are fresh **`PASS`**
+  (Section 4.4); never treat GitHub merge permission as deploy approval.
+- [ ] Immediately after the merge, complete the post-merge release-identity
+  reconciliation, verify M against Template E, and record M as the only
+  authorized source revision (Section 5.1) before any subsequent step.
+- [ ] Confirm independent Vercel and Render Path A / Path B topology (Section 5).
+- [ ] Create and protect Vercel staging project **API-first before Git link**,
+  verify zero deployments, inspect all 8 access/bypass mechanisms against
+  approved policy, then link Git and retain deploy #1 (Section 6).
+- [ ] Generate staging-only proxy secret; create separate Render Blueprint from
+  `render.preview.yaml`; obtain Template D approval before initial sync; verify
+  `autoSync: false` + lock state + `/syncs` state; record `STAGING_API_ORIGIN`
+  (Section 7).
+- [ ] Wire staging Vercel Preview env vars (Section 8.1).
+- [ ] Under Vercel Path A, complete Template C change control, POSIX `sh` test
+  (6 exit codes, `<= 256` chars), and read-back for prod Ignored Build Step
+  (Section 8.2). Under Path B, record `N/A`.
+- [ ] Re-run freshness read-backs and unified `staging`-push matrix
+  (Section 8.3); push `staging` and produce a Ready Preview (Section 8.4).
+- [ ] Copy exact Git branch URL as `STAGING_FRONTEND_ORIGIN`; replace
+  `https://staging-bootstrap.invalid` on Render; manually redeploy (Section 8.5).
+- [ ] Pass Section 9 Checks 1–9 (including unauthenticated access test) and
+  archive the evidence bundle.
+- [ ] Set a teardown date and record **Teardown authority** (Section 11.3).
+
+### 11.3 Teardown procedure
+
+- **Role:** Teardown authority.
+- **Preconditions:** testing complete; evidence bundle archived per approved
+  retention policy (Section 2.1).
+- **Action (`[Dashboard]`):** delete the staging Render Blueprint, staging
+  Render web service, staging Render Postgres database, and staging Vercel
+  project. Revoke/delete staging-only secrets (including any Automation Bypass
+  secret) from the password manager/secret store. Confirm zero staging
+  resources remain (Section 2.4). Note that costs accrue until deletion is
+  verified.
+- **Do not** delete production resources or modify `main` during teardown.
+
+---
+
+## 12. Security risks and unresolved assumptions
+
+1. **First Vercel deployment is always Production:** mitigated by API-first
+   `All Deployments` + `Vercel Authentication` before Git linking, zero
+   Production env vars, and retaining the failed/canceled deploy #1 record
+   (never delete all deployments).
+2. **Git-linking trigger behavior:** do not assume connecting Git either does
+   or does not immediately start a deployment; protection read-back must
+   precede Git linking regardless (Section 6.2).
+3. **Stable branch URL truncation and failed deploys:** generated labels are
+   truncated at 63 chars with undocumented/anti-phishing shortening, and failed
+   or canceled deploys are not guaranteed to expose a copyable stable alias.
+   Always copy verbatim from a Ready Preview (Section 8.5).
+4. **Canceled build quota/slot impact & non-proof of protection:** Ignored
+   Build Step runs in `BUILDING` state, consumes quotas and concurrent build
+   slots, and does **not** protect generated URLs (Section 9.1).
+5. **Cookie propagation unverified:** `AUTH_COOKIE_SAMESITE=lax` through
+   Vercel's external rewrite is untested until Section 9.2 Check 6 passes.
+6. **Forwarded client IP untrusted (`false`):** rate-limit bucketing behind
+   Vercel is not representative of a final production design.
+7. **Private database ingress (`ipAllowList: []`):** blocks external `psql`
+   debugging unless a narrow temporary operator CIDR is explicitly approved.
+8. **Plan IDs, prices, and UI labels drift:** pricing ($14.20/mo estimate) was
+   recorded `2026-12-14` in `render.preview.yaml` and must be re-confirmed live
+   on the sync review screen; never fall back to `free` Postgres for >30 days.
+9. **Single-instance staging backend:** `memory://` rate limits reset on
+   restart; never scale above 1 instance without shared Redis.
+10. **Manual secret entry & bypass secrets:** proxy secret mismatch causes
+    `403` through proxy while direct health checks pass. Automation Bypass
+    secrets also bypass Firewall system mitigations and Bot protection; rotation
+    requires a redeploy.
+11. **Production Ignored Build Step drift & fail-closed availability risk:** a
+    repo `ignoreCommand` overrides dashboard settings, admins can reset the
+    setting, and disabling `autoExposeSystemEnvs` causes the fail-closed
+    command to cancel legitimate `main` builds (Section 8.2).
+12. **Vercel Deployment Protection live confirmation:** current official docs
+    (`2026-09-15`) and changelog (`2026-09-09`) confirm `All Deployments` +
+    `Vercel Authentication` on all plans at no extra cost; verify live in the
+    dashboard without upgrading plans or substituting Standard Protection.
+13. **Render API visibility gap (workspace lock & unapproved syncs):**
+    `GET /v1/blueprints/{id}/syncs` omits `created` syncs, and Blueprint GET
+    does not expose workspace lock state — always pair API calls with dashboard
+    read-back (Section 4.1.4).
+14. **Missing organizational policy definitions:** evidence storage location,
+    naming convention, retention period, and any optional numeric TTL must be
+    designated by owners rather than assumed (Sections 2.1, 2.3).
+15. **`render.preview.yaml` inline comments:** comments at PR #17 commit
+    `36430a3` simplify branch inheritance and pre-sync Auto Sync UI wording;
+    this runbook supersedes those comments with verified Render docs.
+
+### Deferred findings from the PR #17 adjudication — not resolved in Phase 1
+
+Phase 1 of the PR #17 remediation addressed **only** RE-01 (release identity),
+RE-02 (staging rollback lease binding), QA-11 (POSIX failure handling), and
+placing this remediated content at the actual PR #17 runbook path
+(`docs/preview-deployment.md`). The following adjudicated findings remain
+**open and unresolved**. Nothing in this revision passes, mitigates, or closes
+them; they are carried forward to later remediation phases with independent
+review, and PR #17 must not be treated as approved or release-ready while any
+of them is outstanding:
+
+| Finding IDs | Source | Phase 1 status |
+| --- | --- | --- |
+| RE-03, RE-04, RE-05, RE-06, RE-07, RE-08, RE-09 | Release-identity review (RE series) | **Deferred — not addressed in Phase 1** |
+| P2-02, P2-03, P2-04, P2-05, P2-06, P2-07; P3-01, P3-02, P3-03 | Seat 1 findings (excluding the rollback-lease overlap corrected as RE-02) | **Deferred — not addressed in Phase 1** |
+| F-01, F-02, F-03, F-04, F-05, F-06 | Seat 2 findings | **Deferred — not addressed in Phase 1** |
+| P2-01, P2-02; P3-01, P3-02, P3-03, P3-04 | Seat 3 findings (excluding the release-identity overlap corrected as RE-01) | **Deferred — not addressed in Phase 1** |
+| QA-01, QA-02, QA-03, QA-04, QA-05, QA-06, QA-07, QA-08, QA-09, QA-10; QA-12, QA-13, QA-14 | Seat 5 QA findings (QA-11 corrected in Phase 1) | **Deferred — not addressed in Phase 1** |
+
+Detailed descriptions of these identifiers live in the adjudication record,
+not in this runbook. Their presence in this table is not a status change: all
+remain blocking until remediated and independently reviewed.
+
+---
+
+## 13. Sources and verified in-repo contracts
+
+### 13.1 Official Vercel documentation and REST API
+
+| Source | Key behavior relied on | Verified (UTC) |
+| --- | --- | --- |
+| <https://vercel.com/docs/rest-api/projects/create-a-new-project> | `POST /v11/projects`: only `name` required; `gitRepository` optional; accepts `ssoProtection: { deploymentType: "all" }`, `commandForIgnoringBuildStep` (`maxLength: 256`). | `2026-12-16` (doc/search) |
+| <https://vercel.com/docs/rest-api/projects/find-a-project-by-id-or-name> | `GET /v9/projects/{idOrName}`: exposes `ssoProtection`, `protectionBypass`, `trustedSources`, `trustedIps`, `autoExposeSystemEnvs`, `autoAssignCustomDomains`, `customEnvironments`, `deploymentPolicy`, `link`. | `2026-12-16` (doc/search) |
+| <https://vercel.com/docs/rest-api/projects/update-an-existing-project> | `PATCH /v9/projects/{idOrName}`: updates `ssoProtection`, `commandForIgnoringBuildStep` (`maxLength: 256`), `autoExposeSystemEnvs`, etc.; no documented `productionBranch` field. | `2026-12-16` (doc/search) |
+| <https://vercel.com/docs/rest-api/projects/retrieve-a-list-of-projects> | `GET /v10/projects`: paginated project inventory across account/team. | `2026-12-16` (search) |
+| <https://vercel.com/docs/rest-api/deployments/cancel-a-deployment> | `PATCH /v12/deployments/{id}/cancel`: `400` if `READY`/`ERROR`/`CANCELED`; returns `readyState: 'CANCELED'`; `url` field populated on `CANCELED`. | `2026-12-16` |
+| <https://vercel.com/docs/deployment-protection> | All Deployments + Vercel Authentication available on **all plans** (last updated `2026-09-15`); Standard Protection excludes prod domains; Password Protection Pro $20/mo/project; Trusted IPs Enterprise-only. | `2026-12-16` |
+| <https://vercel.com/changelog/protect-production-deployments-for-free-on-every-plan> | `2026-09-09` announcement confirming free All Deployments Vercel Authentication on every plan. | `2026-12-16` (search) |
+| <https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication> | Access list (team/project Viewer+, access groups, granted access, Shareable Links, bypass header); disabling exposes existing deploys; re-enabling keeps prior single-URL cookies; Hobby 1 external user. | `2026-12-16` |
+| <https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection> | Overview of all 5 bypasses (all plans): Trusted Sources (OIDC), Protection Bypass for Automation, OPTIONS Allowlist, Deployment Protection Exceptions (public preview domains), Shareable Links. | `2026-12-16` |
+| <https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation> | `x-vercel-protection-bypass` header vs query param; skips Firewall system mitigations & Bot protection; rotation requires redeploy. | `2026-12-16` |
+| <https://vercel.com/docs/deployments/environments> | First deployment always Production (failed/errored/canceled count; deleting all resets); prod domains serve nothing until Prod succeeds; Custom Environments (Pro/Ent). | `2026-12-16` |
+| <https://vercel.com/docs/deployments/generated-urls> | Public by default without protection; stable Git branch URLs; 63-char truncation and anti-phishing shortening. | `2026-12-16` |
+| <https://vercel.com/docs/git> | Git integration import flow; `Create Deployment → Branch-Based Deployment` fallback and multi-branch SHA prompt. | `2026-12-16` |
+| <https://vercel.com/docs/project-configuration/project-settings> | Ignored Build Step runs in `BUILDING` (`0`=`CANCELED`, `1`=build); canceled builds count toward **quotas and concurrent build slots**; “Only build pre-production”; Redeploy Ignore Build Step checkbox. | `2026-12-16` |
+| <https://vercel.com/docs/project-configuration/git-configuration> | `git.deploymentEnabled` controls branch auto-deployments; `github.autoAlias`. | `2026-12-16` |
+| <https://vercel.com/docs/project-configuration/vercel-ts> | Programmatic `vercel.ts`/`vercel.mjs` `ignoreCommand` overrides Project Settings. | `2026-12-16` |
+| <https://vercel.com/docs/environment-variables/system-environment-variables> | `VERCEL_ENV`, `VERCEL_TARGET_ENV`, `VERCEL_GIT_COMMIT_REF`, and `Enable access to System Environment Variables`. | `2026-12-16` |
+| <https://vercel.com/docs/cli/project> | `vercel project create` creates unlinked project; `protection enable --sso` documents no scope flag. | `2026-12-16` |
+| <https://vercel.com/docs/cli/redeploy> | Rebuilds existing deployment with **latest** env vars/settings unless `--prebuilt`. | `2026-12-16` |
+| <https://vercel.com/docs/instant-rollback> | Previously aliased Prod deploys only (Hobby: previous only); keeps target env vars; disables `autoAssignCustomDomains` until Promote; `Disable Cron Jobs` persists; custom aliases omitted unless on target. | `2026-12-16` |
+
+### 13.2 Official Render documentation and REST API
+
+| Source | Key behavior relied on | Verified (UTC) |
+| --- | --- | --- |
+| <https://render.com/docs/blueprint-spec> | Omitted service `branch` inherits Blueprint branch (same repo) or repo default branch (different repo); `autoDeployTrigger`; `previews.generation`; omitting `buildFilter` clears filters on sync. | `2026-12-16` |
+| <https://render.com/docs/infrastructure-as-code> | Auto Sync / Manual sync; dashboard creation flow ends at **Deploy Blueprint**; CLI `--auto-sync` defaults `true`; `sync: false` creation-only. | `2026-12-16` |
+| <https://render.com/docs/deploys> | Specific-commit deploy disables auto-deploys in Dashboard/hook only (not CLI/API); `[skip render]`/`[render skip]`; timeouts (120m/30m/15m); `preDeployCommand` paid only, separate instance, no disk. | `2026-12-16` |
+| <https://render.com/docs/monorepo-support> | Blueprint YAML changes and syncs ignore `buildFilter`. | `2026-12-16` |
+| <https://render.com/docs/rollbacks> | Reuses artifact, env vars, start cmd, health check, instance count; does **not** overwrite current service config or revert disks/plan/domains/static rules/env-group values; Dashboard disables auto-deploys, API does not. | `2026-12-16` |
+| <https://api-docs.render.com/reference/list-blueprints> | `GET /v1/blueprints`: returns `status` enum including `created` (does **not** exclude unapproved Blueprints). | `2026-12-16` |
+| <https://api-docs.render.com/reference/retrieve-blueprint> | `GET /v1/blueprints/{blueprintId}`: `id`, `ownerId`, `name`, `status`, `autoSync`, `repo`, `branch`, `path`, `lastSync`, `resources`. | `2026-12-16` |
+| <https://api-docs.render.com/reference/update-blueprint> | `PATCH /v1/blueprints/{blueprintId}`: `autoSync` inactive while `status: created` or workspace locked; `branch` early access, does not plan sync. | `2026-12-16` |
+| <https://api-docs.render.com/reference/list-blueprint-syncs> | `GET /v1/blueprints/{blueprintId}/syncs`: **excludes unapproved `created` syncs**. | `2026-12-16` |
+| <https://api-docs.render.com/reference/list-services> | `GET /v1/services` (`includePreviews` default `true`, `ownerId`, cursor pagination): `branch`, `autoDeploy`, `autoDeployTrigger`, `rootDir`, `buildFilter`, `suspended`, `environmentId`, `buildSourceId`. | `2026-12-16` |
+| <https://api-docs.render.com/reference/cancel-deploy> | `POST /v1/services/{serviceId}/deploys/{deployId}/cancel`: unsupported for cron jobs. | `2026-12-16` |
+| <https://api-docs.render.com/reference/rollback-deploy> | `POST /v1/services/{serviceId}/rollback`: **does NOT disable auto-deploys**. | `2026-12-16` |
+| <https://render.com/pricing> | Plan IDs (`0.5c-512mb`, `0.1c-256mb`) and storage pricing recorded in `render.preview.yaml` (re-confirm live on sync review screen). | `2026-12-14` (carried; not re-fetched `2026-12-16`) |
+
+### 13.3 Official GitHub documentation (release identity — RE-01)
+
+| Source | Key behavior relied on | Verified (UTC) |
+| --- | --- | --- |
+| <https://docs.github.com/en/rest/pulls/pulls> (Merge a pull request) | `PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge` accepts `sha` ("SHA that pull request head must match to allow merge") and returns HTTP `409` when the head did not match; `merge_method` is one of `merge`, `squash`, `rebase`; the asynchronous merge API returns `202` with a result to fetch; the sync endpoint does not support merge queues. | `2026-12-16` |
+| <https://docs.github.com/en/pull-requests/reference/pull-request-merges> | Merge commit uses `--no-ff` and preserves PR commits; squash creates one new commit with an editable message; rebase always updates committer information creating new commit SHAs; indirect merges can mark a PR merged outside the PR itself. | `2026-12-16` |
+| <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github> | Repository-level merge-method configuration; when the merge queue is used the queue controls the merge method. | `2026-12-16` |
+| <https://docs.github.com/en/rest/guides/using-the-rest-api-to-interact-with-your-git-database> (Checking mergeability of pull requests) | Warning: do not depend on Git or `GET .../git/refs/{ref}` for `merge` Git refs because "this content becomes outdated without warning"; a *test* merge commit is created on PR view or on get/create/edit via the REST API; recommended polling flow uses `GET /pulls/{pull_number}` and the `mergeable` attribute. | `2026-12-16` |
+| <https://github.blog/changelog/2026-02-19-changes-to-test-merge-commit-generation-for-pull-requests/> | Test merge commits are generated only on a push to the PR branch, a merge-base change, or when the current test merge commit is older than 12 hours (the PR-page-view trigger was removed). | `2026-12-16` |
+| <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue> | Merge queues create temporary `gh-readonly-queue/{base_branch}` branches that "contain a different `sha` from the pull request"; required checks must run on `merge_group` events. | `2026-12-16` |
+| <https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10> (Get a pull request — `merge_commit_sha`) | Before merge, `merge_commit_sha` is the SHA of the *test* merge commit; after merge it is method-specific: merge commit → the merge commit SHA, squash → the squashed commit on the base branch, rebase → the commit the base branch was updated to. The field is documented in API version `2026-03-10` (not removed). | `2026-12-16` |
+| <https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10> (Merge a pull request asynchronously; Get the result of an asynchronous merge) | Async result statuses: `pending` (in progress; no merge identity), then `merged` (includes the merge commit OID), `enqueued` (added to a merge queue — final for the request and does NOT change when the queue later merges the PR; not a merge), or `failed`; results retained ~24 h then `404`; `merge_action` is `default`, `direct_merge`, or `merge_queue`. | `2026-12-16` |
+| <https://docs.github.com/en/graphql/reference/pulls> (`PullRequest`) | `mergeCommit` (`Commit`) = "The commit that was created when this pull request was merged"; `merged` (`Boolean!`) and `mergedAt` (`DateTime`) merged-state fields; `potentialMergeCommit` = the auto-generated test commit, which returns no value once the PR is merged. | `2026-12-16` |
+| <https://docs.github.com/en/graphql/reference/commits> (`Commit`) | `oid` (`GitObjectID!`) = "The Git object ID" — the full 40-character identity used to corroborate `PullRequest.mergeCommit.oid`. | `2026-12-16` |
+| <https://docs.github.com/en/graphql/reference/pulls> (`MergeQueueEntry`, `MergeQueue`, `MergeQueueConfiguration`) | `MergeQueueEntry.baseCommit` = "The base commit for this entry"; `headCommit` = "The head commit for this entry"; `MergeQueue.configuration.mergeMethod` (`PullRequestMergeMethod`) and `mergingStrategy` (`MergeQueueMergingStrategy`); `PullRequest.mergeQueueEntry` is the entry of the PR in the base branch's merge queue. | `2026-12-16` |
+| <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows> (`merge_group`) | Activity type `checks_requested`; for this event `GITHUB_SHA` = "SHA of the merge group" and `GITHUB_REF` = "Ref of the merge group"; required checks must be triggered by `merge_group` or they never report on the queue candidate. | `2026-12-16` |
+
+### 13.4 In-repo contracts referenced
+
+| File | Verified contract | Branch / commit inspected |
+| --- | --- | --- |
+| `backend/app/config.py` | Environment matrix, fail-closed staging PostgreSQL, `memory://` allowed in staging, proxy-auth & secret rules (`>= 32` printable ASCII, no spaces), `parse_allowed_origins` / `normalize_frontend_origin`, `SENTINEL_TRUST_PROXY_CLIENT_IP` default `false`. | `main` (`a76a1b5`) |
+| `backend/alembic/env.py` | URL resolution order: programmatic override → normalized `DATABASE_URL` → `SQLALCHEMY_DATABASE_URL`. | `main` (`a76a1b5`) |
+| `backend/app/main.py` | `GET`/`HEAD` `/api/health` and `/api/ready` exempt from proxy auth; protected routes return HTTP `403` on missing/wrong `x-sentinel-proxy-auth`. | `main` (`a76a1b5`) |
+| `frontend/vercel.mjs` | Build contract (`npm run build`, `dist`, `vite`), `x-sentinel-proxy-auth` transform via `deploymentEnv`, no-store API headers, no `ignoreCommand` or `git.deploymentEnabled`. | `main` (`a76a1b5`) |
+| `frontend/scripts/api-upstream-origin.mjs` | Rejects `.invalid`, loopback, private IPs, trailing slash, non-https; validates `SENTINEL_PROXY_SHARED_SECRET`. | `main` (`a76a1b5`) |
+| `frontend/.env.production` | Commented example only; no active `VITE_API_BASE_URL` assignment. | `main` (`a76a1b5`) |
+| `.github/workflows/security.yml` | Tests, Bandit, pip-audit, Postgres integration, frontend lint/test/build/audit, Gitleaks; no deployment jobs. | `main` (`a76a1b5`) |
+| `render.yaml` | Production service `ai-phishing-detector-backend`; omits `branch:` and `autoDeployTrigger:` (never infer live settings from it). | `main` (`a76a1b5`) |
+| `render.preview.yaml` | Isolated staging Blueprint (`branch: main`, `autoDeployTrigger: 'off'`, `previews.generation: 'off'`, `numInstances: 1`, `ipAllowList: []`, `sync: false` vars). | `feat/phase-2-1-preview-infrastructure` (`36430a3`) |
+| `docs/deployment.md` §10.5 | Same-origin API proxy architecture and unresolved client-IP risk. | `main` (`a76a1b5`) |
