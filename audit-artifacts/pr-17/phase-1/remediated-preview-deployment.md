@@ -24,8 +24,13 @@ back unexpected deployments.
 > **Sections 5–11** only **after** PR #17 is merged and each stage's separate
 > authorization record is in place.
 >
-> **Document provenance and Phase 1 scope:** this file is the runbook revision
-> delivered by PR #17 at path `docs/preview-deployment.md`. Its content
+> **Document provenance and Phase 1 scope:** this file is a **candidate
+> replacement** for `docs/preview-deployment.md` in PR #17 — it has **not**
+> been delivered through PR #17. PR #17's head
+> `36430a3de39f7782e51af525ffa83ac811b9f500` still carries the original
+> file (git blob `06fac1144eaf587a6ad2487e9742514e3f513a22`, 67,567 bytes);
+> this candidate reaches PR #17 only by applying the published Phase 1
+> patch to that exact PR head. Its content
 > baseline is the reviewed remediated candidate retrieved from commit
 > `edda0d9febdd3e7bf9024a731f0e21189ec1927e` (path
 > `audit-artifacts/pr-17/remediated-preview-deployment.md`, git blob
@@ -38,7 +43,10 @@ back unexpected deployments.
 > **Phase 1.1 RE-01 exact-merge-identity corrections** (REST/GraphQL
 > post-merge identity contract and merge-mechanism semantics: Sections
 > 4.6.1, 4.6.6, Template E, and 5.1; expanded acceptance matrix: Section
-> 4.6.5). The remaining
+> 4.6.5), plus the **Phase 1.2 targeted RE-01 topology/evidence
+> corrections** (merge-queue integration identity and rebase
+> commit-correspondence: Sections 4.6.1, 4.6.6, 4.6.7, Template E, and
+> 5.1; acceptance case 18 provenance rule: Section 4.6.5). The remaining
 > adjudicated P2/P3 findings are itemized as **deferred — not resolved in
 > Phase 1** in Section 12. This revision is **not** release-ready, and merging
 > it authorizes nothing by itself. Before executing any copy of this runbook,
@@ -358,9 +366,11 @@ abbreviated SHA, a branch name, or a PR number in place of an identity field.
 - Source branch and full PR head SHA (H): `<branch> / <40-char SHA>`
 - Target branch and full base SHA (B): `main / <40-char SHA>`
 - Base tree SHA (`B^{tree}`): `<40-char SHA>`
+- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered output of git rev-list --reverse B..H; per commit: SHA + subject + git patch-id; count N>` (commands: `git rev-list --reverse B..H`, `git show <sha> | git patch-id`; git-rev-list(1), gitpatchid(1))
 - Approved merge method (exactly one): `<merge commit | squash | rebase>`
 - Selected merge mechanism (exactly one): `<direct merge — synchronous | direct merge — asynchronous | merge queue>` (Section 4.6.6)
 - Effective base for the approved mechanism: `<B as approved | fresh base required — preceding merge-queue entries changed the base; earlier T and approval invalidated (Section 4.6.6)>`
+- Merge-queue identity bindings (queue mechanism only; Section 4.6.6): `PullRequest.mergeQueueEntry.baseCommit.oid` = `<40-char SHA | N/A>`; `headCommit.oid` = `<40-char SHA | N/A>`; queue `mergeMethod` / `mergingStrategy` = `<value> / <value> | N/A>`; `merge_group` candidate `GITHUB_SHA` / `GITHUB_REF` = `<SHA / ref | N/A>`; required-check conclusions on that exact candidate = `<name + conclusion + candidate SHA + UTC | N/A>`; merge-group PR list (every included PR, each within approved release scope) = `<numbers + head SHAs | N/A>`
 - Effective integration result used for review:
   - Full integration commit SHA: `<40-char SHA | NOT PREDICTABLE BEFORE MERGE — record tree + parents instead>`
   - Expected integration tree SHA (T): `<40-char SHA>` (command: `git merge-tree --write-tree <B> <H>`; record command output and exit code)
@@ -805,7 +815,10 @@ Identity rules (all mandatory):
   "this content becomes outdated without warning", and since the 2026-02-19
   changelog test merge commits are regenerated only on a push to the PR
   branch, a merge-base change, or when the existing one is older than 12
-  hours. Its SHA is **never** the final merge commit SHA. It may be recorded
+  hours. Whatever its value, a pre-merge test observation is **never
+  accepted as proof of the actual post-merge identity** — only the
+  merged-state PR-specific read-back (Section 5.1, steps 1–4) establishes
+  M (Section 4.6.5, case 18). It may be recorded
   only as "test merge ref SHA — candidate evidence, not the merge result".
 - **No merge-result commit SHA is predictable before the merge.** All three
   GitHub merge methods (merge commit, squash, rebase) create new commit
@@ -979,10 +992,12 @@ makes the result enforceable rather than a matter of operator care.
 | 15 | Earlier queue entries change the effective base | Invalidate the stale pre-queue T and approval; require a fresh identity record before any tree comparison | Effective-base invalidation (Section 4.6.6); T recomputation (Section 4.6.3, controls 1, 4, 7); Template E effective-tree field (Section 2.5) |
 | 16 | REST and GraphQL return inconsistent merge identities | `BLOCKED`; never pick one value, never fall back to the `main` tip | Agreement gate (Section 5.1, step 4); failure outcome (Section 5.1) |
 | 17 | The PR is merged but its authoritative merge SHA cannot be retrieved | `BLOCKED` — no identity, no downstream step | Merged-state requirements (Section 5.1, steps 1–3); failure outcome (Section 5.1) |
-| 18 | A temporary test-merge SHA is mistaken for M (post-merge) | The procedure must reject the value: the pre-merge `merge_commit_sha`, a test ref, or `potentialMergeCommit` never equals the post-merge identity | REST/GraphQL identity contract (Section 4.6.1); agreement gate (Section 5.1, steps 2–4); test-ref labeling (Section 4.6.3 optional evidence) |
+| 18 | A temporary test-merge SHA is mistaken for M (post-merge) | Provenance rule: a pre-merge test observation (`merge_commit_sha` before merge, a test ref, or `potentialMergeCommit`) is never accepted as proof of the actual post-merge identity, whatever its value; only the merged-state PR-specific read-back establishes M | Identity provenance rule (Section 4.6.1); agreement gate (Section 5.1, steps 1–4); test-ref labeling (Section 4.6.3 optional evidence) |
 
 The tabletop is complete only when all eighteen rows have a recorded outcome.
-An outcome of "operator should be careful" is not a result.
+An outcome of "operator should be careful" is not a result. Executed outcomes
+for the current Phase 1.2 validation — inputs, expected results, observed
+outcomes, and enforcing clauses — are recorded in Section 4.6.7.
 
 #### 4.6.6 Merge mechanisms and result interpretation (direct, asynchronous, merge queue)
 
@@ -1010,14 +1025,87 @@ below interpret results produced by the authorized Decision 4 merge.
   `merged` when the queue later merges the pull request; eventual completion
   is verified only through the PR's merged state (`merged = true`, non-null
   `merged_at`) plus post-merge `merge_commit_sha` == `mergeCommit.oid`
-  (Section 5.1, steps 1–4). Record the actual merge-queue integration
-  candidate and the effective base it integrated against. **Do not reuse a
-  stale pre-queue integration tree:** if preceding queue entries changed the
-  effective base, the previously recorded T and approval are invalidated and
-  a fresh identity record (Template E + Section 4.6.3 controls) is required
-  before any tree comparison. If the exact effective integration identity or
-  the required checks for the queue candidate cannot be established, the
-  outcome is **`BLOCKED`**.
+  (Section 5.1, steps 1–4). For the queue path, bind all of the following
+  identities explicitly — the queue candidate is **never assumed to be the
+  original PR head H**:
+  - `PullRequest.mergeQueueEntry.baseCommit.oid` — the effective base
+    commit for this queue entry ("The base commit for this entry"), which
+    may differ from the original B once earlier queue entries have landed;
+  - `PullRequest.mergeQueueEntry.headCommit.oid` — the head commit
+    recorded for this entry ("The head commit for this entry");
+  - the queue configuration from `MergeQueue.configuration`: `mergeMethod`
+    (`PullRequestMergeMethod`) and `mergingStrategy`
+    (`MergeQueueMergingStrategy`), both recorded with the read timestamp;
+  - the actual `merge_group` candidate: the `GITHUB_SHA` ("SHA of the
+    merge group") and `GITHUB_REF` ("Ref of the merge group") of the
+    `merge_group` `checks_requested` run for this integration (third-party
+    CI: the pushed `gh-readonly-queue/{base_branch}` branch), recorded
+    verbatim;
+  - required-check conclusions recorded against **that exact candidate
+    SHA** — check name, conclusion, candidate SHA, UTC; a conclusion that
+    ran against H or any other SHA is not evidence for the queue
+    candidate;
+  - **every pull request included in the merge group** (the queue groups
+    the latest base with this PR and the pull requests ahead of it in the
+    queue). Each grouped PR's changes must lie within the approved release
+    scope recorded in Template E, and the approved integration model must
+    cover the union of all grouped changes; if any grouped PR or change is
+    outside that scope, or the group membership cannot be enumerated, the
+    outcome is **`BLOCKED`**.
+  If any required queue observation above is missing or cannot be
+  reconciled, the outcome is **`BLOCKED`**.
+  **Do not reuse a stale pre-queue integration tree:** if preceding queue
+  entries changed the effective base, the previously recorded T and
+  approval are invalidated and a fresh identity record (Template E +
+  Section 4.6.3 controls) is required before any tree comparison. If the
+  exact effective integration identity or the required checks for the
+  queue candidate cannot be established, the outcome is **`BLOCKED`**.
+
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.2 tabletop execution, 2026-12-16)
+
+Durable record of the executed acceptance tabletop for all eighteen cases in
+Section 4.6.5. Inputs are simulated observations fed through the decision
+logic of Sections 4.6.1, 4.6.4, 4.6.6, and 5.1 in a disposable sandbox — no
+live GitHub, provider, or merge endpoint was touched — and "observed" is the
+outcome the procedure produced. The PowerShell state machine is **not**
+covered by this record and remains unverified pending execution on Windows
+with `pwsh`.
+
+| # | Inputs (simulated) | Expected result | Observed outcome | Enforcing clause | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| 1 | live H′ ≠ approved H | Stop; invalidate approval | STOP → approval invalidated, restart Decision 1 | Section 4.6.3, controls 1 and 7 | PASS |
+| 2 | live B′ ≠ approved B | Stop; rebuild/review the integration candidate | STOP → rebuild required | Section 4.6.3, controls 1 and 4 | PASS |
+| 3 | approved method merge; offered rebase | Stop | STOP → BLOCKED | Section 4.6.3, control 2 | PASS |
+| 4 | candidate M taken from a `refs/pull/17/merge` observation | Reject it as proof of M | REJECTED (provenance); M established by merged-state read-back instead | Section 4.6.1 provenance rule; Section 5.1, steps 1–4 | PASS |
+| 5 | recomputed T′ ≠ approved T | Stop before downstream action; containment if an effect started | INVALIDATE → fresh record → BLOCKED | Section 4.6.3, control 4; Section 5.1, step 7 | PASS |
+| 6 | merge message now carries `[skip render]`; approved = no skip | Stop; re-review the exact message and consequence | STOP → BLOCKED pending re-review | Section 4.6.3, control 5; Section 5.1, step 10 | PASS |
+| 7 | M identity agrees; tree = T; parents per approved method | Record M; continue only through separately scoped authorization | M recorded; Decision 5 gate still required | Section 5.1, steps 1–11; Section 4.5; Section 4.6.4 | PASS |
+| 8 | staging read-back ≠ M | Stop; no branch-name fallback; re-authorization | STOP (steps 12–13) | Section 5.1, steps 12–13; Section 8.4, step 1 | PASS |
+| 9 | provider source SHA ≠ M | Reject the deployment artifact; hold release; containment | FAIL / hold | Section 5.1, step 14; Section 10.1 | PASS |
+| 10 | provider exposes no source-commit field | BLOCKED; no branch-name inference | BLOCKED | Section 5.1, step 14 | PASS |
+| 11 | automatic production action possible; no Model A/B recorded | BLOCKED unless Model A or B is proven and recorded | BLOCKED | Section 4.6.4; Template E; Section 4.3 | PASS |
+| 12 | M agreed; `main` tip advanced by an unrelated commit; M ancestor of `main` | M stays PR-specific; tip recorded separately; no reassignment | M kept; tip recorded as "current `main` tip — not M"; ancestor check PASS | Section 5.1, steps 1–5, 8, 9 | PASS |
+| 13 | 3-commit PR rebased onto B; chain c1:B, c2:c1, c3:c2; range-diff 3/3 paired; patch-ids equal | Accept the final rebased commit (immediate parent ≠ B); correspondence proven | topology YES; correspondence OK — executed git experiment: 3/3 paired, patch-id sets equal; dropped commit → 2/3 paired; extra commit → patch-id sets differ | Section 5.1, step 7 (rebase topology + rebase correspondence) | PASS |
+| 14 | async result `enqueued`; later PR object `merged = true` with agreement | `enqueued` is admission only; M only via merged-state read-back | at enqueue: admission-only; after merge: M via PR object (status never becomes `merged`) | Section 4.6.6 queue semantics; Section 5.1, steps 2–4 | PASS |
+| 15 | preceding queue entries landed; effective base ≠ approved B; stale T | Invalidate stale T/approval; fresh identity record before comparison | INVALIDATE → fresh record required | Section 4.6.6 stale-T rule; Section 4.6.3, controls 1, 4, 7; Template E effective-tree field | PASS |
+| 16 | REST `merge_commit_sha` ≠ GraphQL `mergeCommit.oid` | BLOCKED; never pick one; no `main`-tip fallback | BLOCKED (identity-mismatch) | Section 5.1, step 4 | PASS |
+| 17 | `merged = true`, `merged_at` set, one identity value missing | BLOCKED; no downstream step | BLOCKED (missing REST value); BLOCKED (missing GraphQL value) | Section 5.1, steps 1–3 | PASS |
+| 18 | pre-merge test observation whose value equals the read-back value (synthetic) | Observation never accepted as proof; M established only by merged-state read-back | pre-merge observation REJECTED (provenance); read-back ACCEPTED → M | Section 4.6.1 provenance rule; Section 4.6.5, case 18; Section 5.1, steps 1–4 | PASS |
+
+Supporting mechanism rechecks executed with the same harness (all PASS):
+REST/GraphQL agreement (equal → M; mismatch → BLOCKED; missing → BLOCKED);
+direct synchronous path (response `sha` + `merged` recorded as corroboration,
+M from PR-object agreement); direct asynchronous path (`pending` carries no
+identity, `details.sha` accepted only at status `merged`, `enqueued` not a
+merge); queue bindings (all six present → OK; missing merge-group evidence →
+BLOCKED; required checks not on `GITHUB_SHA` → BLOCKED); grouped queue with
+two in-scope PRs → OK; unexpected grouped PR outside approved scope →
+BLOCKED; unaccountable M parent → BLOCKED (no invented relationship);
+rebase correspondence gaps (unpaired commit, missing inventory) → BLOCKED.
+
+Record totals: 18/18 acceptance cases PASS; 32/32 harness assertions PASS;
+rebase-correspondence git experiment all checks PASS; RE-02 POSIX harness
+11/11 PASS (Section 10.6 block unchanged).
 
 ---
 
@@ -1080,15 +1168,45 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
    - **Failure:** **`BLOCKED`**.
 7. **Verify M's tree and parent history against the approved integration
    model.**
-   - Parent rules by approved method: merge commit → M's parents are exactly
-     `[B, H]` (in that order); squash → M's single parent is exactly B;
-     rebase → M is the final commit of a linear replay chain based at B with
-     no merge commits — when the PR contained multiple commits, the final
-     rebased commit's immediate parent is the previous rebased commit, **not**
-     the original base; do not require that.
+   - **Direct-merge paths only (mechanism = direct synchronous or direct
+     asynchronous):** parent rules by approved method: merge commit → M's
+     parents are exactly `[B, H]` (in that order); squash → M's single
+     parent is exactly B; rebase → M is the final commit of a linear
+     replay chain based at B with no merge commits — when the PR contained
+     multiple commits, the final rebased commit's immediate parent is the
+     previous rebased commit, **not** the original base; do not require
+     that.
+   - **Queue path (mechanism = merge queue): do not apply the `[B, H]`
+     rule.** B and H are the original pre-queue values; the queue
+     integrates against the *effective* queue base and candidate. Verify
+     instead, using only the documented identities in Section 4.6.6:
+     re-read `mergeQueueEntry.baseCommit.oid` (effective base) and
+     `headCommit.oid`, record the queue `mergeMethod` and
+     `mergingStrategy`, record the `merge_group` `GITHUB_SHA`/`GITHUB_REF`
+     candidate and the required-check conclusions against that exact SHA,
+     and enumerate every PR in the merge group. Record M's actual parent
+     OID list verbatim (`git rev-list --parents -n1 M`) and account for
+     **every** parent using only those observed identities; a parent that
+     cannot be accounted for, a missing merge-group observation, or
+     grouped changes outside the approved release scope ⇒
+     **`BLOCKED`**. No parent relationship may be asserted that GitHub
+     does not document and the observations do not show.
+   - **Rebase correspondence (required whenever the approved method is
+     rebase):** a linear chain based at B is **not** sufficient evidence.
+     The replayed chain in `<effective-base>..M` must be demonstrably
+     bound to the original PR commit inventory captured in Template E:
+     require `git range-diff <B>..<H> <effective-base>..<M>`
+     (git-range-diff(1), patch-id based) to pair every inventoried commit
+     with exactly one replayed commit, and require the multiset of
+     `git patch-id` values (gitpatchid(1)) of the replayed chain to equal
+     the recorded inventory. A missing inventory, unpaired or extra
+     commits, or any unprovable correspondence ⇒ **`BLOCKED`**.
    - Tree rules: `git rev-parse M^{tree}` must equal T from Template E and
-     `git diff --stat T M` must be empty; the deployment-sensitive diff from
-     B to M must equal the reviewed diff recorded in Template E. Compare the
+     `git diff --stat T M` must be empty; the deployment-sensitive diff
+     from the effective base (B for direct paths;
+     `mergeQueueEntry.baseCommit.oid` for the queue path) to M must equal
+     the reviewed diff recorded in Template E — for a grouped queue, the
+     approved union of all grouped changes. Compare the
      actual tree with the approved integration tree **only** while the
      effective base and integration candidate recorded in Template E still
      match; if preceding merge-queue entries or any other event changed the
@@ -2265,6 +2383,8 @@ remain blocking until remediated and independently reviewed.
 | <https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10> (Merge a pull request asynchronously; Get the result of an asynchronous merge) | Async result statuses: `pending` (in progress; no merge identity), then `merged` (includes the merge commit OID), `enqueued` (added to a merge queue — final for the request and does NOT change when the queue later merges the PR; not a merge), or `failed`; results retained ~24 h then `404`; `merge_action` is `default`, `direct_merge`, or `merge_queue`. | `2026-12-16` |
 | <https://docs.github.com/en/graphql/reference/pulls> (`PullRequest`) | `mergeCommit` (`Commit`) = "The commit that was created when this pull request was merged"; `merged` (`Boolean!`) and `mergedAt` (`DateTime`) merged-state fields; `potentialMergeCommit` = the auto-generated test commit, which returns no value once the PR is merged. | `2026-12-16` |
 | <https://docs.github.com/en/graphql/reference/commits> (`Commit`) | `oid` (`GitObjectID!`) = "The Git object ID" — the full 40-character identity used to corroborate `PullRequest.mergeCommit.oid`. | `2026-12-16` |
+| <https://docs.github.com/en/graphql/reference/pulls> (`MergeQueueEntry`, `MergeQueue`, `MergeQueueConfiguration`) | `MergeQueueEntry.baseCommit` = "The base commit for this entry"; `headCommit` = "The head commit for this entry"; `MergeQueue.configuration.mergeMethod` (`PullRequestMergeMethod`) and `mergingStrategy` (`MergeQueueMergingStrategy`); `PullRequest.mergeQueueEntry` is the entry of the PR in the base branch's merge queue. | `2026-12-16` |
+| <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows> (`merge_group`) | Activity type `checks_requested`; for this event `GITHUB_SHA` = "SHA of the merge group" and `GITHUB_REF` = "Ref of the merge group"; required checks must be triggered by `merge_group` or they never report on the queue candidate. | `2026-12-16` |
 
 ### 13.4 In-repo contracts referenced
 

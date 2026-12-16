@@ -1,8 +1,8 @@
 diff --git a/docs/preview-deployment.md b/docs/preview-deployment.md
-index 06fac11..dd9de28 100644
+index 06fac11..9c74865 100644
 --- a/docs/preview-deployment.md
 +++ b/docs/preview-deployment.md
-@@ -1,1017 +1,2282 @@
+@@ -1,1017 +1,2402 @@
  # SENTINEL AI — Preview (staging) deployment runbook
  
 -Operator runbook for testing the same-origin Vercel → Render proxy against a
@@ -52,8 +52,13 @@ index 06fac11..dd9de28 100644
 +> **Sections 5–11** only **after** PR #17 is merged and each stage's separate
 +> authorization record is in place.
 +>
-+> **Document provenance and Phase 1 scope:** this file is the runbook revision
-+> delivered by PR #17 at path `docs/preview-deployment.md`. Its content
++> **Document provenance and Phase 1 scope:** this file is a **candidate
++> replacement** for `docs/preview-deployment.md` in PR #17 — it has **not**
++> been delivered through PR #17. PR #17's head
++> `36430a3de39f7782e51af525ffa83ac811b9f500` still carries the original
++> file (git blob `06fac1144eaf587a6ad2487e9742514e3f513a22`, 67,567 bytes);
++> this candidate reaches PR #17 only by applying the published Phase 1
++> patch to that exact PR head. Its content
 +> baseline is the reviewed remediated candidate retrieved from commit
 +> `edda0d9febdd3e7bf9024a731f0e21189ec1927e` (path
 +> `audit-artifacts/pr-17/remediated-preview-deployment.md`, git blob
@@ -66,7 +71,10 @@ index 06fac11..dd9de28 100644
 +> **Phase 1.1 RE-01 exact-merge-identity corrections** (REST/GraphQL
 +> post-merge identity contract and merge-mechanism semantics: Sections
 +> 4.6.1, 4.6.6, Template E, and 5.1; expanded acceptance matrix: Section
-+> 4.6.5). The remaining
++> 4.6.5), plus the **Phase 1.2 targeted RE-01 topology/evidence
++> corrections** (merge-queue integration identity and rebase
++> commit-correspondence: Sections 4.6.1, 4.6.6, 4.6.7, Template E, and
++> 5.1; acceptance case 18 provenance rule: Section 4.6.5). The remaining
 +> adjudicated P2/P3 findings are itemized as **deferred — not resolved in
 +> Phase 1** in Section 12. This revision is **not** release-ready, and merging
 +> it authorizes nothing by itself. Before executing any copy of this runbook,
@@ -386,9 +394,11 @@ index 06fac11..dd9de28 100644
 +- Source branch and full PR head SHA (H): `<branch> / <40-char SHA>`
 +- Target branch and full base SHA (B): `main / <40-char SHA>`
 +- Base tree SHA (`B^{tree}`): `<40-char SHA>`
++- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered output of git rev-list --reverse B..H; per commit: SHA + subject + git patch-id; count N>` (commands: `git rev-list --reverse B..H`, `git show <sha> | git patch-id`; git-rev-list(1), gitpatchid(1))
 +- Approved merge method (exactly one): `<merge commit | squash | rebase>`
 +- Selected merge mechanism (exactly one): `<direct merge — synchronous | direct merge — asynchronous | merge queue>` (Section 4.6.6)
 +- Effective base for the approved mechanism: `<B as approved | fresh base required — preceding merge-queue entries changed the base; earlier T and approval invalidated (Section 4.6.6)>`
++- Merge-queue identity bindings (queue mechanism only; Section 4.6.6): `PullRequest.mergeQueueEntry.baseCommit.oid` = `<40-char SHA | N/A>`; `headCommit.oid` = `<40-char SHA | N/A>`; queue `mergeMethod` / `mergingStrategy` = `<value> / <value> | N/A>`; `merge_group` candidate `GITHUB_SHA` / `GITHUB_REF` = `<SHA / ref | N/A>`; required-check conclusions on that exact candidate = `<name + conclusion + candidate SHA + UTC | N/A>`; merge-group PR list (every included PR, each within approved release scope) = `<numbers + head SHAs | N/A>`
 +- Effective integration result used for review:
 +  - Full integration commit SHA: `<40-char SHA | NOT PREDICTABLE BEFORE MERGE — record tree + parents instead>`
 +  - Expected integration tree SHA (T): `<40-char SHA>` (command: `git merge-tree --write-tree <B> <H>`; record command output and exit code)
@@ -513,7 +523,8 @@ index 06fac11..dd9de28 100644
 +  Step runs still consume quotas and build slots — Section 9.1).
 +
 +---
-+
+ 
+-| Boundary | Mechanism |
 +## 4. Pre-merge audit and authorization gate (before merging PR #17)
 +
 +**This gate must complete before PR #17 is merged into `main`.** It separates
@@ -639,8 +650,7 @@ index 06fac11..dd9de28 100644
 +| `PATCH /v1/blueprints/{blueprintId}` | **Mutation only — DO NOT call during audit.** | Updates `name`, `autoSync`, `path`, or `branch` (early access; updating `branch` does not plan a sync). |
 +
 +**Blueprint `status` and `autoSync` semantics (Render OpenAPI spec):**
- 
--| Boundary | Mechanism |
++
 +- `status: created` means the Blueprint's **first sync has not yet been
 +  approved**. Even when `autoSync: true`, **`autoSync` does NOT apply while
 +  `status` is `created`**.
@@ -870,7 +880,10 @@ index 06fac11..dd9de28 100644
 +  "this content becomes outdated without warning", and since the 2026-02-19
 +  changelog test merge commits are regenerated only on a push to the PR
 +  branch, a merge-base change, or when the existing one is older than 12
-+  hours. Its SHA is **never** the final merge commit SHA. It may be recorded
++  hours. Whatever its value, a pre-merge test observation is **never
++  accepted as proof of the actual post-merge identity** — only the
++  merged-state PR-specific read-back (Section 5.1, steps 1–4) establishes
++  M (Section 4.6.5, case 18). It may be recorded
 +  only as "test merge ref SHA — candidate evidence, not the merge result".
 +- **No merge-result commit SHA is predictable before the merge.** All three
 +  GitHub merge methods (merge commit, squash, rebase) create new commit
@@ -1026,7 +1039,203 @@ index 06fac11..dd9de28 100644
 +makes the result enforceable rather than a matter of operator care.
 +
 +| # | Case | Required result | Observable control (enforced by) |
-+| --- | --- | --- | --- |
+ | --- | --- | --- | --- |
+-| Web service `ai-phishing-detector-backend-staging` | `0.5c-512mb` (cheapest paid web plan; paid is required for `preDeployCommand`) | 0.5 CPU / 512 MB | $7/month |
+-| Postgres `ai-phishing-detector-db-staging` | `0.1c-256mb` (cheapest paid Postgres) | 0.1 CPU / 256 MB / 100 connections | $6/month |
+-| Postgres storage | `diskSizeGB: 5` | first 1 GB included; additional storage billed at published $0.30/GB/month (4 GB beyond the included 1 GB at 5 GB provisioned) | $1.20/month |
+-| Render pipeline minutes (build + preDeploy) | — | included workspace allotment first; overage billed by Render | confirm in dashboard |
+-
+-**Verified compute subtotal: $13/month** before storage/pipeline overage.
+-Plan budget: $13 + $1.20 storage = roughly $14.20/month while staging exists,
+-excluding pipeline overages; delete the Blueprint resources when testing is
+-finished.
+-
+-Deliberately avoided: the Postgres `free` plan ($0) — free Render Postgres
+-databases **expire 30 days after creation** (then a 14-day grace period, then
+-deletion). Also avoided: legacy plan names and any Redis/Key Value instance
+-(unnecessary with one backend instance and `memory://` rate limiting).
+-
+-The Vercel staging project uses a Preview deployment of the frontend; verify
+-any Vercel plan/usage implications in that project's dashboard before relying
+-on them for a cost claim.
+-
+-## 3. Prerequisites
+-
+-- Authorized access to the Render workspace and the Vercel team that owns
+-  production (to create *separate* staging resources — never modify
+-  production variables, domains, deployments, services, or the Render
+-  Blueprint). There is **exactly one narrow exception**: the production
+-  Vercel project's **Ignored Build Step** must cancel builds whose
+-  `VERCEL_GIT_COMMIT_REF` is `staging` or
+-  `sentinel-staging-production-placeholder`, and must fail closed
+-  (cancel) when that variable is missing (Section 6 step 3(b)); it
+-  changes no variable, domain, or deployment. That command only sees the
+-  variable if the project's **Enable access to System Environment
+-  Variables** setting is already checked; if it is unchecked, or if the
+-  current step is “Only build pre-production” (which cancels `main`
+-  production builds), creating the `staging` branch is **BLOCKED** — do
+-  not tick the exposure checkbox or edit a pre-existing “Only build
+-  pre-production” step to unblock yourself, because either is a
+-  production policy change this runbook does not authorize. If the
+-  Ignored Build Step cannot be set and read back, creating the `staging`
+-  branch is likewise **BLOCKED** — do not push it and hope to delete the
+-  resulting deployment afterward. The
+-  no-push redeploy path (3(a)) remains available only once a Preview
+-  deployment already exists; the Git-reference fallback (3(c)) still
+-  needs the `staging` branch to exist, so it does not bypass this gate.
+-- PR #17 merged, so Render and Vercel read `render.preview.yaml` and
+-  `frontend/vercel.mjs` from `main`. The proxy-aware code (PR #16) is on
+-  `main` and was verified against this Blueprint's contract
+-  (`ENVIRONMENT=staging` fail-closed PostgreSQL, `memory://` rate limiting,
+-  proxy-auth/secret validation, Alembic `DATABASE_URL` resolution) before
+-  the service branch was pinned to `main`. **STOP if `render.preview.yaml`
+-  is not yet on `main`** — staging is provisioned from the merged files,
+-  not from a feature branch.
+-- `openssl` (or equivalent) to generate the staging proxy secret locally.
+-  Never paste it into git, tickets, chat, or shell history files.
+-
+-## 4. Vercel staging project (create FIRST, configure fail-closed)
+-
+-Verified against current official Vercel documentation (see Sources):
+-the **first deployment of a new project is always a Production
+-deployment** — even when imported from a non-production branch, and even
+-via `vercel deploy --target=preview` — and it builds with **Production**
+-environment variables (Preview-scoped variables are not available to it).
+-A failed, errored, or **canceled** first deployment still counts as the
+-first deployment; **deleted deployments do not count** — if every
+-deployment is deleted, the next one is again treated as first. Production
+-domains serve nothing until a Production deployment *succeeds*. After
+-that first deployment, deployments from branches other than the
+-production branch are Preview deployments using Preview variables.
+-
+-Two consequences shape this section (an earlier draft got both wrong):
+-
+-- **Do not delete the first deployment.** Canceling/failing it is fine and
+-  useful — it *consumes* first-deployment status — but deleting all
+-  deployments resets it, and the next deployment becomes Production again.
+-- **Do not rely on the failed/canceled first deployment to reveal the
+-  stable branch URL.** The docs confirm a Git branch URL exists, stays the
+-  same across pushes to the branch, and points at the branch's latest
+-  deployment, but they do not state that a failed or canceled deployment
+-  publishes/aliases that URL or exposes it for copying. That step is
+-  therefore **BLOCKED unless visually verified in the dashboard** (Route A
+-  in Section 5), and the procedure below does not depend on it: the branch
+-  URL is obtained from the first **successful** Preview deployment
+-  (Section 6, Route B) and always copied verbatim, never constructed
+-  (generated labels are truncated to the 63-character DNS limit by an
+-  undocumented shortening rule, and anti-phishing shortening can apply —
+-  with this project's long branch name, truncation is likely).
+-
+-1. **Create a separate project.** Vercel dashboard → Add New Project → import
+-   `gm-prog/AI-PHISHING-DETECTOR`. This must be a *new* project, distinct
+-   from the production project. Suggested name: `sentinel-staging`
+-   (confirm availability; the exact name determines generated URLs).
+-2. **Root directory:** set to `frontend/`. Framework/build/output settings
+-   are pinned in-repo by `frontend/vercel.mjs` (`npm run build`, `dist`,
+-   Vite preset) — if the dashboard build settings disagree with
+-   `vercel.mjs`, the in-repo contract wins for the proxy routes; fix the
+-   dashboard values rather than editing `vercel.mjs` for staging.
+-3. **Do not set any environment variables yet**, in any scope, and do not
+-   copy any values from the production project. In particular: no
+-   `SENTINEL_API_ORIGIN` / `SENTINEL_PROXY_SHARED_SECRET` in Production
+-   scope (or anywhere yet), **no `VITE_API_BASE_URL`** (in any scope), no
+-   production backend origin, no production secret.
+-   `frontend/.env.production` in-repo contains no active `VITE_API_BASE_URL`
+-   assignment (commented example only) — keep it that way.
+-4. **Let the first (Production) deployment run and fail closed; keep its
+-   record.** With no Production variables set it either (a) builds and
+-   fails in `vercel.mjs` validation (“Refusing to build Vercel
+-   configuration: SENTINEL_API_ORIGIN is not set…”), or (b) if the
+-   preview-only ignored build step in step 5 is somehow already in effect,
+-   is canceled before building because that first deployment's
+-   `VERCEL_ENV` is `production`, not `preview` (the ignored-build-step
+-   command exits 0 for non-Preview builds and Vercel marks the deployment
+-   CANCELED). Either outcome counts as the first deployment (failed /
+-   errored / canceled all count) and either is safe: no Production
+-   deployment has succeeded, so no production domain serves traffic.
+-   - **Never delete all deployments in this project.** Deleting the
+-     failed/canceled record resets first-deployment status and makes the
+-     *next* deployment Production again. Leave the record in place.
+-   - Verify in the Deployments tab that the record exists and is
+-     failed/canceled (not Ready). **STOP / BLOCKED** if it somehow
+-     succeeded: that means variables existed in Production scope — remove
+-     them, investigate before continuing, and do not proceed on the
+-     assumption that Preview scoping held.
+-   - If the import flow lets you set project settings before any build is
+-     triggered, set the preview-only ignored build step (step 5) at that
+-     point too — but do not assume you beat the build; the procedure works
+-     either way, which is the point of steps 4–5 ordering.
+-5. **Now make later deployments Preview-only (prevents Production
+-   deployments in this project):** two settings, both required. Do the
+-   ignored build step first, so no branch you touch afterward can build a
+-   Production deployment here.
+-   - **Ignored Build Step → “Only build pre-production”.** Project
+-     Settings → Build and Deployment → Ignored Build Step → **“Only build
+-     pre-production”** (older label: “Only build preview”; current docs:
+-     a new build is issued only when `VERCEL_ENV` is `preview`, and the
+-     command runs in BUILDING state with exit 0 aborting the build as
+-     CANCELED). Defence in depth: any deployment here that is nevertheless
+-     classified Production is canceled before building. This project's
+-     ignored step is **separate** from the production project's
+-     `staging`-canceling step (Section 6 step 3(b)); neither substitutes
+-     for the other. “Only build pre-production” is correct **here**
+-     because every deployment this project should ever make is a Preview;
+-     never copy this preset to the production project — there it cancels
+-     `main` production builds and Section 6 step 3(b) marks it BLOCKED.
+-   - **Production Branch → a non-existent placeholder.** Project
+-     Settings → Environments → Production → Branch Tracking: change the
+-     branch name to `sentinel-staging-production-placeholder` and Save.
+-     Keep that branch **non-existent**. The current docs describe changing
+-     the branch name and saving, not picking an existing branch; a name
+-     with no branch is exactly what makes it unbuildable, because no push
+-     can ever target it. If your dashboard refuses to save a name whose
+-     branch does not exist, **STOP/BLOCKED** — do not create the branch
+-     just to satisfy the setting, because that would turn the placeholder
+-     into a pushable branch. Staging deployments originate **only** from a
+-     dedicated `staging` branch (created once from a reviewed `main`
+-     commit — it does not exist in the repository today; see Section 6
+-     step 3). `staging` must be neither this project's placeholder
+-     production branch nor the production Vercel project's production
+-     branch. **Never push to `main` to trigger staging:** the explicit
+-     pin in `render.preview.yaml` is Render-side only — a push to `main`
+-     is also the production trigger (production `render.yaml` sets no
+-     `branch:`/`autoDeployTrigger:`, so it follows the default branch;
+-     the production Vercel project deploys Production from its
+-     production branch, which must read back as `main` — gate in
+-     Section 6 step 3), so it would deploy production
+-     even though it would classify as Preview in *this* project. With
+-     the placeholder saved, pushes to the `staging` branch in *this*
+-     project produce Preview deployments (`VERCEL_ENV=preview`) using
+-     Preview-scoped variables, and no branch exists that could produce a
+-     Production deployment here.
+-   Rationale: the absence of deployment jobs in GitHub Actions
+-   (`.github/workflows/security.yml` only runs tests/audits on push/PR to
+-   `main`) does **not** disable Vercel's own Git-integration deployments —
+-   provider-side automation is controlled here, in provider settings.
+-   Defense in depth: the `SENTINEL_*` variables in Section 6 exist only in
+-   Preview scope, so even a stray Production build that somehow ran would
+-   fail closed in `vercel.mjs` validation instead of silently proxying
+-   anywhere. Note the preview-only step does **not** retroactively change
+-   the first deployment (step 4) — that is why step 4 comes first.
+-6. **Record nothing yet.** `STAGING_FRONTEND_ORIGIN` is obtained in
+-   Section 5 (Route A, only if the dashboard verifiably shows a branch
+-   URL for a Preview deployment) or Section 6 (Route B, from the first
+-   successful Preview deployment). It is the **Git branch URL**
+-   (pattern: `https://<project>-git-<branch>-<scope>.vercel.app` — always
+-   copy the dashboard value; do not construct it by guessing, truncation
+-   rules apply). It always points to the latest deployment of that
+-   branch, unlike per-commit URLs. It must be a bare origin: scheme +
+-   host, no path/query/fragment/trailing slash.
+-
+-## 5. Render staging Blueprint (create SECOND)
+-
+-### 5.0 Blueprint Auto Sync = No (required before the initial sync)
+-
+-Render Blueprint Auto Sync is a **dashboard setting on the Blueprint**
+-(Blueprint Settings page), not a field in `render.preview.yaml`, and it is
+-**not** the same control as the service's `autoDeployTrigger: 'off'`:
+-
+-| Control | Where | Governs | Required value here |
 +| 1 | PR head changes after review | Stop; invalidate approval | Live H equality re-read (Section 4.6.3, control 1); Template E invalidation rule (Section 4.6.3, control 7) |
 +| 2 | Base branch advances after review | Stop; rebuild/review the integration candidate | Live B equality re-read (Section 4.6.3, control 1); T recomputation (Section 4.6.3, control 4) |
 +| 3 | Merge method differs from the approved method | Stop | Approved-method equality re-read (Section 4.6.3, control 2) |
@@ -1044,10 +1253,12 @@ index 06fac11..dd9de28 100644
 +| 15 | Earlier queue entries change the effective base | Invalidate the stale pre-queue T and approval; require a fresh identity record before any tree comparison | Effective-base invalidation (Section 4.6.6); T recomputation (Section 4.6.3, controls 1, 4, 7); Template E effective-tree field (Section 2.5) |
 +| 16 | REST and GraphQL return inconsistent merge identities | `BLOCKED`; never pick one value, never fall back to the `main` tip | Agreement gate (Section 5.1, step 4); failure outcome (Section 5.1) |
 +| 17 | The PR is merged but its authoritative merge SHA cannot be retrieved | `BLOCKED` — no identity, no downstream step | Merged-state requirements (Section 5.1, steps 1–3); failure outcome (Section 5.1) |
-+| 18 | A temporary test-merge SHA is mistaken for M (post-merge) | The procedure must reject the value: the pre-merge `merge_commit_sha`, a test ref, or `potentialMergeCommit` never equals the post-merge identity | REST/GraphQL identity contract (Section 4.6.1); agreement gate (Section 5.1, steps 2–4); test-ref labeling (Section 4.6.3 optional evidence) |
++| 18 | A temporary test-merge SHA is mistaken for M (post-merge) | Provenance rule: a pre-merge test observation (`merge_commit_sha` before merge, a test ref, or `potentialMergeCommit`) is never accepted as proof of the actual post-merge identity, whatever its value; only the merged-state PR-specific read-back establishes M | Identity provenance rule (Section 4.6.1); agreement gate (Section 5.1, steps 1–4); test-ref labeling (Section 4.6.3 optional evidence) |
 +
 +The tabletop is complete only when all eighteen rows have a recorded outcome.
-+An outcome of "operator should be careful" is not a result.
++An outcome of "operator should be careful" is not a result. Executed outcomes
++for the current Phase 1.2 validation — inputs, expected results, observed
++outcomes, and enforcing clauses — are recorded in Section 4.6.7.
 +
 +#### 4.6.6 Merge mechanisms and result interpretation (direct, asynchronous, merge queue)
 +
@@ -1075,14 +1286,87 @@ index 06fac11..dd9de28 100644
 +  `merged` when the queue later merges the pull request; eventual completion
 +  is verified only through the PR's merged state (`merged = true`, non-null
 +  `merged_at`) plus post-merge `merge_commit_sha` == `mergeCommit.oid`
-+  (Section 5.1, steps 1–4). Record the actual merge-queue integration
-+  candidate and the effective base it integrated against. **Do not reuse a
-+  stale pre-queue integration tree:** if preceding queue entries changed the
-+  effective base, the previously recorded T and approval are invalidated and
-+  a fresh identity record (Template E + Section 4.6.3 controls) is required
-+  before any tree comparison. If the exact effective integration identity or
-+  the required checks for the queue candidate cannot be established, the
-+  outcome is **`BLOCKED`**.
++  (Section 5.1, steps 1–4). For the queue path, bind all of the following
++  identities explicitly — the queue candidate is **never assumed to be the
++  original PR head H**:
++  - `PullRequest.mergeQueueEntry.baseCommit.oid` — the effective base
++    commit for this queue entry ("The base commit for this entry"), which
++    may differ from the original B once earlier queue entries have landed;
++  - `PullRequest.mergeQueueEntry.headCommit.oid` — the head commit
++    recorded for this entry ("The head commit for this entry");
++  - the queue configuration from `MergeQueue.configuration`: `mergeMethod`
++    (`PullRequestMergeMethod`) and `mergingStrategy`
++    (`MergeQueueMergingStrategy`), both recorded with the read timestamp;
++  - the actual `merge_group` candidate: the `GITHUB_SHA` ("SHA of the
++    merge group") and `GITHUB_REF` ("Ref of the merge group") of the
++    `merge_group` `checks_requested` run for this integration (third-party
++    CI: the pushed `gh-readonly-queue/{base_branch}` branch), recorded
++    verbatim;
++  - required-check conclusions recorded against **that exact candidate
++    SHA** — check name, conclusion, candidate SHA, UTC; a conclusion that
++    ran against H or any other SHA is not evidence for the queue
++    candidate;
++  - **every pull request included in the merge group** (the queue groups
++    the latest base with this PR and the pull requests ahead of it in the
++    queue). Each grouped PR's changes must lie within the approved release
++    scope recorded in Template E, and the approved integration model must
++    cover the union of all grouped changes; if any grouped PR or change is
++    outside that scope, or the group membership cannot be enumerated, the
++    outcome is **`BLOCKED`**.
++  If any required queue observation above is missing or cannot be
++  reconciled, the outcome is **`BLOCKED`**.
++  **Do not reuse a stale pre-queue integration tree:** if preceding queue
++  entries changed the effective base, the previously recorded T and
++  approval are invalidated and a fresh identity record (Template E +
++  Section 4.6.3 controls) is required before any tree comparison. If the
++  exact effective integration identity or the required checks for the
++  queue candidate cannot be established, the outcome is **`BLOCKED`**.
++
++#### 4.6.7 RE-01 acceptance evidence record (Phase 1.2 tabletop execution, 2026-12-16)
++
++Durable record of the executed acceptance tabletop for all eighteen cases in
++Section 4.6.5. Inputs are simulated observations fed through the decision
++logic of Sections 4.6.1, 4.6.4, 4.6.6, and 5.1 in a disposable sandbox — no
++live GitHub, provider, or merge endpoint was touched — and "observed" is the
++outcome the procedure produced. The PowerShell state machine is **not**
++covered by this record and remains unverified pending execution on Windows
++with `pwsh`.
++
++| # | Inputs (simulated) | Expected result | Observed outcome | Enforcing clause | Verdict |
++| --- | --- | --- | --- | --- | --- |
++| 1 | live H′ ≠ approved H | Stop; invalidate approval | STOP → approval invalidated, restart Decision 1 | Section 4.6.3, controls 1 and 7 | PASS |
++| 2 | live B′ ≠ approved B | Stop; rebuild/review the integration candidate | STOP → rebuild required | Section 4.6.3, controls 1 and 4 | PASS |
++| 3 | approved method merge; offered rebase | Stop | STOP → BLOCKED | Section 4.6.3, control 2 | PASS |
++| 4 | candidate M taken from a `refs/pull/17/merge` observation | Reject it as proof of M | REJECTED (provenance); M established by merged-state read-back instead | Section 4.6.1 provenance rule; Section 5.1, steps 1–4 | PASS |
++| 5 | recomputed T′ ≠ approved T | Stop before downstream action; containment if an effect started | INVALIDATE → fresh record → BLOCKED | Section 4.6.3, control 4; Section 5.1, step 7 | PASS |
++| 6 | merge message now carries `[skip render]`; approved = no skip | Stop; re-review the exact message and consequence | STOP → BLOCKED pending re-review | Section 4.6.3, control 5; Section 5.1, step 10 | PASS |
++| 7 | M identity agrees; tree = T; parents per approved method | Record M; continue only through separately scoped authorization | M recorded; Decision 5 gate still required | Section 5.1, steps 1–11; Section 4.5; Section 4.6.4 | PASS |
++| 8 | staging read-back ≠ M | Stop; no branch-name fallback; re-authorization | STOP (steps 12–13) | Section 5.1, steps 12–13; Section 8.4, step 1 | PASS |
++| 9 | provider source SHA ≠ M | Reject the deployment artifact; hold release; containment | FAIL / hold | Section 5.1, step 14; Section 10.1 | PASS |
++| 10 | provider exposes no source-commit field | BLOCKED; no branch-name inference | BLOCKED | Section 5.1, step 14 | PASS |
++| 11 | automatic production action possible; no Model A/B recorded | BLOCKED unless Model A or B is proven and recorded | BLOCKED | Section 4.6.4; Template E; Section 4.3 | PASS |
++| 12 | M agreed; `main` tip advanced by an unrelated commit; M ancestor of `main` | M stays PR-specific; tip recorded separately; no reassignment | M kept; tip recorded as "current `main` tip — not M"; ancestor check PASS | Section 5.1, steps 1–5, 8, 9 | PASS |
++| 13 | 3-commit PR rebased onto B; chain c1:B, c2:c1, c3:c2; range-diff 3/3 paired; patch-ids equal | Accept the final rebased commit (immediate parent ≠ B); correspondence proven | topology YES; correspondence OK — executed git experiment: 3/3 paired, patch-id sets equal; dropped commit → 2/3 paired; extra commit → patch-id sets differ | Section 5.1, step 7 (rebase topology + rebase correspondence) | PASS |
++| 14 | async result `enqueued`; later PR object `merged = true` with agreement | `enqueued` is admission only; M only via merged-state read-back | at enqueue: admission-only; after merge: M via PR object (status never becomes `merged`) | Section 4.6.6 queue semantics; Section 5.1, steps 2–4 | PASS |
++| 15 | preceding queue entries landed; effective base ≠ approved B; stale T | Invalidate stale T/approval; fresh identity record before comparison | INVALIDATE → fresh record required | Section 4.6.6 stale-T rule; Section 4.6.3, controls 1, 4, 7; Template E effective-tree field | PASS |
++| 16 | REST `merge_commit_sha` ≠ GraphQL `mergeCommit.oid` | BLOCKED; never pick one; no `main`-tip fallback | BLOCKED (identity-mismatch) | Section 5.1, step 4 | PASS |
++| 17 | `merged = true`, `merged_at` set, one identity value missing | BLOCKED; no downstream step | BLOCKED (missing REST value); BLOCKED (missing GraphQL value) | Section 5.1, steps 1–3 | PASS |
++| 18 | pre-merge test observation whose value equals the read-back value (synthetic) | Observation never accepted as proof; M established only by merged-state read-back | pre-merge observation REJECTED (provenance); read-back ACCEPTED → M | Section 4.6.1 provenance rule; Section 4.6.5, case 18; Section 5.1, steps 1–4 | PASS |
++
++Supporting mechanism rechecks executed with the same harness (all PASS):
++REST/GraphQL agreement (equal → M; mismatch → BLOCKED; missing → BLOCKED);
++direct synchronous path (response `sha` + `merged` recorded as corroboration,
++M from PR-object agreement); direct asynchronous path (`pending` carries no
++identity, `details.sha` accepted only at status `merged`, `enqueued` not a
++merge); queue bindings (all six present → OK; missing merge-group evidence →
++BLOCKED; required checks not on `GITHUB_SHA` → BLOCKED); grouped queue with
++two in-scope PRs → OK; unexpected grouped PR outside approved scope →
++BLOCKED; unaccountable M parent → BLOCKED (no invented relationship);
++rebase correspondence gaps (unpaired commit, missing inventory) → BLOCKED.
++
++Record totals: 18/18 acceptance cases PASS; 32/32 harness assertions PASS;
++rebase-correspondence git experiment all checks PASS; RE-02 POSIX harness
++11/11 PASS (Section 10.6 block unchanged).
 +
 +---
 +
@@ -1145,15 +1429,45 @@ index 06fac11..dd9de28 100644
 +   - **Failure:** **`BLOCKED`**.
 +7. **Verify M's tree and parent history against the approved integration
 +   model.**
-+   - Parent rules by approved method: merge commit → M's parents are exactly
-+     `[B, H]` (in that order); squash → M's single parent is exactly B;
-+     rebase → M is the final commit of a linear replay chain based at B with
-+     no merge commits — when the PR contained multiple commits, the final
-+     rebased commit's immediate parent is the previous rebased commit, **not**
-+     the original base; do not require that.
++   - **Direct-merge paths only (mechanism = direct synchronous or direct
++     asynchronous):** parent rules by approved method: merge commit → M's
++     parents are exactly `[B, H]` (in that order); squash → M's single
++     parent is exactly B; rebase → M is the final commit of a linear
++     replay chain based at B with no merge commits — when the PR contained
++     multiple commits, the final rebased commit's immediate parent is the
++     previous rebased commit, **not** the original base; do not require
++     that.
++   - **Queue path (mechanism = merge queue): do not apply the `[B, H]`
++     rule.** B and H are the original pre-queue values; the queue
++     integrates against the *effective* queue base and candidate. Verify
++     instead, using only the documented identities in Section 4.6.6:
++     re-read `mergeQueueEntry.baseCommit.oid` (effective base) and
++     `headCommit.oid`, record the queue `mergeMethod` and
++     `mergingStrategy`, record the `merge_group` `GITHUB_SHA`/`GITHUB_REF`
++     candidate and the required-check conclusions against that exact SHA,
++     and enumerate every PR in the merge group. Record M's actual parent
++     OID list verbatim (`git rev-list --parents -n1 M`) and account for
++     **every** parent using only those observed identities; a parent that
++     cannot be accounted for, a missing merge-group observation, or
++     grouped changes outside the approved release scope ⇒
++     **`BLOCKED`**. No parent relationship may be asserted that GitHub
++     does not document and the observations do not show.
++   - **Rebase correspondence (required whenever the approved method is
++     rebase):** a linear chain based at B is **not** sufficient evidence.
++     The replayed chain in `<effective-base>..M` must be demonstrably
++     bound to the original PR commit inventory captured in Template E:
++     require `git range-diff <B>..<H> <effective-base>..<M>`
++     (git-range-diff(1), patch-id based) to pair every inventoried commit
++     with exactly one replayed commit, and require the multiset of
++     `git patch-id` values (gitpatchid(1)) of the replayed chain to equal
++     the recorded inventory. A missing inventory, unpaired or extra
++     commits, or any unprovable correspondence ⇒ **`BLOCKED`**.
 +   - Tree rules: `git rev-parse M^{tree}` must equal T from Template E and
-+     `git diff --stat T M` must be empty; the deployment-sensitive diff from
-+     B to M must equal the reviewed diff recorded in Template E. Compare the
++     `git diff --stat T M` must be empty; the deployment-sensitive diff
++     from the effective base (B for direct paths;
++     `mergeQueueEntry.baseCommit.oid` for the queue path) to M must equal
++     the reviewed diff recorded in Template E — for a grouped queue, the
++     approved union of all grouped changes. Compare the
 +     actual tree with the approved integration tree **only** while the
 +     effective base and integration candidate recorded in Template E still
 +     match; if preceding merge-queue entries or any other event changed the
@@ -1427,203 +1741,7 @@ index 06fac11..dd9de28 100644
 +Keep these three Render mechanisms completely separate:
 +
 +| Control | Location | Governs | Required staging value |
- | --- | --- | --- | --- |
--| Web service `ai-phishing-detector-backend-staging` | `0.5c-512mb` (cheapest paid web plan; paid is required for `preDeployCommand`) | 0.5 CPU / 512 MB | $7/month |
--| Postgres `ai-phishing-detector-db-staging` | `0.1c-256mb` (cheapest paid Postgres) | 0.1 CPU / 256 MB / 100 connections | $6/month |
--| Postgres storage | `diskSizeGB: 5` | first 1 GB included; additional storage billed at published $0.30/GB/month (4 GB beyond the included 1 GB at 5 GB provisioned) | $1.20/month |
--| Render pipeline minutes (build + preDeploy) | — | included workspace allotment first; overage billed by Render | confirm in dashboard |
--
--**Verified compute subtotal: $13/month** before storage/pipeline overage.
--Plan budget: $13 + $1.20 storage = roughly $14.20/month while staging exists,
--excluding pipeline overages; delete the Blueprint resources when testing is
--finished.
--
--Deliberately avoided: the Postgres `free` plan ($0) — free Render Postgres
--databases **expire 30 days after creation** (then a 14-day grace period, then
--deletion). Also avoided: legacy plan names and any Redis/Key Value instance
--(unnecessary with one backend instance and `memory://` rate limiting).
--
--The Vercel staging project uses a Preview deployment of the frontend; verify
--any Vercel plan/usage implications in that project's dashboard before relying
--on them for a cost claim.
--
--## 3. Prerequisites
--
--- Authorized access to the Render workspace and the Vercel team that owns
--  production (to create *separate* staging resources — never modify
--  production variables, domains, deployments, services, or the Render
--  Blueprint). There is **exactly one narrow exception**: the production
--  Vercel project's **Ignored Build Step** must cancel builds whose
--  `VERCEL_GIT_COMMIT_REF` is `staging` or
--  `sentinel-staging-production-placeholder`, and must fail closed
--  (cancel) when that variable is missing (Section 6 step 3(b)); it
--  changes no variable, domain, or deployment. That command only sees the
--  variable if the project's **Enable access to System Environment
--  Variables** setting is already checked; if it is unchecked, or if the
--  current step is “Only build pre-production” (which cancels `main`
--  production builds), creating the `staging` branch is **BLOCKED** — do
--  not tick the exposure checkbox or edit a pre-existing “Only build
--  pre-production” step to unblock yourself, because either is a
--  production policy change this runbook does not authorize. If the
--  Ignored Build Step cannot be set and read back, creating the `staging`
--  branch is likewise **BLOCKED** — do not push it and hope to delete the
--  resulting deployment afterward. The
--  no-push redeploy path (3(a)) remains available only once a Preview
--  deployment already exists; the Git-reference fallback (3(c)) still
--  needs the `staging` branch to exist, so it does not bypass this gate.
--- PR #17 merged, so Render and Vercel read `render.preview.yaml` and
--  `frontend/vercel.mjs` from `main`. The proxy-aware code (PR #16) is on
--  `main` and was verified against this Blueprint's contract
--  (`ENVIRONMENT=staging` fail-closed PostgreSQL, `memory://` rate limiting,
--  proxy-auth/secret validation, Alembic `DATABASE_URL` resolution) before
--  the service branch was pinned to `main`. **STOP if `render.preview.yaml`
--  is not yet on `main`** — staging is provisioned from the merged files,
--  not from a feature branch.
--- `openssl` (or equivalent) to generate the staging proxy secret locally.
--  Never paste it into git, tickets, chat, or shell history files.
--
--## 4. Vercel staging project (create FIRST, configure fail-closed)
--
--Verified against current official Vercel documentation (see Sources):
--the **first deployment of a new project is always a Production
--deployment** — even when imported from a non-production branch, and even
--via `vercel deploy --target=preview` — and it builds with **Production**
--environment variables (Preview-scoped variables are not available to it).
--A failed, errored, or **canceled** first deployment still counts as the
--first deployment; **deleted deployments do not count** — if every
--deployment is deleted, the next one is again treated as first. Production
--domains serve nothing until a Production deployment *succeeds*. After
--that first deployment, deployments from branches other than the
--production branch are Preview deployments using Preview variables.
--
--Two consequences shape this section (an earlier draft got both wrong):
--
--- **Do not delete the first deployment.** Canceling/failing it is fine and
--  useful — it *consumes* first-deployment status — but deleting all
--  deployments resets it, and the next deployment becomes Production again.
--- **Do not rely on the failed/canceled first deployment to reveal the
--  stable branch URL.** The docs confirm a Git branch URL exists, stays the
--  same across pushes to the branch, and points at the branch's latest
--  deployment, but they do not state that a failed or canceled deployment
--  publishes/aliases that URL or exposes it for copying. That step is
--  therefore **BLOCKED unless visually verified in the dashboard** (Route A
--  in Section 5), and the procedure below does not depend on it: the branch
--  URL is obtained from the first **successful** Preview deployment
--  (Section 6, Route B) and always copied verbatim, never constructed
--  (generated labels are truncated to the 63-character DNS limit by an
--  undocumented shortening rule, and anti-phishing shortening can apply —
--  with this project's long branch name, truncation is likely).
--
--1. **Create a separate project.** Vercel dashboard → Add New Project → import
--   `gm-prog/AI-PHISHING-DETECTOR`. This must be a *new* project, distinct
--   from the production project. Suggested name: `sentinel-staging`
--   (confirm availability; the exact name determines generated URLs).
--2. **Root directory:** set to `frontend/`. Framework/build/output settings
--   are pinned in-repo by `frontend/vercel.mjs` (`npm run build`, `dist`,
--   Vite preset) — if the dashboard build settings disagree with
--   `vercel.mjs`, the in-repo contract wins for the proxy routes; fix the
--   dashboard values rather than editing `vercel.mjs` for staging.
--3. **Do not set any environment variables yet**, in any scope, and do not
--   copy any values from the production project. In particular: no
--   `SENTINEL_API_ORIGIN` / `SENTINEL_PROXY_SHARED_SECRET` in Production
--   scope (or anywhere yet), **no `VITE_API_BASE_URL`** (in any scope), no
--   production backend origin, no production secret.
--   `frontend/.env.production` in-repo contains no active `VITE_API_BASE_URL`
--   assignment (commented example only) — keep it that way.
--4. **Let the first (Production) deployment run and fail closed; keep its
--   record.** With no Production variables set it either (a) builds and
--   fails in `vercel.mjs` validation (“Refusing to build Vercel
--   configuration: SENTINEL_API_ORIGIN is not set…”), or (b) if the
--   preview-only ignored build step in step 5 is somehow already in effect,
--   is canceled before building because that first deployment's
--   `VERCEL_ENV` is `production`, not `preview` (the ignored-build-step
--   command exits 0 for non-Preview builds and Vercel marks the deployment
--   CANCELED). Either outcome counts as the first deployment (failed /
--   errored / canceled all count) and either is safe: no Production
--   deployment has succeeded, so no production domain serves traffic.
--   - **Never delete all deployments in this project.** Deleting the
--     failed/canceled record resets first-deployment status and makes the
--     *next* deployment Production again. Leave the record in place.
--   - Verify in the Deployments tab that the record exists and is
--     failed/canceled (not Ready). **STOP / BLOCKED** if it somehow
--     succeeded: that means variables existed in Production scope — remove
--     them, investigate before continuing, and do not proceed on the
--     assumption that Preview scoping held.
--   - If the import flow lets you set project settings before any build is
--     triggered, set the preview-only ignored build step (step 5) at that
--     point too — but do not assume you beat the build; the procedure works
--     either way, which is the point of steps 4–5 ordering.
--5. **Now make later deployments Preview-only (prevents Production
--   deployments in this project):** two settings, both required. Do the
--   ignored build step first, so no branch you touch afterward can build a
--   Production deployment here.
--   - **Ignored Build Step → “Only build pre-production”.** Project
--     Settings → Build and Deployment → Ignored Build Step → **“Only build
--     pre-production”** (older label: “Only build preview”; current docs:
--     a new build is issued only when `VERCEL_ENV` is `preview`, and the
--     command runs in BUILDING state with exit 0 aborting the build as
--     CANCELED). Defence in depth: any deployment here that is nevertheless
--     classified Production is canceled before building. This project's
--     ignored step is **separate** from the production project's
--     `staging`-canceling step (Section 6 step 3(b)); neither substitutes
--     for the other. “Only build pre-production” is correct **here**
--     because every deployment this project should ever make is a Preview;
--     never copy this preset to the production project — there it cancels
--     `main` production builds and Section 6 step 3(b) marks it BLOCKED.
--   - **Production Branch → a non-existent placeholder.** Project
--     Settings → Environments → Production → Branch Tracking: change the
--     branch name to `sentinel-staging-production-placeholder` and Save.
--     Keep that branch **non-existent**. The current docs describe changing
--     the branch name and saving, not picking an existing branch; a name
--     with no branch is exactly what makes it unbuildable, because no push
--     can ever target it. If your dashboard refuses to save a name whose
--     branch does not exist, **STOP/BLOCKED** — do not create the branch
--     just to satisfy the setting, because that would turn the placeholder
--     into a pushable branch. Staging deployments originate **only** from a
--     dedicated `staging` branch (created once from a reviewed `main`
--     commit — it does not exist in the repository today; see Section 6
--     step 3). `staging` must be neither this project's placeholder
--     production branch nor the production Vercel project's production
--     branch. **Never push to `main` to trigger staging:** the explicit
--     pin in `render.preview.yaml` is Render-side only — a push to `main`
--     is also the production trigger (production `render.yaml` sets no
--     `branch:`/`autoDeployTrigger:`, so it follows the default branch;
--     the production Vercel project deploys Production from its
--     production branch, which must read back as `main` — gate in
--     Section 6 step 3), so it would deploy production
--     even though it would classify as Preview in *this* project. With
--     the placeholder saved, pushes to the `staging` branch in *this*
--     project produce Preview deployments (`VERCEL_ENV=preview`) using
--     Preview-scoped variables, and no branch exists that could produce a
--     Production deployment here.
--   Rationale: the absence of deployment jobs in GitHub Actions
--   (`.github/workflows/security.yml` only runs tests/audits on push/PR to
--   `main`) does **not** disable Vercel's own Git-integration deployments —
--   provider-side automation is controlled here, in provider settings.
--   Defense in depth: the `SENTINEL_*` variables in Section 6 exist only in
--   Preview scope, so even a stray Production build that somehow ran would
--   fail closed in `vercel.mjs` validation instead of silently proxying
--   anywhere. Note the preview-only step does **not** retroactively change
--   the first deployment (step 4) — that is why step 4 comes first.
--6. **Record nothing yet.** `STAGING_FRONTEND_ORIGIN` is obtained in
--   Section 5 (Route A, only if the dashboard verifiably shows a branch
--   URL for a Preview deployment) or Section 6 (Route B, from the first
--   successful Preview deployment). It is the **Git branch URL**
--   (pattern: `https://<project>-git-<branch>-<scope>.vercel.app` — always
--   copy the dashboard value; do not construct it by guessing, truncation
--   rules apply). It always points to the latest deployment of that
--   branch, unlike per-commit URLs. It must be a bare origin: scheme +
--   host, no path/query/fragment/trailing slash.
--
--## 5. Render staging Blueprint (create SECOND)
--
--### 5.0 Blueprint Auto Sync = No (required before the initial sync)
--
--Render Blueprint Auto Sync is a **dashboard setting on the Blueprint**
--(Blueprint Settings page), not a field in `render.preview.yaml`, and it is
--**not** the same control as the service's `autoDeployTrigger: 'off'`:
--
--| Control | Where | Governs | Required value here |
++| --- | --- | --- | --- |
 +| **Blueprint Auto Sync** (`autoSync`) | Blueprint Settings / API (`PATCH /v1/blueprints/{id}`) | Automatically applying Blueprint YAML changes on pushes to the Blueprint's source branch. Inactive while `status: created` or workspace is locked. | **`false` (No)** — manual sync only |
 +| **Service `autoDeployTrigger`** | `render.preview.yaml` + live Service Settings | Automatically deploying service code on commits to the service's deployment branch. Never infer `'off'` from an omitted field. | **`'off'`** — manual deploy only |
 +| **Blueprint source branch vs service `branch`** | Source: Blueprint Settings; service: `branch:` field / Service Settings | Source: branch Render reads `render.preview.yaml` from. Service: branch whose code the service builds and deploys. | Both **`main`** (change both deliberately and re-verify if moved) |
@@ -3273,6 +3391,8 @@ index 06fac11..dd9de28 100644
 +| <https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10> (Merge a pull request asynchronously; Get the result of an asynchronous merge) | Async result statuses: `pending` (in progress; no merge identity), then `merged` (includes the merge commit OID), `enqueued` (added to a merge queue — final for the request and does NOT change when the queue later merges the PR; not a merge), or `failed`; results retained ~24 h then `404`; `merge_action` is `default`, `direct_merge`, or `merge_queue`. | `2026-12-16` |
 +| <https://docs.github.com/en/graphql/reference/pulls> (`PullRequest`) | `mergeCommit` (`Commit`) = "The commit that was created when this pull request was merged"; `merged` (`Boolean!`) and `mergedAt` (`DateTime`) merged-state fields; `potentialMergeCommit` = the auto-generated test commit, which returns no value once the PR is merged. | `2026-12-16` |
 +| <https://docs.github.com/en/graphql/reference/commits> (`Commit`) | `oid` (`GitObjectID!`) = "The Git object ID" — the full 40-character identity used to corroborate `PullRequest.mergeCommit.oid`. | `2026-12-16` |
++| <https://docs.github.com/en/graphql/reference/pulls> (`MergeQueueEntry`, `MergeQueue`, `MergeQueueConfiguration`) | `MergeQueueEntry.baseCommit` = "The base commit for this entry"; `headCommit` = "The head commit for this entry"; `MergeQueue.configuration.mergeMethod` (`PullRequestMergeMethod`) and `mergingStrategy` (`MergeQueueMergingStrategy`); `PullRequest.mergeQueueEntry` is the entry of the PR in the base branch's merge queue. | `2026-12-16` |
++| <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows> (`merge_group`) | Activity type `checks_requested`; for this event `GITHUB_SHA` = "SHA of the merge group" and `GITHUB_REF` = "Ref of the merge group"; required checks must be triggered by `merge_group` or they never report on the queue candidate. | `2026-12-16` |
 +
 +### 13.4 In-repo contracts referenced
 +
