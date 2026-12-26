@@ -79,7 +79,32 @@ back unexpected deployments.
 > digests of old/new blob contents, replacing form v2, verified byte-identical
 > across runs and across `git` 2.38.5 and 2.39.5 — with the documented
 > `git` ≥ 2.38 floor now verified on both; and the republished harness
-> `re01-harness v1.3.3`: Sections 4.6.6, 4.6.7, Template E, and 5.1). The remaining
+> `re01-harness v1.3.3`: Sections 4.6.6, 4.6.7, Template E, and 5.1), plus the
+> **Phase 1.3.4 evidence-hardening corrections** (merge-queue replay
+> correctness — base-aware SQUASH replay folding the member's own
+> `(base..head)` delta into one single-parent commit, two-parent MERGE
+> member commits, base-aware REBASE cherry-pick replay with merge
+> commits in the delta rejected — verified against real git trees;
+> required-check evaluation promoted from supplied-boolean inputs to an
+> **inventory-first evaluator** covering BOTH Check Runs and Commit
+> Statuses, with explicit pagination completeness, per-(kind, name,
+> SHA) latest-record determinism, equal-timestamp ambiguity rejection,
+> App/integration source identity, wrong-SHA classification, and an
+> explicit zero-required-check `allow-empty` policy that must be
+> recorded, never assumed; `groupingStrategy`/`mergingStrategy`/merge
+> method enum validation fail-closed **before** any replay — a merge
+> method in a strategy position, or an unknown/lowercased value, is
+> always `ERROR_INVALID_INPUT`, never a fallback; canonical SHA-256
+> fingerprint **form v3** via a two-phase serializer (no AWK `system()`,
+> no path interpolation into shell) — executed on both `git` 2.39.5 and
+> `git` 2.38.5, **219/219 on each** — and the republished harness
+> `re01-harness v1.3.4`: Sections 4.6.6, 4.6.7, Template E, and 5.1).
+> Live merge-queue and required-check configuration remains
+> **unverified** from the authoring environment (branch-protection API:
+> HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
+> empty) — every membership/check result recorded in Section 4.6.7 is
+> fixture-only (`FIXTURE_ONLY`) and is never presented as live queue
+> evidence. The remaining
 > adjudicated P2/P3 findings are itemized as **deferred — not resolved in
 > Phase 1** in Section 12. This revision is **not** release-ready, and merging
 > it authorizes nothing by itself. Before executing any copy of this runbook,
@@ -1197,19 +1222,46 @@ below interpret results produced by the authorized Decision 4 merge.
        are not membership evidence.
     8. **strategy-aware required-check proof (mandatory for the queue
        path).** Record `groupingStrategy` and `mergingStrategy`
-       separately and require, with check identity (name, conclusion,
-       SHA, UTC) recorded per strategy: for `ALLGREEN` grouping, every
-       member's per-PR merge commit must carry a recorded `SUCCESS`
-       required-check conclusion (a missing record ⇒ `BLOCKED`); for
-       `HEADGREEN` grouping, only the merge-group head (`GITHUB_SHA`)
-       must carry a recorded `SUCCESS` conclusion; for `ALLGREEN`
+       separately and evaluate, per strategy, against an **expected
+       inventory established first** (the recorded required-check
+       configuration — or an explicitly recorded fixture when live
+       configuration is not retrievable; it is never inferred from
+       check results, never from `maximumEntriesToMerge` or any other
+       configuration limit, and never defaulted to "no checks"): for
+       `ALLGREEN` grouping, every member's per-PR merge commit must
+       pass **every** required context; for `HEADGREEN` grouping, only
+       the merge-group head (`GITHUB_SHA`) must; for `ALLGREEN`
        merging, every member entry must satisfy the same per-member
-       requirement; for `HEADGREEN` merging, the head `SUCCESS` alone
-       suffices and a failing member may merge with a passing head. One
-       supplied check conclusion for one SHA is never proof for every
-       strategy nor for both strategies; an unknown strategy value, a
-       missing strategy observation, or unprovable per-strategy check
-       evidence ⇒ `BLOCKED`. The integrated acceptance decision —
+       requirement; for `HEADGREEN` merging, the head alone suffices and
+       a failing member may merge with a passing head. Evidence rules
+       (applied identically per evaluated SHA): both Check Runs and
+       Commit Statuses are in scope; the expected set is never widened
+       or narrowed by what passes; retrieval completeness is explicit —
+       a `pagination incomplete` record ⇒ `BLOCKED_INCOMPLETE_EVIDENCE`;
+       per (kind, name, SHA) the greatest-integer-UTC record governs
+       and file order is inelev; an equal-max-timestamp tie with
+       differing outcome or App/integration id ⇒ `BLOCKED_AMBIGUOUS`;
+       the context present for other SHAs but not the target ⇒
+       `BLOCKED_WRONG_SHA`; the context absent entirely ⇒
+       `BLOCKED_MISSING`; a pinned required App/integration id that
+       mismatches (or an unverifiable id where the source must be
+       pinned) ⇒ `BLOCKED_SOURCE_MISMATCH`; an empty required inventory
+       without an explicit recorded `allow-empty` policy ⇒
+       `ERROR_INVALID_INPUT`; a duplicate required-context record in the
+       inventory ⇒ `ERROR_INVALID_INPUT:dup-required-record` (contexts
+       are never double-counted); for Check Runs, `success`/`neutral`/
+       `skipped` pass, any non-final conclusion (`queued`, `waiting`,
+       `pending`, `in_progress`, `requested`, `expected`) ⇒
+       `BLOCKED_PENDING`, anything else ⇒ `BLOCKED_FAILURE`; for Commit
+       Statuses, `SUCCESS` passes, `PENDING` ⇒ `BLOCKED_PENDING`,
+       anything else (including lowercase `success`) ⇒
+       `BLOCKED_FAILURE`. One supplied check conclusion for one SHA is
+       never proof for every strategy nor for both strategies; an
+       unknown strategy value, a value from one vocabulary supplied in
+       another's position (a merge method as a strategy, a strategy as
+       a method), a missing strategy observation, or unprovable
+       per-strategy check evidence ⇒ fail closed (`ERROR_INVALID_INPUT`
+       / `BLOCKED_*`), never a merged result. The integrated acceptance decision —
        snapshot → derivation → inventory comparison → tree fold →
        candidate/final tree comparison, with the method-aware
        containment rule (per-member `git merge-base --is-ancestor` for
@@ -1236,19 +1288,23 @@ below interpret results produced by the authorized Decision 4 merge.
   exact effective integration identity or the required checks for the
   queue candidate cannot be established, the outcome is **`BLOCKED`**.
 
-#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.3 review corrections, harness `re01-harness v1.3.3`; execution clock `2026-12-26` UTC)
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.4 evidence-hardening corrections, harness `re01-harness v1.3.4`; execution clocks `2026-12-26` UTC — git 2.39.5 and git 2.38.5 runs)
 
 Durable, reproducible record of the executed acceptance tabletop for all
 eighteen cases in Section 4.6.5, the exact-`(PR number, full 40-hex
 head SHA)` tuple queue-membership derivation, the approved PR/SHA
 inventory comparison, the one integrated queue acceptance function and
 the multi-PR merge-group integration experiment, the strategy-aware
-required-check proof, the topology-verified canonical fingerprint
+required-check proof on harness-synthetic replay identities
+(`FIXTURE_ONLY` — never live GitHub evidence; the required-check
+inventory is an explicit fixture because live configuration was not
+retrievable: branch-protection API HTTP 403, rulesets empty), the topology-verified canonical fingerprint
 **form v3** correspondence tests, the configuration- and
 attribute-independence and SHA-256-tool tests, and the candidate
-ref/tree binding tests. Parts A–D and H (bindings, parents, tuple
-membership derivation S1–S42, inventory comparison, strategy proof) are
-**synthetic decision tests**; acceptance case 13 and Parts E–G are
+ref/tree binding tests. Parts A–D, I and J (bindings, parents, tuple
+membership derivation S1–S42, inventory comparison, enum fail-closed
+validation, the inventory-first required-check evaluator matrix) are
+**synthetic decision tests**; acceptance case 13 and Parts E–H are
 **actual git experiments** executed in disposable `mktemp -d`
 repositories — no fixed temporary path is used and no live GitHub,
 provider, or merge endpoint was touched. Inputs are simulated
@@ -1257,24 +1313,31 @@ observations fed through the decision logic of Sections 4.6.1, 4.6.4,
 PowerShell state machine is **not** covered by this record and remains
 unverified pending execution on Windows with `pwsh`.
 
-- Harness: `re01-harness v1.3.3` — source preserved in the fenced `sh`
-  block below (1,183 lines).
-- Invocation: save that fenced source as `re01-harness-v1.3.3.sh` (exact
-  hyphenated filename) and run `sh re01-harness-v1.3.3.sh` (requires
-  `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); recorded
-  environment: `git version 2.39.5`, shell `posix-sh`, run date
-  `2026-12-26` (UTC, as recorded verbatim by the harness in the output
-  block below — execution-environment clock); the identical source was also executed against a
-  from-source `git version 2.38.5` build (the documented floor): **143
-  passed, 0 failed, exit 0**.
-- Recorded exit code: **0**; recorded result: **143 passed, 0 failed**
-  (18 acceptance-case assertions + 125 supporting, negative-control,
-  snapshot/tuple/inventory-validation, integrated merge-group,
-  strategy-proof, topology, configuration, attribute-independence, and
-  tool assertions). Raw output preserved verbatim in the
-  fenced `text` block below, produced by exactly that source; embedded
-  source and output were verified byte-identical (`cmp`) to the executed
-  files.
+- Harness: `re01-harness v1.3.4` — source preserved in the fenced `sh`
+  block below (1,956 lines).
+- Invocation: save that fenced source as `re01-harness-v1.3.4.sh` (exact
+  hyphenated filename) and run `sh re01-harness-v1.3.4.sh` (requires
+  `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); the
+  identical source was executed twice in this phase — once against
+  system `git version 2.39.5` (recording
+  `utc=2026-12-26T20:13:13Z`) and once against a from-source
+  `git version 2.38.5` build (the documented floor; recording
+  `utc=2026-12-26T20:13:17Z`) — **219 passed, 0 failed, exit 0 on both
+  runs** (execution-environment clocks, as recorded verbatim by the
+  harness in the two output blocks below).
+- Recorded exit code: **0** on both runs; recorded result: **219 passed,
+  0 failed** on both runs (18 acceptance-case EVIDENCE assertions plus
+  Part A 3 agreement; Part B 5 paths; Part D 46 synthetic decision
+  including exact-tuple membership derivation S1–S42 and inventory
+  comparison; Part E 38 real-git fingerprint/comparator/topology/
+  configuration/attribute/tool tests; Part F 11 real-git ref/tree
+  binding; Part G 31 replay-correct queue-construction tests; Part H
+  16 strategy/identity tests on harness-synthetic replay identities;
+  Part I 11 input-enum validation tests; Part J 40 required-check
+  evaluator tests). Raw outputs for **both** runs are preserved verbatim
+  in the fenced `text` blocks below, produced by exactly that source;
+  embedded source and outputs were verified byte-identical (`cmp`) to
+  the executed files.
 
 | # | Inputs (simulated) | Expected result | Observed outcome | Enforcing clause | Verdict |
 | --- | --- | --- | --- | --- | --- |
@@ -1352,15 +1415,17 @@ exercised separately (`sha256sum`, `shasum -a 256`, `openssl dgst
 -sha256` — hex digest parsed after `=` — each exactly 64 hex and equal
 to the reference).
 
-Record totals — harness `re01-harness v1.3.3`, exit code **0**, run date
-`2026-12-26` (UTC, execution-environment clock; see the `utc=` line of the
-verbatim output block below): 18/18 acceptance cases PASS; 143/143 harness assertions
-PASS (Part A 3 agreement; Part B 5 paths; Part C 18 acceptance; Part D
-46 synthetic decision incl. exact-tuple membership derivation S1–S42 and
-inventory comparison; Part E 38 real-git fingerprint/comparator/topology/
-configuration/attribute/tool tests; Part F 11 real-git ref/tree binding;
-Part G 10 integrated multi-PR merge-group tests; Part H 12 strategy-
-aware required-check proof),
+Record totals — harness `re01-harness v1.3.4`, exit code **0** on both runs, run date
+`2026-12-26` (UTC, execution-environment clocks; see the `utc=` lines of the
+verbatim output blocks below): 18/18 acceptance cases PASS; 219/219 harness assertions
+PASS on **both** `git` 2.39.5 and `git` 2.38.5 (Part A 3 agreement; Part B 5
+paths; Part C 18 acceptance; Part D 46 synthetic decision incl. exact-tuple
+membership derivation S1–S42 and inventory comparison; Part E 38 real-git
+fingerprint/comparator/topology/configuration/attribute/tool tests; Part F 11
+real-git ref/tree binding; Part G 31 replay-correct queue-construction tests;
+Part H 16 strategy/identity tests on harness-synthetic replay identities;
+Part I 11 input-enum validation tests; Part J 40 required-check evaluator
+tests),
 including the preserved negative controls: whitespace-only change
 (patch-id equal, SHA-256 fingerprints differ ⇒ blocked), duplicate
 fingerprints ⇒ ambiguous blocked, reordered commits ⇒ sequence mismatch
@@ -1378,15 +1443,34 @@ all five documented `MergeQueueEntryState` values accepted),
 approved PR/SHA inventory validation (missing, mismatched, duplicate or
 malformed records ⇒ blocked; PR-number approval alone never
 sufficient), integrated multi-PR merge-group acceptance (MERGE ancestry
-enforced; squash/rebase method-aware, containment not required; candidate
-silently missing an approved member ⇒ blocked; final tree mismatch ⇒
-blocked; incomplete pagination ⇒ blocked; a behind entry never gates),
-strategy-aware required-check proof (ALLGREEN/HEADGREEN × grouping/
-merging; final-head-only evidence sufficient only for HEADGREEN/
-HEADGREEN; one supplied check never universal proof; unknown strategies
-⇒ blocked), attribute-independence (form v3 stable under versioned
+enforced with two-parent member commits; SQUASH base-aware — the
+member's own `base..head` delta folded into one single-parent commit,
+stacked-PR delta replay proven clean in G04/G11; REBASE base-aware
+cherry-pick chain; candidate silently missing an approved member ⇒
+blocked; final tree mismatch ⇒ blocked; incomplete pagination ⇒ blocked;
+a behind entry never gates), strategy-aware required-check proof reworked
+onto the inventory-first evaluator (Check Runs AND Commit Statuses;
+pagination completeness required — an `incomplete` record blocks;
+per-(kind, name, SHA) greatest-timestamp record governs and file order is
+inelev; equal-max-timestamp conflicting records ⇒ `BLOCKED_AMBIGUOUS`;
+context present for other SHAs but not the target ⇒
+`BLOCKED_WRONG_SHA`; context absent entirely ⇒ `BLOCKED_MISSING`;
+a required App/integration id present and matching passes, a right name
+with the wrong App id ⇒ `BLOCKED_SOURCE_MISMATCH`; an empty required
+inventory without an explicit `policy allow-empty yes` record ⇒
+`ERROR_INVALID_INPUT`; duplicate required-context records in the inventory ⇒
+`ERROR_INVALID_INPUT:dup-required-record` (contexts never double-counted);
+identical duplicate records are deterministic, not
+ambiguous; `success`/`neutral`/`skipped` pass for Check Runs,
+`SUCCESS` only for Commit Statuses — case-mismatched states fail
+closed), input-enum fail-closed validation before any replay
+(`MERGE|SQUASH|REBASE` vs `ALLGREEN|HEADGREEN` are never
+interchangeable in either position; lowercase and mixed-case variants
+are rejected; an unsupported method is refused before any commit is
+created), attribute-independence (form v3 stable under versioned
 `.gitattributes` diff drivers, `core.attributesFile`, and
-`.git/info/attributes`; porcelain driver instrument confirmed live),
+`.git/info/attributes`; porcelain `git diff` confirmed to invoke the driver — the
+attribute instrument is live where plumbing output is unchanged),
 configuration-independence (identical fingerprints under every injected
 configuration, repository-local configuration, and a non-ASCII filename
 commit; unpinned `core.abbrev`/`core.quotePath` sensitivity
@@ -1403,22 +1487,35 @@ parent. RE-02 POSIX harness 11/11 PASS (Section 10.6 block unchanged).
 PowerShell matrix **unverified** — outstanding until executed on
 Windows with `pwsh`.
 
-Harness source (`re01-harness v1.3.3`):
+Harness source (`re01-harness v1.3.4`):
 
 ```sh
 #!/bin/sh
-# SENTINEL AI Phase 1.3.3 RE-01 evidence harness re01-harness v1.3.3:
+# SENTINEL AI Phase 1.3.4 RE-01 evidence harness re01-harness v1.3.4:
 # agreement recheck, mechanism paths, all 18 acceptance cases, exact
 # (PR number, full 40-hex head SHA) queue-member tuples, approved PR/SHA
-# inventory comparison, one integrated queue acceptance function, real
-# multi-PR merge-group integration experiment, strategy-aware required-
-# check proof (groupingStrategy vs mergingStrategy), attribute-
+# inventory comparison, replay-correct queue construction (two-parent
+# MERGE commits, single-parent SQUASH, base-aware REBASE cherry-pick
+# replay) with actual git reference comparison, verified MERGE/SQUASH/
+# REBASE object topology, explicit per-member queue-member commit
+# identity (never the original PR head, never a GitHub-generated SHA),
+# a required-check evaluator that establishes the expected inventory
+# first and then evaluates BOTH Check Runs and Commit Statuses with
+# pagination, duplicate, App/integration-identity, wrong-SHA, and
+# latest-record handling, groupingStrategy (ALLGREEN|HEADGREEN) proof
+# evaluated on the per-member replay commits (ALLGREEN) or the aggregate
+# merge-group head (HEADGREEN), fail-closed mergeMethod/groupingStrategy
+# enum validation before any replay, and an attribute-/configuration-
 # independent canonical SHA-256 fingerprint form v3 (raw tree-delta
-# serializer), first-parent topology verification, candidate ref/tree
-# binding. Parts A-D,H are synthetic decision tests; case 13 and Parts
-# E-G are actual git experiments in disposable mktemp repositories.
-# Implements runbook Sections 4.6.1, 4.6.4, 4.6.6, 4.6.7, 5.1. POSIX sh;
-# requires git >= 2.38 (merge-tree --write-tree) and mktemp.
+# serializer, two-phase manifest/hash-map build — no AWK system()).
+# Parts A-D,I,J are synthetic decision/evaluator tests; case 13 and
+# Parts E-H are actual git experiments in disposable mktemp repositories.
+# Live GitHub required-check configuration was NOT retrievable in the
+# authoring environment (branch-protection API: HTTP 403 integration
+# restriction; rulesets: empty) and every membership/check scenario is a
+# harness simulation, not live queue evidence. Implements runbook
+# Sections 4.6.1, 4.6.4, 4.6.6, 4.6.7, 5.1. POSIX sh; requires git >= 2.38
+# (merge-tree --write-tree) and mktemp.
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  PASS: $1"; }
 bad(){ FAIL=$((FAIL+1)); echo "  FAIL: $1"; }
@@ -1439,9 +1536,9 @@ trap 'exit 143' TERM
 if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
 elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
 else SHELL_REC="posix-sh"; fi
-echo "harness=re01-harness v1.3.3 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "scope=Parts A-D,H synthetic decision tests; case 13 and Parts E-G actual git experiments"
-# ---- canonical form v3 serializer (raw tree-delta, attribute-independent) --
+echo "harness=re01-harness v1.3.4 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "scope=Parts A-D,I,J synthetic decision tests; case 13 and Parts E-H actual git experiments (RE-01)"
+# ---- canonical form v3 serializer (two-phase: parse, then hash; no system()) -
 # Written to $WORK at setup; used by canon_fp. The serializer parses
 # `git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id`
 # output as binary-safe NUL-delimited records and emits a deterministic
@@ -1450,24 +1547,38 @@ echo "scope=Parts A-D,H synthetic decision tests; case 13 and Parts E-G actual g
 # contents (so the proof does not rely only on SHA-1 object ids).
 # Symlinks (120000) hash their target bytes; gitlinks (160000) record
 # the object id only; any other mode/status fails closed (BLOCKED).
+# Security architecture (Phase 1.3.4): no AWK program in this harness
+# invokes system(), no command string is ever re-parsed, and no
+# repository/TMPDIR path is ever interpolated into a shell command
+# string. Phase 1 (collect) validates the raw record stream and emits
+# the list of blob object ids requiring hashes. The shell driver then
+# hashes each validated 40-hex object id via `git -C "$repo" cat-file`
+# with ordinary quoted argument boundaries into a per-run mktemp blob
+# file, hashing that file with sha256_file (documented tool chain with
+# exactly-64-hex validation), writing an `<oid> <digest|BLOCKED>` map.
+# Phase 2 (emit) re-parses and validates the raw stream, looks digests
+# up in the map, and writes the serialization. Map/serialization bytes
+# are identical to the Phase 1.3.4 single-phase form (verified on the
+# fixture corpus). The 40-hex validation of every object id before it
+# is used as an argument is enforced in BOTH phases and in the shell.
 cat > "$WORK/canon3.awk" <<'CANON3AWK'
-# canonical raw tree-delta serializer (form v3)
-# usage: awk -v repo=R -v out=O -v tmpblob=B -v wrapper=W -f canon3.awk RAW
-BEGIN{ RS="\0"; FS=" "; rec=0 }
-function blobhash(oid, mode,   cmd, rc, line, svrs){
-  if (mode=="160000") return "-"          # gitlink / submodule: object id only
-  if (oid=="" || oid ~ /^0+$/) return "-" # absent side
-  if (mode!="100644" && mode!="100755" && mode!="120000") return "BLOCKED"
-  cmd = "git -C \"" repo "\" cat-file blob " oid " > \"" tmpblob "\" 2>/dev/null"
-  rc = system(cmd)
-  if (rc!=0) return "BLOCKED"
-  cmd = "\"" wrapper "\" \"" tmpblob "\" 2>/dev/null"
-  svrs = RS; RS = "\n"                    # pipe getline uses RS; force line mode
-  cmd | getline line
-  RS = svrs
-  close(cmd)
-  if (length(line) != 64 || line !~ /^[0-9a-f]+$/) return "BLOCKED"
-  return line
+# canonical raw tree-delta serializer (form v3, two-phase)
+# collect mode: awk -v mode=collect -v out=MANIFEST canon3.awk RAW
+# emit mode:    awk -v mode=emit -v out=SER -v map=HASHMAP canon3.awk RAW
+BEGIN{ RS="\0"; FS=" "; rec=0; if (mode=="emit") load_map() }
+function is40hex(s){ return (length(s)==40 && s ~ /^[0-9a-f]+$/) }
+function load_map(   line, m){
+  RS="\n"                    # map is LF-separated; raw input uses RS="\0"
+  while ((getline line < map) > 0) {
+    if (split(line, m, " ") == 2 && is40hex(m[1]) && (m[2]=="BLOCKED" || (length(m[2])==64 && m[2] ~ /^[0-9a-f]+$/))) hm[m[1]] = m[2]
+  }
+  close(map)
+  RS="\0"                    # restore NUL record separator for raw input
+}
+function need(oid, mode){
+  if (mode=="160000") return 0           # gitlink / submodule: object id only
+  if (oid=="" || oid ~ /^0+$/) return 0  # absent side
+  return 1
 }
 {
   if ($0 ~ /^:/) {
@@ -1478,40 +1589,30 @@ function blobhash(oid, mode,   cmd, rc, line, svrs){
     if (status!="A" && status!="D" && status!="M" && status!="T"){ print "BLOCKED:unsupported-status:" status > out; exit 3 }
     if (oldmode!="000000" && oldmode!="100644" && oldmode!="100755" && oldmode!="120000" && oldmode!="160000"){ print "BLOCKED:unsupported-mode:" oldmode > out; exit 3 }
     if (newmode!="000000" && newmode!="100644" && newmode!="100755" && newmode!="120000" && newmode!="160000"){ print "BLOCKED:unsupported-mode:" newmode > out; exit 3 }
-    ho=blobhash(oldoid, oldmode); hn=blobhash(newoid, newmode)
-    if (ho=="BLOCKED" || hn=="BLOCKED"){ print "BLOCKED:blob-hash" > out; exit 4 }
-    printf "status %s\n", status > out
-    printf "oldmode %s\nnewmode %s\n", oldmode, newmode > out
-    printf "oldoid %s\nnewoid %s\n", oldoid, newoid > out
-    printf "oldblob %s\nnewblob %s\n", ho, hn > out
-    printf "pathlen %d\n", length(path) > out
-    printf "%s\n", path > out
+    if (oldmode!="000000" && !is40hex(oldoid)){ print "BLOCKED:malformed-object-id:" oldoid > out; exit 3 }
+    if (newmode!="000000" && !is40hex(newoid)){ print "BLOCKED:malformed-object-id:" newoid > out; exit 3 }
+    if (mode=="collect") {
+      if (need(oldoid, oldmode)) print oldoid > out
+      if (need(newoid, newmode)) print newoid > out
+      next
+    }
+    if (mode=="emit") {
+      if (need(oldoid, oldmode)) { ho = hm[oldoid]; if (ho==""){ print "BLOCKED:blob-hash-map-miss:" oldoid > out; exit 4 } } else ho = "-"
+      if (need(newoid, newmode)) { hn = hm[newoid]; if (hn==""){ print "BLOCKED:blob-hash-map-miss:" newoid > out; exit 4 } } else hn = "-"
+      if (ho=="BLOCKED" || hn=="BLOCKED"){ print "BLOCKED:blob-hash" > out; exit 4 }
+      printf "status %s\n", status > out
+      printf "oldmode %s\nnewmode %s\n", oldmode, newmode > out
+      printf "oldoid %s\nnewoid %s\n", oldoid, newoid > out
+      printf "oldblob %s\nnewblob %s\n", ho, hn > out
+      printf "pathlen %d\n", length(path) > out
+      printf "%s\n", path > out
+    }
   } else {
     print "BLOCKED:malformed-raw" > out; exit 3
   }
 }
-END{ if (rec==0){ printf "records 0\n" > out } }
+END{ if (rec==0 && mode=="emit"){ printf "records 0\n" > out } }
 CANON3AWK
-cat > "$WORK/wrap.sh" <<'WRAPEOF'
-#!/bin/sh
-# blob SHA-256 wrapper for canonical form v3: exactly-64-hex or BLOCKED
-if command -v sha256sum >/dev/null 2>&1; then
-  _o=$(sha256sum "$1") || { echo BLOCKED; exit 1; }
-  _h=$(printf '%s\n' "$_o" | awk '{print $1}')
-elif command -v shasum >/dev/null 2>&1; then
-  _o=$(shasum -a 256 "$1") || { echo BLOCKED; exit 1; }
-  _h=$(printf '%s\n' "$_o" | awk '{print $1}')
-elif command -v openssl >/dev/null 2>&1; then
-  _o=$(openssl dgst -sha256 "$1") || { echo BLOCKED; exit 1; }
-  _h=$(printf '%s\n' "$_o" | sed -n 's/.*= *//p')
-else
-  echo BLOCKED; exit 1
-fi
-case $_h in *[!0-9a-f]*|"") echo BLOCKED; exit 1 ;; esac
-[ ${#_h} -eq 64 ] || { echo BLOCKED; exit 1; }
-printf '%s\n' "$_h"
-WRAPEOF
-chmod +x "$WORK/wrap.sh" || { echo "SETUP FAIL: chmod wrapper"; exit 2; }
 # ---- decision functions ----------------------------------------------------
 agree(){ # merged merged_at rest gql -> M | BLOCKED:<reason>
   [ "$1" = "true" ] || { echo "BLOCKED:not-merged"; return; }
@@ -1563,6 +1664,210 @@ actual_linear_chain(){ # repo base head -> YES | NO
   done
   echo YES
 }
+# ---- input enum validation (fail closed, before any replay) ------------------
+# groupingStrategy (ruleset `merge_queue` parameter `grouping_strategy`:
+#   ALLGREEN | HEADGREEN — MergeQueueParameters.groupingStrategy) and
+# mergingStrategy (MergeQueue.configuration.mergingStrategy: ALLGREEN |
+#   HEADGREEN — a separate field; it never supplies groupingStrategy and
+#   neither supplies mergeMethod) and mergeMethod (MERGE | SQUASH | REBASE).
+# A value from one vocabulary supplied in another's position (e.g. MERGE
+# as a strategy, or ALLGREEN as a method) is an explicit, testable
+# ERROR_INVALID_INPUT — never a generic fallback path. Lowercase/mixed-
+# case variants are rejected; no silent normalization.
+queue_validate_inputs(){ # grouping merging method -> OK | ERROR_INVALID_INPUT:<reason>
+  case "$1" in MERGE|SQUASH|REBASE) echo "ERROR_INVALID_INPUT:merge-method-as-grouping-strategy:$1"; return 0 ;; esac
+  case "$1" in ALLGREEN|HEADGREEN) : ;; ALLGREEN.*) echo "ERROR_INVALID_INPUT:unknown-grouping-strategy:$1"; return 0 ;; *) echo "ERROR_INVALID_INPUT:unknown-grouping-strategy:$1"; return 0 ;; esac
+  case "$2" in MERGE|SQUASH|REBASE) echo "ERROR_INVALID_INPUT:merge-method-as-merging-strategy:$2"; return 0 ;; esac
+  case "$2" in ALLGREEN|HEADGREEN) : ;; *) echo "ERROR_INVALID_INPUT:unknown-merging-strategy:$2"; return 0 ;; esac
+  case "$3" in ALLGREEN|HEADGREEN) echo "ERROR_INVALID_INPUT:strategy-as-merge-method:$3"; return 0 ;; esac
+  case "$3" in MERGE|SQUASH|REBASE) : ;; *) echo "ERROR_INVALID_INPUT:unknown-merge-method:$3"; return 0 ;; esac
+  echo OK
+}
+# merge-tree return-code classification (documented semantics):
+#   0 = clean merge (exactly one tree id on stdout, validated)
+#   1 = conflicted merge (output is diagnostics, never a tree)
+#   any other nonzero = execution/infrastructure error (never a conflict)
+merge_tree_checked(){ # repo base head -> tree40 | CONFLICT | ERROR_INFRASTRUCTURE:<reason>
+  _rc_out=$(git -C "$1" merge-tree --write-tree "$2" "$3" 2>/dev/null); _mt_rc=$?
+  if [ "$_mt_rc" -eq 0 ]; then
+    # exactly one 40-hex token: any extra output (incl. embedded newlines) fails the hex check
+    case $_rc_out in *[!0-9a-f]*|"") echo "ERROR_INFRASTRUCTURE:malformed-tree-id"; return 0 ;; esac
+    [ ${#_rc_out} -eq 40 ] || { echo "ERROR_INFRASTRUCTURE:malformed-tree-id"; return 0; }
+    _mt_t=$(git -C "$1" cat-file -t "$_rc_out" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:tree-object-unreadable"; return 0; }
+    [ "$_mt_t" = "tree" ] || { echo "ERROR_INFRASTRUCTURE:not-a-tree-object:$_mt_t"; return 0; }
+    printf '%s\n' "$_rc_out"; return 0
+  elif [ "$_mt_rc" -eq 1 ]; then
+    echo "CONFLICT"; return 0
+  else
+    echo "ERROR_INFRASTRUCTURE:merge-tree-rc:$_mt_rc"; return 0
+  fi
+}
+# ---- identity separation (original head | member queue commit | aggregate) ---
+# An identical value appearing in any two of the three positions means the
+# caller is conflating distinct identities; that is an explicit rejection.
+identity_separation_check(){ # original member aggregate -> OK | ERROR_INVALID_INPUT:identity-ambiguity
+  case $1 in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:malformed-input"; return 0 ;; esac
+  case $2 in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:malformed-input"; return 0 ;; esac
+  case $3 in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:malformed-input"; return 0 ;; esac
+  [ "$1" != "$2" ] && [ "$1" != "$3" ] && [ "$2" != "$3" ] || { echo "ERROR_INVALID_INPUT:identity-ambiguity"; return 0; }
+  echo OK
+}
+# ---- queue replay engine (actual git, disposable repositories only) ---------
+# Replays the exact ordered (PR, head[, base]) sequence into synthetic
+# queue-member commits and an aggregate merge-group head.
+#   MERGE:  per member, tree from merge-tree --write-tree (rc-classified);
+#           member commit = TWO parents: [aggregate, PR head]; parents verified.
+#   SQUASH: tree from the same machinery; member commit = ONE parent:
+#           [aggregate] ONLY; the PR head is never attached as a parent.
+#   REBASE: authoritative per-entry PR base REQUIRED (bases metadata);
+#           replays base..head with cherry-pick in a detached temp worktree;
+#           merge commits in the PR range => BLOCKED:merge-commit-unsupported;
+#           linear single-parent chain rooted at the aggregate => verified.
+# Every accepted member emits a traceable record (one line, TAB-separated):
+#   member <i> TAB <pr> TAB <head40> TAB <base40|-> TAB <member-commit40>
+#         TAB <tree40> TAB <method>
+# followed by exactly one aggregate record:
+#   aggregate TAB <agg-commit40> TAB <tree40> TAB <method> TAB members=<n>
+# The aggregate head is NOT a GitHub-generated SHA; all identities here are
+# harness-synthetic and are labelled as such in evidence output. Failures are
+# returned as a single line: BLOCKED:... | ERROR_INFRASTRUCTURE:... | CONFLICT:...
+# and NO synthetic commit is published beyond the caller's disposable repo.
+queue_replay(){ # repo base method pairs_file records_file
+  _r=$1; _base=$2; _meth=$3; _pairs=$4; _rec=$5
+  case $_meth in MERGE|SQUASH|REBASE) : ;; *) echo "ERROR_INVALID_INPUT:unknown-merge-method:$_meth"; return 0 ;; esac
+  case $_base in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:malformed-base-commit"; return 0 ;; esac
+  [ ${#_base} -eq 40 ] || { echo "ERROR_INVALID_INPUT:malformed-base-commit"; return 0; }
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "ERROR_INFRASTRUCTURE:command-failure"; return 0; }
+  git -C "$_r" cat-file -e "${_base}^{commit}" 2>/dev/null || { echo "ERROR_INFRASTRUCTURE:base-object-missing"; return 0; }
+  [ -f "$_pairs" ] || { echo "ERROR_INVALID_INPUT:missing-pairs-file"; return 0; }
+  : > "$_rec"
+  _n=$(wc -l < "$_pairs"); _n=$((_n+0))
+  [ "$_n" -ge 1 ] || { echo "ERROR_INVALID_INPUT:empty-member-list"; return 0; }
+  # pre-scan validation (before any commit is created)
+  _i=0; _seenpr=" "; _seenpos=" "
+  while IFS=' ' read -r _pr _head _basec || [ -n "$_pr$_head$_basec" ]; do
+    [ -n "$_pr$_head$_basec" ] || continue
+    _i=$((_i+1))
+    case $_pr in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:malformed-member-pr:$_pr"; return 0 ;; esac
+    case $_head in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:malformed-member-head:$_head"; return 0 ;; esac
+    [ ${#_head} -eq 40 ] || { echo "ERROR_INVALID_INPUT:malformed-member-head:$_head"; return 0; }
+    if [ -n "$_basec" ]; then
+      case $_basec in
+        -) : ;;
+        *[!0-9a-f]*) echo "ERROR_INVALID_INPUT:malformed-member-base:$_basec"; return 0 ;;
+        *) [ ${#_basec} -eq 40 ] || { echo "ERROR_INVALID_INPUT:malformed-member-base:$_basec"; return 0; } ;;
+      esac
+    fi
+    case $_seenpr in *" $_pr "*) echo "ERROR_INVALID_INPUT:duplicate-member-pr:$_pr"; return 0 ;; esac
+    _seenpr="$_seenpr$_pr "
+    if [ "$_meth" = "REBASE" ] || { [ "$_meth" = "SQUASH" ] && [ -n "$_basec" ] && [ "$_basec" != "-" ]; }; then
+      case $_basec in ""|-) echo "BLOCKED:missing-base-commit:pr=$_pr"; return 0 ;; esac
+      git -C "$_r" merge-base --is-ancestor "$_basec" "$_head" 2>/dev/null || { echo "BLOCKED:base-not-ancestor:pr=$_pr"; return 0; }
+      if git -C "$_r" rev-list --merges "${_basec}..${_head}" 2>/dev/null | grep -q .; then
+        echo "BLOCKED:merge-commit-unsupported:pr=$_pr"; return 0
+      fi
+    fi
+  done < "$_pairs"
+  _agg=$_base; _i=0
+  while IFS=' ' read -r _pr _head _basec || [ -n "$_pr$_head$_basec" ]; do
+    [ -n "$_pr$_head$_basec" ] || continue
+    _i=$((_i+1)); _basec=${_basec:-'-'}
+    git -C "$_r" cat-file -e "${_head}^{commit}" 2>/dev/null || { echo "ERROR_INFRASTRUCTURE:member-object-missing:pr=$_pr"; return 0; }
+    if git -C "$_r" merge-base --is-ancestor "$_head" "$_agg" 2>/dev/null; then
+      echo "BLOCKED:member-already-contained:pr=$_pr:$_head"; return 0
+    fi
+    case $_meth in
+      MERGE)
+        _mt=$(merge_tree_checked "$_r" "$_agg" "$_head")
+        case $_mt in
+          CONFLICT) echo "CONFLICT:pr=$_pr:head=$_head"; return 0 ;;
+          ERROR_*)  echo "$_mt"; return 0 ;;
+        esac
+        _mc=$(git -C "$_r" commit-tree "$_mt" -p "$_agg" -p "$_head" -m "sentinel-harness-synthetic MERGE member pr=$_pr head=$_head" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:commit-tree-failed:pr=$_pr"; return 0; }
+        _pp=$(git -C "$_r" rev-list --parents -n1 "$_mc" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:parent-read-failed:pr=$_pr"; return 0; }
+        [ "$_pp" = "$_mc $_agg $_head" ] || { echo "ERROR_INFRASTRUCTURE:parent-topology-mismatch:pr=$_pr"; return 0; }
+        _ct=$(git -C "$_r" rev-parse "${_mc}^{tree}" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:tree-read-failed:pr=$_pr"; return 0; }
+        printf 'member\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_i" "$_pr" "$_head" "$_basec" "$_mc" "$_ct" "$_meth" >> "$_rec"
+        _agg=$_mc ;;
+      SQUASH)
+        if [ -n "$_basec" ] && [ "$_basec" != "-" ]; then
+          # base-aware squash: apply ONLY the member's own delta (base..head)
+          # onto the aggregate as one single-parent commit (stacked PRs).
+          _wt=$(mktemp -d "$WORK/squash-wt.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
+          if ! git -C "$_r" worktree add --detach "$_wt" "$_agg" >/dev/null 2>&1; then
+            rm -rf -- "$_wt" 2>/dev/null; echo "ERROR_INFRASTRUCTURE:worktree-add-failed:pr=$_pr"; return 0
+          fi
+          _cmts=$(git -C "$_r" rev-list --reverse "${_basec}..${_head}" 2>/dev/null)
+          if [ -z "$_cmts" ]; then
+            git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null
+            echo "BLOCKED:no-commits-to-replay:pr=$_pr"; return 0
+          fi
+          _rc=0
+          for _c in $_cmts; do
+            if ! git -C "$_wt" cherry-pick "$_c" >/dev/null 2>&1; then _rc=1; break; fi
+          done
+          if [ "$_rc" -ne 0 ]; then
+            git -C "$_wt" cherry-pick --abort >/dev/null 2>&1
+            git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null
+            echo "CONFLICT:pr=$_pr:head=$_head:commit=$_c"; return 0
+          fi
+          _sqtree=$(git -C "$_wt" write-tree 2>/dev/null) || { git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null; echo "ERROR_INFRASTRUCTURE:write-tree-failed:pr=$_pr"; return 0; }
+          git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null
+          _mc=$(git -C "$_r" commit-tree "$_sqtree" -p "$_agg" -m "sentinel-harness-synthetic SQUASH member pr=$_pr head=$_head" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:commit-tree-failed:pr=$_pr"; return 0; }
+        else
+          # no authoritative base supplied: merge the member head against the
+          # aggregate (ancestry-defined delta) and flatten to one commit.
+          _mt=$(merge_tree_checked "$_r" "$_agg" "$_head")
+          case $_mt in
+            CONFLICT) echo "CONFLICT:pr=$_pr:head=$_head"; return 0 ;;
+            ERROR_*)  echo "$_mt"; return 0 ;;
+          esac
+          _mc=$(git -C "$_r" commit-tree "$_mt" -p "$_agg" -m "sentinel-harness-synthetic SQUASH member pr=$_pr head=$_head" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:commit-tree-failed:pr=$_pr"; return 0; }
+        fi
+        _pp=$(git -C "$_r" rev-list --parents -n1 "$_mc" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:parent-read-failed:pr=$_pr"; return 0; }
+        [ "$_pp" = "$_mc $_agg" ] || { echo "ERROR_INFRASTRUCTURE:parent-topology-mismatch:pr=$_pr"; return 0; }
+        _ct=$(git -C "$_r" rev-parse "${_mc}^{tree}" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:tree-read-failed:pr=$_pr"; return 0; }
+        printf 'member\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_i" "$_pr" "$_head" "$_basec" "$_mc" "$_ct" "$_meth" >> "$_rec"
+        _agg=$_mc ;;
+      REBASE)
+        _wt=$(mktemp -d "$WORK/replay-wt.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
+        if ! git -C "$_r" worktree add --detach "$_wt" "$_agg" >/dev/null 2>&1; then
+          rm -rf -- "$_wt" 2>/dev/null; echo "ERROR_INFRASTRUCTURE:worktree-add-failed:pr=$_pr"; return 0
+        fi
+        _cmts=$(git -C "$_r" rev-list --reverse "${_basec}..${_head}" 2>/dev/null)
+        if [ -z "$_cmts" ]; then
+          git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null
+          echo "BLOCKED:no-commits-to-replay:pr=$_pr"; return 0
+        fi
+        _rc=0
+        for _c in $_cmts; do
+          if ! git -C "$_wt" cherry-pick "$_c" >/dev/null 2>&1; then _rc=1; break; fi
+        done
+        if [ "$_rc" -ne 0 ]; then
+          git -C "$_wt" cherry-pick --abort >/dev/null 2>&1
+          git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null
+          echo "CONFLICT:pr=$_pr:head=$_head:commit=$_c"; return 0
+        fi
+        _mc=$(git -C "$_wt" rev-parse HEAD 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:replay-head-unreadable:pr=$_pr"; return 0; }
+        git -C "$_r" worktree remove --force "$_wt" >/dev/null 2>&1; rm -rf -- "$_wt" 2>/dev/null
+        _pp=$(git -C "$_r" rev-list --first-parent --reverse "${_agg}..${_mc}" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:chain-read-failed:pr=$_pr"; return 0; }
+        _rcnt=$(printf '%s\n' $_cmts | wc -w); _tlen=$(printf '%s\n' $_pp | wc -w)
+        [ "$_rcnt" = "$_tlen" ] || { echo "ERROR_INFRASTRUCTURE:chain-length-mismatch:pr=$_pr"; return 0; }
+        if git -C "$_r" rev-list --merges "${_agg}..${_mc}" 2>/dev/null | grep -q .; then
+          echo "ERROR_INFRASTRUCTURE:merge-introduced-by-replay:pr=$_pr"; return 0
+        fi
+        _rootp=$(git -C "$_r" rev-parse "$(printf '%s\n' $_pp | sed -n 1p)^1" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:chain-root-unreadable:pr=$_pr"; return 0; }
+        [ "$_rootp" = "$_agg" ] || { echo "ERROR_INFRASTRUCTURE:chain-root-mismatch:pr=$_pr"; return 0; }
+        _ct=$(git -C "$_r" rev-parse "${_mc}^{tree}" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:tree-read-failed:pr=$_pr"; return 0; }
+        printf 'member\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_i" "$_pr" "$_head" "$_basec" "$_mc" "$_ct" "$_meth" >> "$_rec"
+        _agg=$_mc ;;
+    esac
+  done < "$_pairs"
+  _at=$(git -C "$_r" rev-parse "${_agg}^{tree}" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:aggregate-tree-unreadable"; return 0; }
+  printf 'aggregate\t%s\t%s\t%s\tmembers=%s\n' "$_agg" "$_at" "$_meth" "$_i" >> "$_rec"
+  cat "$_rec"
+  return 0
+}
 # ---- SHA-256 tools: documented fallback (POSIX) ----------------------------
 # Supported POSIX tools, tried in order: sha256sum (GNU coreutils),
 # shasum -a 256 (Perl), openssl dgst -sha256 (hex digest parsed after '=',
@@ -1588,41 +1893,74 @@ sha256_file(){ # file -> exactly-64-hex digest; nonzero rc if no/failed tool
   [ "${#_h}" -eq 64 ] || return 1
   printf '%s\n' "$_h"
 }
-# ---- canonical fingerprint form v3 (attribute-independent, fail-closed) ----
+# ---- canonical fingerprint form v3 (attribute-independent, fail-closed, injection-hardened) ----
 # Complete canonical representation: LC_ALL=C; GIT_CONFIG_GLOBAL and
 # GIT_CONFIG_SYSTEM isolated; `git diff-tree -r --raw -z --no-abbrev
 # --no-renames --no-commit-id <sha>^1 <sha>` (first parent for merges)
 # written to a uniquely created temp file; git exit code checked before
 # any hashing; the raw NUL-delimited records are parsed binary-safe by
-# the embedded serializer (canon3.awk) into a deterministic length-
-# prefixed serialization of old/new modes, status, exact path bytes,
-# object identities, and SHA-256 hashes of old/new blob contents
-# (gitlinks record the object id only; symlinks hash target bytes);
-# the serialization is hashed with a documented SHA-256 tool and the
-# digest validated as exactly 64 lowercase hex. The raw plumbing output
-# is not affected by .git/info/attributes, versioned .gitattributes,
-# core.attributesFile, global/system attributes, or diff-driver/textconv
-# configuration (proven by Part E attribute tests); patch-based
-# fingerprints (raw_fp_checked) remain only as sensitivity controls.
+# the embedded two-phase serializer (canon3.awk — collect phase emits
+# only validated 40-hex object ids to a manifest, the shell hashes each
+# via `git -C "$repo" cat-file blob <oid>` with quoted argument
+# boundaries, the emit phase re-parses and writes the serialization).
+# No AWK system(), no eval, no re-parsed command strings, and no
+# repository/TMPDIR path is ever interpolated into any command string —
+# hostile path characters are inert data. The serialization is a
+# deterministic length-prefixed record stream of old/new modes, status,
+# exact path bytes, object identities, and SHA-256 hashes of old/new
+# blob contents (gitlinks record the object id only; symlinks hash
+# target bytes), hashed with a documented SHA-256 tool and validated as
+# exactly 64 lowercase hex. Patch-based fingerprints (raw_fp_checked)
+# remain only as sensitivity controls.
 canon_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
   _s=$1; _gr=${2:-.}
+  case $_s in *[!0-9a-f]*|"") echo "BLOCKED:malformed-commit-id"; return 0 ;; esac
+  [ ${#_s} -eq 40 ] || { echo "BLOCKED:malformed-commit-id"; return 0; }
   git -C "$_gr" cat-file -e "${_s}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-commit"; return 0; }
   git -C "$_gr" rev-parse --verify -q "${_s}^1" >/dev/null 2>&1 || { echo "BLOCKED:root-commit"; return 0; }
   _raw=$(mktemp "$WORK/raw.XXXXXX") || { echo "BLOCKED:mktemp-failed"; return 0; }
   _ser=$(mktemp "$WORK/ser.XXXXXX") || { rm -f "$_raw"; echo "BLOCKED:mktemp-failed"; return 0; }
-  _blob=$(mktemp "$WORK/blob.XXXXXX") || { rm -f "$_raw" "$_ser"; echo "BLOCKED:mktemp-failed"; return 0; }
+  _mf=$(mktemp "$WORK/mfst.XXXXXX") || { rm -f "$_raw" "$_ser"; echo "BLOCKED:mktemp-failed"; return 0; }
+  _hm=$(mktemp "$WORK/hashmap.XXXXXX") || { rm -f "$_raw" "$_ser" "$_mf"; echo "BLOCKED:mktemp-failed"; return 0; }
   LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
     git -C "$_gr" diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id "${_s}^1" "$_s" > "$_raw" 2>/dev/null
   _rc=$?
-  if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_blob"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
+  if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_mf" "$_hm"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
   LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-    awk -v repo="$_gr" -v out="$_ser" -v tmpblob="$_blob" -v wrapper="$WORK/wrap.sh" -f "$WORK/canon3.awk" "$_raw"
+    awk -v mode=collect -v out="$_mf" -f "$WORK/canon3.awk" "$_raw"
   _arc=$?
-  if [ "$_arc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_blob"; echo "BLOCKED:serializer-failed:$_arc"; return 0; fi
-  _h=$(sha256_file "$_ser") || { rm -f "$_raw" "$_ser" "$_blob"; echo "BLOCKED:invalid-or-missing-sha256"; return 0; }
-  rm -f "$_raw" "$_ser" "$_blob"
+  if [ "$_arc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_mf" "$_hm"; echo "BLOCKED:serializer-failed:$_arc"; return 0; fi
+  # shell-driven hashing: oids arrive from the validated manifest (40-hex only);
+  # every argument passed with ordinary quoted boundaries; nothing re-parsed
+  LC_ALL=C sort -u "$_mf" > "$_mf.u" || { rm -f "$_raw" "$_ser" "$_mf" "$_mf.u" "$_hm"; echo "BLOCKED:sort-failed"; return 0; }
+  : > "$_hm"
+  while IFS= read -r _oid || [ -n "$_oid" ]; do
+    case $_oid in
+      *[!0-9a-f]*|"") rm -f "$_raw" "$_ser" "$_mf" "$_mf.u" "$_hm"; echo "BLOCKED:malformed-manifest-object-id"; return 0 ;;
+    esac
+    [ ${#_oid} -eq 40 ] || { rm -f "$_raw" "$_ser" "$_mf" "$_mf.u" "$_hm"; echo "BLOCKED:malformed-manifest-object-id"; return 0; }
+    _bt=$(mktemp "$WORK/blob.XXXXXX") || { rm -f "$_raw" "$_ser" "$_mf" "$_mf.u" "$_hm"; echo "BLOCKED:mktemp-failed"; return 0; }
+    LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+      git -C "$_gr" cat-file blob "$_oid" > "$_bt" 2>/dev/null
+    _brc=$?
+    if [ "$_brc" -ne 0 ]; then
+      printf '%s BLOCKED\n' "$_oid" >> "$_hm"
+    else
+      _bh=$(sha256_file "$_bt")
+      if [ -n "$_bh" ]; then printf '%s %s\n' "$_oid" "$_bh" >> "$_hm"; else printf '%s BLOCKED\n' "$_oid" >> "$_hm"; fi
+    fi
+    rm -f "$_bt"
+  done < "$_mf.u"
+  rm -f "$_mf" "$_mf.u"
+  LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    awk -v mode=emit -v out="$_ser" -v map="$_hm" -f "$WORK/canon3.awk" "$_raw"
+  _arc=$?
+  if [ "$_arc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_hm"; echo "BLOCKED:serializer-failed:$_arc"; return 0; fi
+  _h=$(sha256_file "$_ser") || { rm -f "$_raw" "$_ser" "$_hm"; echo "BLOCKED:invalid-or-missing-sha256"; return 0; }
+  rm -f "$_raw" "$_ser" "$_hm"
   echo "FP:$_h"
 }
+
 raw_fp_checked(){ # repo sha [extra git args...] -> FP:<64hex> | BLOCKED:<reason>
   # unpinned/legacy comparison command, still exit-code-checked via temp file;
   # used only to demonstrate configuration/flag/attribute sensitivity, never as proof
@@ -1825,88 +2163,247 @@ inventory_check(){ # tuples inventory_file -> OK | BLOCKED:<reason>
   echo OK
 }
 # ---- integrated queue acceptance (single decision function) -----------------
-# Executes the full chain without reconstructing the member list:
-# complete snapshot -> derived ordered tuples -> approved PR/SHA inventory
-# comparison -> effective tree construction (fold of git merge-tree over
-# the exact approved member heads in tuple order) -> candidate tree
-# comparison -> final tree comparison. For the MERGE method, every member
-# head must also be an ancestor of the candidate. Any failure => BLOCKED.
-queue_accept(){ # repo base target_pr target_head snapshot inventory candidate final method
-  _r=$1; _base=$2; _tpr=$3; _th=$4; _snap=$5; _inv=$6; _cand=$7; _fin=$8; _meth=$9
-  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "BLOCKED:command-failure"; return 0; }
+# Executes the full chain without reconstructing the member list by hand:
+# complete snapshot -> derived ordered (PR, full 40-hex head) tuples ->
+# approved PR/SHA inventory comparison -> replay the EXACT approved tuple
+# sequence into synthetic queue-member commits via queue_replay (MERGE:
+# two-parent member commits; SQUASH: single-parent; REBASE: base-required
+# cherry-pick replay) -> candidate tree must equal the replay's final
+# aggregate tree -> final tree must equal the candidate tree. For the
+# MERGE method, every derived member head must additionally be an ancestor
+# of the candidate (synthetic member commits carry the head as a parent).
+# The aggregate recorded in the replay records file is the harness
+# simulation of the merge-group head — NEVER a GitHub-generated identity.
+# Optional bases_file records `<pr> <head> <base40>` or `-` for non-REBASE;
+# lines keyed by the exact (pr, head) tuple; REBASE requires every member's
+# authoritative base there. Any failure => BLOCKED/ERROR_INVALID_INPUT/
+# CONFLICT. Enum validation runs before any replay.
+queue_accept(){ # repo base target_pr target_head snapshot inventory candidate final method [bases_file] [records_file]
+  _r=$1; _base=$2; _tpr=$3; _th=$4; _snap=$5; _inv=$6; _cand=$7; _fin=$8; _meth=$9; _bases=${10:-}; _rec=${11:-}
+  case $_meth in MERGE|SQUASH|REBASE) : ;; *) echo "ERROR_INVALID_INPUT:unknown-merge-method:$_meth"; return 0 ;; esac
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "ERROR_INFRASTRUCTURE:command-failure"; return 0; }
   _dm=$(derive_membership "$_tpr" "$_th" "$_snap")
   case $_dm in PASS:*) : ;; *) echo "$_dm"; return 0 ;; esac
   _tups=$(printf '%s' "$_dm" | sed -n 's/^PASS:members=//p' | sed 's/ behind_excluded=.*//')
   _ic=$(inventory_check "$_tups" "$_inv")
   [ "$_ic" = "OK" ] || { echo "$_ic"; return 0; }
-  _n=$(printf '%s' "$_tups" | wc -w)
-  _i=0; _cur=$_base
+  # materialize the pairs file (exact tuple order)
+  _pf=$(mktemp "$WORK/pairs.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
+  : > "$_pf"
   for _t in $_tups; do
-    _i=$((_i+1)); _h=${_t#*:}
-    _nt=$(git -C "$_r" merge-tree --write-tree "$_cur" "$_h" 2>/dev/null) || { echo "BLOCKED:approved-tree-uncomputable"; return 0; }
-    if [ "$_i" -lt "$_n" ]; then
-      _cur=$(git -C "$_r" commit-tree "$_nt" -p "$_cur" -m "queue-fold-$_i" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
-    else
-      _exp=$_nt
+    _pr=${_t%%:*}; _h=${_t#*:}
+    _b='-'
+    if [ -n "$_bases" ]; then
+      [ -f "$_bases" ] || { rm -f "$_pf"; echo "ERROR_INVALID_INPUT:missing-bases-file"; return 0; }
+      _b=$(awk -v p="$_pr" -v h="$_h" '$1==p && $2==h {print $3; exit}' "$_bases")
+      [ -n "$_b" ] || _b='-'
     fi
+    printf '%s %s %s\n' "$_pr" "$_h" "$_b" >> "$_pf"
   done
-  _ct=$(git -C "$_r" rev-parse "${_cand}^{tree}" 2>/dev/null) || { echo "BLOCKED:object-unreadable:candidate"; return 0; }
-  [ "$_ct" = "$_exp" ] || { echo "BLOCKED:candidate-tree-mismatch"; return 0; }
-  _ft=$(git -C "$_r" rev-parse "${_fin}^{tree}" 2>/dev/null) || { echo "BLOCKED:object-unreadable:final"; return 0; }
-  [ "$_ft" = "$_ct" ] || { echo "BLOCKED:final-tree-mismatch"; return 0; }
+  if [ -z "$_rec" ]; then _rec=$(mktemp "$WORK/records.XXXXXX") || { rm -f "$_pf"; echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }; _cleanup_rec=1; else : > "$_rec"; _cleanup_rec=0; fi
+  _out=$(queue_replay "$_r" "$_base" "$_meth" "$_pf" "$_rec")
+  rm -f "$_pf"
+  case $_out in
+    member*|aggregate*) : ;;
+    *) [ "$_cleanup_rec" = 1 ] && rm -f "$_rec"; echo "$_out"; return 0 ;;
+  esac
+  _agg=$(awk -F'\t' '$1=="aggregate"{print $2}' "$_rec")
+  _exp=$(awk -F'\t' '$1=="aggregate"{print $3}' "$_rec")
+  _ct=$(git -C "$_r" rev-parse "${_cand}^{tree}" 2>/dev/null) || { rm -f "$_rec"; echo "ERROR_INFRASTRUCTURE:object-unreadable:candidate"; return 0; }
+  [ "$_ct" = "$_exp" ] || { rm -f "$_rec"; echo "BLOCKED:candidate-tree-mismatch"; return 0; }
+  _ft=$(git -C "$_r" rev-parse "${_fin}^{tree}" 2>/dev/null) || { rm -f "$_rec"; echo "ERROR_INFRASTRUCTURE:object-unreadable:final"; return 0; }
+  [ "$_ft" = "$_ct" ] || { rm -f "$_rec"; echo "BLOCKED:final-tree-mismatch"; return 0; }
   if [ "$_meth" = "MERGE" ]; then
     for _t in $_tups; do
       _h=${_t#*:}
-      git -C "$_r" merge-base --is-ancestor "$_h" "$_cand" 2>/dev/null || { echo "BLOCKED:member-not-contained:$_h"; return 0; }
+      git -C "$_r" merge-base --is-ancestor "$_h" "$_cand" 2>/dev/null || { rm -f "$_rec"; echo "BLOCKED:member-not-contained:$_h"; return 0; }
     done
   fi
-  echo "PASS:queue-accept:members=$_n candidate-tree-ok final-tree-ok"
+  _n=$(printf '%s' "$_tups" | wc -w)
+  [ "$_cleanup_rec" = 1 ] && rm -f "$_rec"
+  echo "PASS:queue-accept:members=$_n candidate-tree-ok final-tree-ok aggregate=$_agg"
 }
-# ---- strategy-aware required-check proof ------------------------------------
-# groupingStrategy (MergeQueueParameters.groupingStrategy, read from the
-# authoritative branch-protection/ruleset source) gates required checks:
-#   ALLGREEN: every per-PR merge commit in the group must pass required
-#             checks; HEADGREEN: only the final merge-group head must pass.
-# mergingStrategy (MergeQueueConfiguration.mergingStrategy, recorded
-# separately from the queue configuration) gates entry eligibility:
-#   ALLGREEN: entries merge only if passing; HEADGREEN: failing entries
-#             may merge when grouped with a passing entry.
-# The two are never conflated and neither supplies the other. A single
-# supplied check SHA is never proof for every strategy. Missing, unknown,
-# inconsistent, or unprovable strategy/check evidence => BLOCKED.
-# Check records file: one line per record "<sha> <conclusion>" with
-# conclusion in SUCCESS|FAILURE|PENDING|... (only SUCCESS passes).
-check_concl(){ # checks_file sha -> SUCCESS|FAILURE|MISSING
-  _c=$(awk -v s="$2" '$1==s{print $2}' "$1")
-  [ -n "$_c" ] || { echo MISSING; return 0; }
-  case " $_c " in *" FAILURE "*) echo FAILURE ;; *" SUCCESS "*) echo SUCCESS ;; *) echo MISSING ;; esac
+# ---- required-check evaluator (inventory-first, both evidence kinds) --------
+# Model (Phase 1.3.4): the EXPECTED required-check set is established first
+# (from supplied/fixture configuration, or marked as such when live GitHub
+# configuration is inaccessible — it was NOT retrievable in this authoring
+# environment: branch-protection API returned HTTP 403 "Resource not
+# accessible by integration"; rulesets endpoints returned []). Evidence is
+# NEVER used to infer the expected set. Both Check Runs and Commit Statuses
+# are modelled. Completeness of retrieval is explicit. Latest-record handling
+# is deterministic: per (kind, name, sha), the record with the greatest
+# integer timestamp wins; a tie with differing outcomes is BLOCKED_AMBIGUOUS.
+# Files are TAB-separated (context names may contain spaces, never tabs).
+#   Inventory:  policy allow-empty yes|no        (exactly one or absent)
+#               require <kind> <name> <app|*>    kind = check | status
+#   Evidence:   pagination complete|incomplete <npages>  (exactly one)
+#               check  <sha> <name> <conclusion> <appid> <ts>
+#               status <sha> <name> <state>      <appid> <ts>
+# Outcomes (machine-readable, first-token): PASS | BLOCKED_MISSING |
+#   BLOCKED_PENDING | BLOCKED_FAILURE | BLOCKED_SOURCE_MISMATCH |
+#   BLOCKED_WRONG_SHA | BLOCKED_INCOMPLETE_EVIDENCE | BLOCKED_AMBIGUOUS |
+#   ERROR_INVALID_INPUT. Every result reports the evaluated SHA and counts.
+checks_eval(){ # inventory evidence sha target
+  _inv=$1; _ev=$2; _sha=$3
+  case $_sha in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:wrong-sha-format"; return 0 ;; esac
+  [ ${#_sha} -eq 40 ] || { echo "ERROR_INVALID_INPUT:wrong-sha-format"; return 0; }
+  [ -f "$_inv" ] || { echo "ERROR_INVALID_INPUT:missing-inventory"; return 0; }
+  [ -f "$_ev" ] || { echo "ERROR_INVALID_INPUT:missing-evidence"; return 0; }
+  _allow_empty=no; _nreq=0; _seenk=""
+  while IFS='	' read -r _a _b _c _d || [ -n "$_a$_b$_c$_d" ]; do
+    [ -n "$_a$_b$_c$_d" ] || continue
+    case $_a in
+      policy)
+        [ "$_b" = "allow-empty" ] || { echo "ERROR_INVALID_INPUT:bad-policy-record"; return 0; }
+        case $_c in yes|no) _allow_empty=$_c ;; *) echo "ERROR_INVALID_INPUT:bad-policy-value"; return 0 ;; esac ;;
+      require)
+        case $_b in check|status) : ;; *) echo "ERROR_INVALID_INPUT:bad-required-kind:$_b"; return 0 ;; esac
+        case $_c in "") echo "ERROR_INVALID_INPUT:empty-required-name"; return 0 ;; esac
+        case $_d in '*') : ;; *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-required-app-id:$_d"; return 0 ;; esac
+        _key="$_b|$_c"
+        if [ -n "$_seenk" ] && printf '%s\n' "$_seenk" | grep -Fxq -- "$_key"; then
+          echo "ERROR_INVALID_INPUT:dup-required-record:$_b:$_c"; return 0
+        fi
+        _seenk="${_seenk}${_seenk:+
+}$_key"
+        _nreq=$((_nreq+1)) ;;
+      *) echo "ERROR_INVALID_INPUT:bad-inventory-record:$_a"; return 0 ;;
+    esac
+  done < "$_inv"
+  if [ "$_nreq" -eq 0 ]; then
+    if [ "$_allow_empty" = "yes" ]; then
+      printf 'PASS:%s:contexts=0(policy:allow-empty)\n' "$_sha"; return 0
+    fi
+    echo "ERROR_INVALID_INPUT:empty-required-inventory"; return 0
+  fi
+  _pg=""
+  while IFS='	' read -r _a _b _c || [ -n "$_a$_b$_c" ]; do
+    case $_a in
+      pagination)
+        [ -z "$_pg" ] || { echo "ERROR_INVALID_INPUT:dup-pagination-record"; return 0; }
+        case $_b in
+          complete)   [ -n "$_c" ] && [ "$_c" = "${_c##*[!0-9]*}" ] || { echo "ERROR_INVALID_INPUT:bad-pagination-count"; return 0; } ;;
+          incomplete) echo "BLOCKED_INCOMPLETE_EVIDENCE:retrieval-incomplete"; return 0 ;;
+          *)          echo "ERROR_INVALID_INPUT:bad-pagination-value:$_b"; return 0 ;;
+        esac
+        _pg="$_b" ;;
+      check|status) : ;; # validated in the per-context pass below
+      *) echo "ERROR_INVALID_INPUT:bad-evidence-record:$_a"; return 0 ;;
+    esac
+  done < "$_ev"
+  [ -n "$_pg" ] || { echo "ERROR_INVALID_INPUT:missing-pagination-record"; return 0; }
+  # full evidence file must parse: validate every record once
+  while IFS='	' read -r _a _b _c _d _e _f || [ -n "$_a$_b$_c$_d$_e$_f" ]; do
+    case $_a in
+      pagination) continue ;;
+      check|status) : ;;
+      *) echo "ERROR_INVALID_INPUT:bad-evidence-record:$_a"; return 0 ;;
+    esac
+    case $_b in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-sha:$_b"; return 0 ;; esac
+    [ ${#_b} -eq 40 ] || { echo "ERROR_INVALID_INPUT:bad-evidence-sha:$_b"; return 0; }
+    [ -n "$_c" ] || { echo "ERROR_INVALID_INPUT:bad-evidence-name"; return 0; }
+    case $_e in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-app-id:$_e"; return 0 ;; esac
+    case $_f in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-ts:$_f"; return 0 ;; esac
+  done < "$_ev"
+  while IFS='	' read -r _a _b _c _d || [ -n "$_a$_b$_c$_d" ]; do
+    [ "$_a" = "require" ] || continue
+    _kind=$_b; _name=$_c; _want_app=$_d
+    # latest record among those with exactly the target sha
+    _best_ts=-1; _best_out=""; _clash=0
+    while IFS='	' read -r _a _b _c _d _e _f || [ -n "$_a$_b$_c$_d$_e$_f" ]; do
+      [ "$_a" = "$_kind" ] || continue
+      [ "$_c" = "$_name" ] || continue
+      [ "$_b" = "$_sha" ] || continue
+      _out=$_d; _app=$_e; _ts=$_f
+      if [ "$_ts" -gt "$_best_ts" ] 2>/dev/null; then
+        _best_ts=$_ts; _best_out=$_out; _best_app=$_app; _clash=0
+      elif [ "$_ts" -eq "$_best_ts" ] 2>/dev/null; then
+        if [ "$_out" != "$_best_out" ] || [ "$_app" != "$_best_app" ]; then _clash=1; fi
+      fi
+    done < "$_ev"
+    if [ "$_best_ts" = "-1" ]; then
+      # no record for target sha; any record elsewhere?
+      _any_other=0
+      while IFS='	' read -r _a _b _c _d _e _f || [ -n "$_a$_b$_c$_d$_e$_f" ]; do
+        [ "$_a" = "$_kind" ] || continue
+        [ "$_c" = "$_name" ] || continue
+        _any_other=1; break
+      done < "$_ev"
+      if [ "$_any_other" -eq 1 ]; then
+        printf 'BLOCKED_WRONG_SHA:%s:%s:%s:present-for-other-sha\n' "$_sha" "$_kind" "$_name"; return 0
+      fi
+      printf 'BLOCKED_MISSING:%s:%s:%s\n' "$_sha" "$_kind" "$_name"; return 0
+    fi
+    [ "$_clash" -eq 0 ] || { printf 'BLOCKED_AMBIGUOUS:%s:%s:%s:equal-max-ts-conflict\n' "$_sha" "$_kind" "$_name"; return 0; }
+    if [ "$_want_app" != "*" ] && [ "$_best_app" != "$_want_app" ]; then
+      printf 'BLOCKED_SOURCE_MISMATCH:%s:%s:%s:app=%s:want=%s\n' "$_sha" "$_kind" "$_name" "$_best_app" "$_want_app"; return 0
+    fi
+    case $_kind in
+      check)
+        case $_best_out in
+          success|neutral|skipped) : ;;
+          queued|waiting|pending|in_progress|requested|expected) printf 'BLOCKED_PENDING:%s:%s:%s:%s\n' "$_sha" "$_kind" "$_name" "$_best_out"; return 0 ;;
+          *) printf 'BLOCKED_FAILURE:%s:%s:%s:%s\n' "$_sha" "$_kind" "$_name" "$_best_out"; return 0 ;;
+        esac ;;
+      status)
+        case $_best_out in
+          SUCCESS) : ;;
+          PENDING) printf 'BLOCKED_PENDING:%s:%s:%s:PENDING\n' "$_sha" "$_kind" "$_name"; return 0 ;;
+          *) printf 'BLOCKED_FAILURE:%s:%s:%s:%s\n' "$_sha" "$_kind" "$_name" "$_best_out"; return 0 ;;
+        esac ;;
+    esac
+  done < "$_inv"
+  printf 'PASS:%s:contexts=%s\n' "$_sha" "$_nreq"; return 0
 }
-strategy_check(){ # grouping merging members_file checks_file final_head
-  _g=$1; _m=$2; _mem=$3; _chk=$4; _fin=$5
-  case $_g in ALLGREEN|HEADGREEN) : ;; *) echo "BLOCKED:unknown-grouping-strategy:$_g"; return 0 ;; esac
-  case $_m in ALLGREEN|HEADGREEN) : ;; *) echo "BLOCKED:unknown-merging-strategy:$_m"; return 0 ;; esac
-  [ -f "$_mem" ] || { echo "BLOCKED:missing-check-evidence"; return 0; }
-  [ -f "$_chk" ] || { echo "BLOCKED:missing-check-evidence"; return 0; }
-  [ -n "$_fin" ] || { echo "BLOCKED:missing-final-head"; return 0; }
-  if [ "$_g" = "ALLGREEN" ]; then
-    for _h in $(cat "$_mem"); do
-      _c=$(check_concl "$_chk" "$_h")
-      [ "$_c" = "SUCCESS" ] || { echo "BLOCKED:grouping-allgreen-check:$_h:$_c"; return 0; }
-    done
-  else
-    _c=$(check_concl "$_chk" "$_fin")
-    [ "$_c" = "SUCCESS" ] || { echo "BLOCKED:grouping-headgreen-check:$_fin:$_c"; return 0; }
+# strategy-aware required-check proof (groupingStrategy vs mergingStrategy)
+# Evaluated SHAs: grouping==ALLGREEN => every replay member commit;
+#                 grouping==HEADGREEN => the aggregate merge-group head;
+#                 merging==ALLGREEN => every replay member commit;
+#                 merging==HEADGREEN => the aggregate merge-group head;
+# (evaluated once each; the union is reported). One supplied check is never
+# proof for every strategy; unknown strategies or unprovable evidence fail
+# closed. Live GitHub configuration is NOT retrievable here — the inventory
+# is fixture/supplied and results are labelled FIXTURE_ONLY by callers.
+strategy_check(){ # grouping merging inventory evidence members_file final_head
+  _g=$1; _m=$2; _inv=$3; _ev=$4; _mem=$5; _fin=$6
+  case "$_g" in MERGE|SQUASH|REBASE) echo "ERROR_INVALID_INPUT:merge-method-as-grouping-strategy:$_g"; return 0 ;; esac
+  case "$_g" in ALLGREEN|HEADGREEN) : ;; *) echo "ERROR_INVALID_INPUT:unknown-grouping-strategy:$_g"; return 0 ;; esac
+  case "$_m" in MERGE|SQUASH|REBASE) echo "ERROR_INVALID_INPUT:merge-method-as-merging-strategy:$_m"; return 0 ;; esac
+  case "$_m" in ALLGREEN|HEADGREEN) : ;; *) echo "ERROR_INVALID_INPUT:unknown-merging-strategy:$_m"; return 0 ;; esac
+  case $_fin in *[!0-9a-f]*|"") echo "ERROR_INVALID_INPUT:wrong-sha-format"; return 0 ;; esac
+  [ ${#_fin} -eq 40 ] || { echo "ERROR_INVALID_INPUT:wrong-sha-format"; return 0; }
+  _need_members=0; _need_final=0
+  [ "$_g" = "ALLGREEN" ] && _need_members=1
+  [ "$_g" = "HEADGREEN" ] && _need_final=1
+  [ "$_m" = "ALLGREEN" ] && _need_members=1
+  [ "$_m" = "HEADGREEN" ] && _need_final=1
+  _shas=""
+  if [ "$_need_members" -eq 1 ]; then
+    [ -f "$_mem" ] || { echo "ERROR_INVALID_INPUT:missing-member-list"; return 0; }
+    [ -s "$_mem" ] || { echo "ERROR_INVALID_INPUT:empty-member-list"; return 0; }
+    while IFS= read -r _h || [ -n "$_h" ]; do
+      [ -n "$_h" ] || continue
+      case $_h in *[!0-9a-f]*) echo "ERROR_INVALID_INPUT:malformed-member-sha:$_h"; return 0 ;; esac
+      [ ${#_h} -eq 40 ] || { echo "ERROR_INVALID_INPUT:malformed-member-sha:$_h"; return 0; }
+      _shas="$_shas $_h"
+    done < "$_mem"
   fi
-  if [ "$_m" = "ALLGREEN" ]; then
-    for _h in $(cat "$_mem"); do
-      _c=$(check_concl "$_chk" "$_h")
-      [ "$_c" = "SUCCESS" ] || { echo "BLOCKED:merging-allgreen-entry:$_h:$_c"; return 0; }
-    done
-  else
-    _c=$(check_concl "$_chk" "$_fin")
-    [ "$_c" = "SUCCESS" ] || { echo "BLOCKED:merging-headgreen-head:$_fin:$_c"; return 0; }
+  if [ "$_need_final" -eq 1 ]; then
+    case $_fin in "") echo "ERROR_INVALID_INPUT:wrong-sha-format"; return 0 ;; esac
+    _shas="$_shas $_fin"
   fi
-  echo "PASS:strategy-check:grouping=$_g merging=$_m"
+  _evaluated=""
+  _seen=" "
+  for _s in $_shas; do
+    case $_seen in *" $_s "*) continue ;; esac
+    _seen="$_seen$_s "
+    _r=$(checks_eval "$_inv" "$_ev" "$_s")
+    case $_r in PASS:*) : ;; *) printf '%s\n' "$_r"; return 0 ;; esac
+    _evaluated="$_evaluated $_s"
+  done
+  _evaluated=$(printf '%s' "$_evaluated" | tr ' ' ',' | sed 's/^,//')
+  printf 'PASS:strategy-check:grouping=%s:merging=%s:shas-evaluated=%s\n' "$_g" "$_m" "$_evaluated"
+  return 0
 }
 # ---- candidate ref/tree binding (actual git) --------------------------------
 verify_candidate_ref(){ # repo ref expected_event_sha
@@ -2464,138 +2961,498 @@ F11=$(verify_candidate_ref "$F0/wt" "refs/heads/ghq" "$CAND")
 [ "$F10" = "BLOCKED:tree-mismatch:effective-vs-stale-approved" ] && ok "F10 changed effective base: new effective tree != stale approved tree => stale T rejected" || bad "F10=$F10"
 [ "$F11" = "BLOCKED:ref-sha-mismatch" ] && ok "F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch" || bad "F11=$F11"
 cd "$WORK" 2>/dev/null || cd /
-# ---- Part G: actual git — integrated multi-PR merge-group acceptance -------
-hdr "Part G — actual git: integrated multi-PR merge-group acceptance (target PR #17 with two approved PRs ahead)"
-MG="$WORK/mg"; mkdir -p "$MG" || { echo "SETUP FAIL: mg mkdir"; exit 2; }
-git init -q -b main "$MG" || { echo "SETUP FAIL: mg init"; exit 2; }
-cd "$MG" || { echo "SETUP FAIL: mg cd"; exit 2; }
+# ---- Part G: actual git — merge-queue replay engine, topology, conflicts ---
+hdr "Part G — actual git: replay-correct queue construction (MERGE two-parent / SQUASH single-parent / REBASE base-aware cherry-pick), stacked-PR regression, conflict classification"
+# Fixture: base branch with distinct app.txt (line file), core.txt (6 lines).
+# PR branches built from it; every test runs in this disposable repository.
+GFIX="$WORK/fix2"; mkdir -p "$GFIX" || { echo "SETUP FAIL: gfix mkdir"; exit 2; }
+git init -q -b main "$GFIX" || { echo "SETUP FAIL: gfix init"; exit 2; }
+cd "$GFIX" || { echo "SETUP FAIL: gfix cd"; exit 2; }
 git config user.email h@h; git config user.name h
-printf 'app v1\n' > app.txt; printf 'core v1\n' > core.txt; git add app.txt core.txt; git commit -qm base >/dev/null || exit 2
+printf 'appL1\nappL2\nappL3\nappL4\nappL5\nappL6\nappL7\nappL8\n' > app.txt
+printf 'L1\nL2\nL3\nL4\nL5\nL6\n' > core.txt
+printf 'keep\n' > keep.txt
+git add app.txt core.txt keep.txt; git commit -qm base >/dev/null || exit 2
 G_BASE=$(git rev-parse HEAD)
-for _n in 1 2 3; do
-  git checkout -qb feat$_n "$G_BASE" || exit 2
-  printf 'feature %s\n' "$_n" > "feat$_n.txt"
-  git add "feat$_n.txt"; git commit -qm "PR feat$_n" >/dev/null || exit 2
+# PR 15 — app.txt first line change (single commit)
+git checkout -qb pr15 "$G_BASE" || exit 2
+printf 'appL1-A15\nappL2\nappL3\nappL4\nappL5\nappL6\nappL7\nappL8\n' > app.txt; printf 'feat15\n' > p15.txt
+git add app.txt p15.txt; git commit -qm "PR15 change" >/dev/null || exit 2
+P15=$(git rev-parse HEAD)
+# PR 19 — app.txt append only (same file, non-overlapping hunk)
+git checkout -qb pr19 "$G_BASE" || exit 2
+printf 'appL1\nappL2\nappL3\nappL4\nappL5\nappL6\nappL7\nappL8\napp19\n' > app.txt
+git add app.txt; git commit -qm "PR19 append" >/dev/null || exit 2
+P19=$(git rev-parse HEAD)
+# PR 16 — core.txt L3 change
+git checkout -qb pr16 "$G_BASE" || exit 2
+printf 'L1\nL2\nL3-B16\nL4\nL5\nL6\n' > core.txt; printf 'feat16\n' > p16.txt
+git add core.txt p16.txt; git commit -qm "PR16 change" >/dev/null || exit 2
+P16=$(git rev-parse HEAD)
+# PR 17 — TWO commits, second changes core.txt L6
+git checkout -qb pr17 "$G_BASE" || exit 2
+printf 'feat17a\n' > p17.txt; git add p17.txt; git commit -qm "PR17 first" >/dev/null || exit 2
+printf 'L1\nL2\nL3\nL4\nL5\nL6-C17\n' > core.txt; git add core.txt; git commit -qm "PR17 second" >/dev/null || exit 2
+P17=$(git rev-parse HEAD)
+# PR 18 — conflicts with PR16 on core.txt L3
+git checkout -qb pr18 "$G_BASE" || exit 2
+printf 'L1\nL2\nL3-CONF18\nL4\nL5\nL6\n' > core.txt; printf 'feat18\n' > p18.txt
+git add core.txt p18.txt; git commit -qm "PR18 conflicts" >/dev/null || exit 2
+P18=$(git rev-parse HEAD)
+# Stacked same-line pair: stk1 changes v-app->S1; stk2 (child of stk1) S1->S2
+git checkout -qb stk1 "$G_BASE" || exit 2
+printf 'S1\n' > app.txt; git add app.txt; git commit -qm "stk1 S1" >/dev/null || exit 2
+STK1=$(git rev-parse HEAD)
+git checkout -qb stk2 "$STK1" || exit 2
+printf 'S2\n' > app.txt; git add app.txt; git commit -qm "stk2 S2" >/dev/null || exit 2
+STK2=$(git rev-parse HEAD)
+# Stacked pair (different files, dependent): dep1 adds feature base; dep2 builds on it
+git checkout -qb dep1 "$G_BASE" || exit 2
+printf 'dep1-content\n' > dep1.txt; git add dep1.txt; git commit -qm "dep1" >/dev/null || exit 2
+DEP1=$(git rev-parse HEAD)
+git checkout -qb dep2 "$DEP1" || exit 2
+printf 'dep2-content\n' > dep2.txt; git add dep2.txt; git commit -qm "dep2" >/dev/null || exit 2
+DEP2=$(git rev-parse HEAD)
+# PR with a merge commit in its history: mb1 + mb2 merged --no-ff
+git checkout -qb mb1 "$G_BASE" || exit 2
+printf 'm1\n' > m1.txt; git add m1.txt; git commit -qm "mb1" >/dev/null || exit 2
+MB1=$(git rev-parse HEAD)
+git checkout -qb mb2 "$G_BASE" || exit 2
+printf 'm2\n' > m2.txt; git add m2.txt; git commit -qm "mb2" >/dev/null || exit 2
+git checkout -q mb1 || exit 2
+git merge -q --no-ff mb2 -m "merge mb2" || { echo "SETUP FAIL: mpr merge"; exit 2; }
+MPR=$(git rev-parse HEAD)
+git checkout -q main || exit 2
+# pair files: pr head base(- or 40hex)
+printf '15 %s -\n16 %s -\n17 %s -\n' "$P15" "$P16" "$P17" > "$WORK/g-nonoverlap.pairs"
+printf '15 %s -\n19 %s -\n' "$P15" "$P19" > "$WORK/g-samefile.pairs"
+printf '16 %s -\n18 %s -\n' "$P16" "$P18" > "$WORK/g-conflict.pairs"
+printf '15 %s %s\n16 %s %s\n' "$STK1" "$G_BASE" "$STK2" "$STK1" > "$WORK/g-stacked.pairs"
+printf '15 %s -\n16 %s -\n' "$STK1" "$STK1" > "$WORK/g-dup.pairs"
+printf '15 %s -\n16 %s -\n17 %s -\n' "$P15" "$P16" "$MPR" > "$WORK/g-mergepr.pairs"
+printf '15 %s -\n' "$DEP1" > "$WORK/g-dep1.pairs"
+printf '16 %s %s\n' "$DEP2" "$DEP1" > "$WORK/g-dep2-base.pairs"
+# ---------- scenario S1: independent, non-overlapping (MERGE / SQUASH / REBASE)
+G_01M=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-nonoverlap.pairs" "$WORK/g-01m.rec")
+G_01S=$(queue_replay "$GFIX" "$G_BASE" SQUASH "$WORK/g-01s.rec")
+printf '15 %s %s\n16 %s %s\n17 %s %s\n' "$P15" "$G_BASE" "$P16" "$G_BASE" "$P17" "$G_BASE" > "$WORK/g-nonoverlap.rpairs"
+G_01R=$(queue_replay "$GFIX" "$G_BASE" REBASE "$WORK/g-nonoverlap.rpairs" "$WORK/g-01r.rec")
+case $G_01R in member*) ok "G01 REBASE: replay of three members succeeds (P17's two commits in order)" ;; *) bad "G01 REBASE: $G_01R" ;; esac
+G_01M_AGG=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-01m.rec" 2>/dev/null)
+G_01M_TREE=$(awk -F'\t' '$1=="aggregate"{print $3}' "$WORK/g-01m.rec" 2>/dev/null)
+G_01M_M1=$(awk -F'\t' '$1=="member" && $2==1{print $6}' "$WORK/g-01m.rec" 2>/dev/null)
+G_01S_AGG=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-01s.rec" 2>/dev/null)
+G_01R_AGG=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-01r.rec" 2>/dev/null)
+case $G_01M in member*) : ;; *) bad "G01M replay failed: $G_01M" ;; esac
+[ -f "$WORK/g-01m.rec" ] && [ "$(awk '$1=="member"' "$WORK/g-01m.rec" | wc -l)" -eq 3 ] && ok "G01 MERGE: 3 members replayed in tuple order" || bad "G01 MERGE member count/records: $(cat "$WORK/g-01m.rec" 2>/dev/null)"
+G_01M_PAR=$(git -C "$GFIX" rev-list --parents -n1 "$G_01M_AGG" 2>/dev/null | wc -w)
+[ "$G_01M_PAR" = "3" ] && ok "G01 MERGE: aggregate (member 3) has two parents [member2, PR17 head]" || bad "G01 MERGE aggregate parents: $G_01M_PAR"
+for _i in 1 2 3; do
+  _mc=$(awk -F'\t' -v i="$_i" '$1=="member" && $2==i{print $6}' "$WORK/g-01m.rec")
+  _pc=$(git -C "$GFIX" rev-list --parents -n1 "$_mc" | wc -w)
+  [ "$_pc" = "3" ] || bad "G01 MERGE member $_i parent count $_pc"
 done
-P1=$(git rev-parse feat1); P2=$(git rev-parse feat2); P3=$(git rev-parse feat3)
-git checkout -q main || exit 2
-# MERGE-method candidate: one --no-ff merge commit per member, in queue order
-git checkout -qb cand "$G_BASE" || exit 2
-git merge -q --no-ff feat1 -m "merge feat1" >/dev/null || { echo "SETUP FAIL: merge 1"; exit 2; }
-git merge -q --no-ff feat2 -m "merge feat2" >/dev/null || { echo "SETUP FAIL: merge 2"; exit 2; }
-git merge -q --no-ff feat3 -m "merge feat3" >/dev/null || { echo "SETUP FAIL: merge 3"; exit 2; }
-G_CAND=$(git rev-parse HEAD)
-G_CAND_TREE=$(git rev-parse "$G_CAND^{tree}")
-G_FINAL=$(git commit-tree "$G_CAND_TREE" -p "$G_CAND" -m "simulated landing" 2>/dev/null) || { echo "SETUP FAIL: final commit"; exit 2; }
-# candidate missing feat2 (approved member silently dropped)
-git checkout -qb candm "$G_BASE" || exit 2
-git merge -q --no-ff feat1 -m "merge feat1" >/dev/null || exit 2
-git merge -q --no-ff feat3 -m "merge feat3" >/dev/null || exit 2
-G_CAND_MISSING=$(git rev-parse HEAD)
-git checkout -q main || exit 2
-# final whose tree differs from the candidate (post-candidate tampering)
-git checkout -qb tamper "$G_CAND" || exit 2
-printf 'tampered\n' >> feat1.txt; git add feat1.txt; git commit -qm "tampered final" >/dev/null || exit 2
-G_FINAL_BAD=$(git rev-parse HEAD)
-git checkout -q main || exit 2
-# merge-tree fold of the approved tuple sequence (expected approved tree)
-_t1=$(git merge-tree --write-tree "$G_BASE" "$P1") || { echo "SETUP FAIL: fold 1"; exit 2; }
-_f1=$(git commit-tree "$_t1" -p "$G_BASE" -m "fold-1") || { echo "SETUP FAIL: fold commit 1"; exit 2; }
-_t2=$(git merge-tree --write-tree "$_f1" "$P2") || { echo "SETUP FAIL: fold 2"; exit 2; }
-_f2=$(git commit-tree "$_t2" -p "$_f1" -m "fold-2") || { echo "SETUP FAIL: fold commit 2"; exit 2; }
-_t3=$(git merge-tree --write-tree "$_f2" "$P3") || { echo "SETUP FAIL: fold 3"; exit 2; }
-[ "$_t3" = "$G_CAND_TREE" ] && echo "  fold-check: merge-tree fold == real MERGE candidate tree (ort-consistent)"
-# SQUASH candidate/final: single commit carrying the fold tree
-SQ_CAND=$(git commit-tree "$_t3" -p "$G_BASE" -m "squash group" 2>/dev/null) || { echo "SETUP FAIL: squash candidate"; exit 2; }
-SQ_FIN=$(git commit-tree "$_t3" -p "$SQ_CAND" -m "final squash" 2>/dev/null) || { echo "SETUP FAIL: squash final"; exit 2; }
-# REBASE candidate/final: linear replay rooted at base
-git checkout -qb replay "$G_BASE" || exit 2
-git cherry-pick "$P1" "$P2" "$P3" >/dev/null || { echo "SETUP FAIL: cherry-pick replay"; exit 2; }
-RE_CAND=$(git rev-parse HEAD)
-RE_CAND_TREE=$(git rev-parse "$RE_CAND^{tree}")
-RE_FIN=$(git commit-tree "$RE_CAND_TREE" -p "$RE_CAND" -m "final rebase" 2>/dev/null) || { echo "SETUP FAIL: rebase final"; exit 2; }
-git checkout -q main || exit 2
-# inventories and snapshots mapping PR numbers to the real heads
-printf '15 %s\n16 %s\n17 %s\n' "$P1" "$P2" "$P3" > "$WORK/mg-inv-ok"
-printf '15 %s\n16 %s\n17 %s\n' "$P1" "$HD" "$P3" > "$WORK/mg-inv-badsha"
-printf '16 %s\n17 %s\n' "$P2" "$P3" > "$WORK/mg-inv-missing15"
-printf '%s\n' "TOTAL 3" "NEXTPAGE false" "CURSOR mg-end" "ENTRY 1 false false QUEUED 15 $P1" "ENTRY 2 false false QUEUED 16 $P2" "ENTRY 3 false false QUEUED 17 $P3" > "$WORK/mg-snap"
-printf '%s\n' "TOTAL 4" "NEXTPAGE false" "CURSOR mg-end2" "ENTRY 1 false false QUEUED 15 $P1" "ENTRY 2 false false QUEUED 16 $P2" "ENTRY 3 false false QUEUED 17 $P3" "ENTRY 4 false false QUEUED 18 $HA" > "$WORK/mg-snap-behind"
-printf '%s\n' "TOTAL 2" "NEXTPAGE false" "CURSOR mg-end3" "ENTRY 1 false false QUEUED 15 $P1" "ENTRY 2 false false QUEUED 17 $P3" > "$WORK/mg-snap-missing"
-printf '%s\n' "TOTAL 3" "NEXTPAGE true" "CURSOR mg-end4" "ENTRY 1 false false QUEUED 15 $P1" "ENTRY 2 false false QUEUED 16 $P2" "ENTRY 3 false false QUEUED 17 $P3" > "$WORK/mg-snap-incomplete"
-G1=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-ok" "$G_CAND" "$G_FINAL" MERGE)
-G2=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-ok" "$G_CAND_MISSING" "$G_FINAL" MERGE)
-G3=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-badsha" "$G_CAND" "$G_FINAL" MERGE)
-G4=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-ok" "$G_CAND" "$G_FINAL_BAD" MERGE)
-G5=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-ok" "$SQ_CAND" "$SQ_FIN" SQUASH)
-G6=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-ok" "$RE_CAND" "$RE_FIN" REBASE)
-G7=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap" "$WORK/mg-inv-ok" "$SQ_CAND" "$SQ_FIN" MERGE)
-G8=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap-incomplete" "$WORK/mg-inv-ok" "$G_CAND" "$G_FINAL" MERGE)
-G9=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap-behind" "$WORK/mg-inv-ok" "$G_CAND" "$G_FINAL" MERGE)
-G10=$(queue_accept "$MG" "$G_BASE" 17 "$P3" "$WORK/mg-snap-missing" "$WORK/mg-inv-missing15" "$G_CAND" "$G_FINAL" MERGE)
-[ "$G1" = "PASS:queue-accept:members=3 candidate-tree-ok final-tree-ok" ] && ok "G1 integrated MERGE path: snapshot->tuples {(15,P1),(16,P2),(17,P3)}->inventory->merge-tree fold->candidate tree==fold->final tree==candidate->each member head is ancestor of candidate => PASS" || bad "G1=$G1"
-[ "$G2" = "BLOCKED:candidate-tree-mismatch" ] && ok "G2 candidate silently dropped approved member 16 => BLOCKED candidate-tree-mismatch (the fold of the approved tuple sequence is the only acceptable tree)" || bad "G2=$G2"
-[ "$G3" = "BLOCKED:head-sha-mismatch:16" ] && ok "G3 inventory approved PR16 at a different real head SHA => BLOCKED head-sha-mismatch:16" || bad "G3=$G3"
-[ "$G4" = "BLOCKED:final-tree-mismatch" ] && ok "G4 final commit tree differs from the approved candidate tree (post-candidate tampering) => BLOCKED final-tree-mismatch" || bad "G4=$G4"
-[ "$G5" = "PASS:queue-accept:members=3 candidate-tree-ok final-tree-ok" ] && ok "G5 SQUASH path: single squash commit tree == fold; member heads need not be ancestors (method controls the rule) => PASS" || bad "G5=$G5"
-[ "$G6" = "PASS:queue-accept:members=3 candidate-tree-ok final-tree-ok" ] && ok "G6 REBASE path: linear replay rooted at the approved base; tree == fold; ancestry rule not applied (method-aware) => PASS" || bad "G6=$G6"
-[ "$G7" = "BLOCKED:member-not-contained:$P1" ] && ok "G7 the squash candidate re-validated as MERGE fails the member-containment rule (member heads are not ancestors) => BLOCKED member-not-contained" || bad "G7=$G7"
-[ "$G8" = "BLOCKED:pagination-incomplete" ] && ok "G8 incomplete pagination (hasNextPage=true) anywhere in the chain => BLOCKED pagination-incomplete" || bad "G8=$G8"
-[ "$G9" = "PASS:queue-accept:members=3 candidate-tree-ok final-tree-ok" ] && ok "G9 entry 18 queued BEHIND the target is never in its candidate and never in its tuple sequence => PASS" || bad "G9=$G9"
-[ "$G10" = "BLOCKED:missing-inventory-record:15" ] && ok "G10 approved member 15 missing from the inventory => BLOCKED missing-inventory-record:15" || bad "G10=$G10"
+[ "$(awk -F'\t' '$1=="member"' "$WORK/g-01m.rec" | wc -l)" -eq 3 ] && ok "G01 MERGE: every member commit has exactly two parents (aggregate + PR head)" || bad "G01 MERGE parent verification"
+G_01R_CNT=$(git -C "$GFIX" rev-list --count "$G_BASE..$G_01R_AGG")
+[ "$G_01R_CNT" = "4" ] && ok "G01 REBASE: 4 replayed commits (PR17 contributes two) in single-parent chain" || bad "G01 REBASE chain count $G_01R_CNT"
+if git -C "$GFIX" rev-list --merges "$G_BASE..$G_01R_AGG" | grep -q .; then bad "G01 REBASE: merge in replayed chain"; else ok "G01 REBASE: no merge commits in replayed chain"; fi
+# reference merge in a throwaway worktree; tree must equal harness aggregate tree
+_RWT=$(mktemp -d "$WORK/ref-wt.XXXXXX") || exit 2
+git -C "$GFIX" worktree add --detach "$_RWT" "$G_BASE" >/dev/null 2>&1 || { echo "SETUP FAIL: ref worktree"; exit 2; }
+git -C "$_RWT" merge -q --no-ff "$P15" -m ref1 >/dev/null 2>&1 || { echo "SETUP FAIL: ref merge 1"; exit 2; }
+git -C "$_RWT" merge -q --no-ff "$P16" -m ref2 >/dev/null 2>&1 || { echo "SETUP FAIL: ref merge 2"; exit 2; }
+git -C "$_RWT" merge -q --no-ff "$P17" -m ref3 >/dev/null 2>&1 || { echo "SETUP FAIL: ref merge 3"; exit 2; }
+G_01_REF_TREE=$(git -C "$_RWT" rev-parse 'HEAD^{tree}')
+git -C "$GFIX" worktree remove --force "$_RWT" >/dev/null 2>&1; rm -rf -- "$_RWT"
+[ "$G_01_REF_TREE" = "$G_01M_TREE" ] && ok "G01 MERGE: harness aggregate tree == reference real merge tree (two-parent topology)" || bad "G01 ref tree mismatch $G_01_REF_TREE vs $G_01M_TREE"
+# ---------- scenario S2: same file, non-overlapping hunks
+G_02M=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-samefile.pairs" "$WORK/g-02m.rec")
+case $G_02M in member*) ok "G02 MERGE: same-file non-overlapping changes merge cleanly" ;; *) bad "G02 MERGE: $G_02M" ;; esac
+G_02S=$(queue_replay "$GFIX" "$G_BASE" SQUASH "$WORK/g-samefile.pairs" "$WORK/g-02s.rec")
+case $G_02S in member*) ok "G02 SQUASH: same-file non-overlapping changes squash cleanly" ;; *) bad "G02 SQUASH: $G_02S" ;; esac
+# ---------- scenario S3: genuine conflict in all three methods + reference agrees
+G_03M=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-conflict.pairs" "$WORK/g-03m.rec")
+case $G_03M in CONFLICT:pr=18:head=$P18) ok "G03 MERGE: genuine conflict classified CONFLICT at member 18 (never a tree id)" ;; *) bad "G03 MERGE: $G_03M" ;; esac
+G_03S=$(queue_replay "$GFIX" "$G_BASE" SQUASH "$WORK/g-conflict.pairs" "$WORK/g-03s.rec")
+case $G_03S in CONFLICT:pr=18:head=$P18) ok "G03 SQUASH: genuine conflict classified CONFLICT" ;; *) bad "G03 SQUASH: $G_03S" ;; esac
+printf '16 %s %s\n18 %s %s\n' "$P16" "$G_BASE" "$P18" "$G_BASE" > "$WORK/g-conflict.rpairs"
+G_03R=$(queue_replay "$GFIX" "$G_BASE" REBASE "$WORK/g-conflict.rpairs" "$WORK/g-03r.rec")
+case $G_03R in CONFLICT:pr=18:head=$P18:commit=*) ok "G03 REBASE: conflicting pick classified CONFLICT (cherry-pick rc 1)" ;; *) bad "G03 REBASE: $G_03R" ;; esac
+_RWT=$(mktemp -d "$WORK/ref-wt2.XXXXXX") || exit 2
+git -C "$GFIX" worktree add --detach "$_RWT" "$G_BASE" >/dev/null 2>&1 || exit 2
+git -C "$_RWT" merge -q --no-ff "$P16" -m r1 >/dev/null 2>&1 || { echo "SETUP FAIL: ref c16"; exit 2; }
+git -C "$_RWT" merge --no-ff "$P18" -m r2 >/dev/null 2>&1; _rc=$?
+git -C "$GFIX" worktree remove --force "$_RWT" >/dev/null 2>&1; rm -rf -- "$_RWT"
+[ "$_rc" -ne 0 ] && ok "G03 reference: real git merge of conflicting branch fails (rc $_rc) — harness classification agrees" || bad "G03 reference merge unexpectedly clean"
+# ---------- scenario S4: stacked/dependent PR (P2 descends from P1) — regression
+G_04M=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-stacked.pairs" "$WORK/g-04m.rec")
+G_04_AGG=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-04m.rec" 2>/dev/null)
+case $G_04M in member*) ok "G04 MERGE: stacked PR (dep head descends from dep-1 head) replays cleanly" ;; *) bad "G04 MERGE: $G_04M" ;; esac
+G_04_P2=$(git -C "$GFIX" merge-base "$G_04_AGG~1" "$STK2" 2>/dev/null)
+[ "$G_04_P2" = "$STK1" ] && ok "G04 MERGE: after member 1, merge-base(aggregate, stk2 head) == stk1 commit (topology captured)" || bad "G04 merge-base = $G_04_P2 (want $STK1)"
+_AGG1=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-04m.rec")
+_M1=$(awk -F'\t' '$1=="member" && $2==1{print $6}' "$WORK/g-04m.rec")
+_M2=$(awk -F'\t' '$1=="member" && $2==2{print $6}' "$WORK/g-04m.rec")
+[ "$_M2" = "$_AGG1" ] && ok "G04 MERGE: aggregate head is the member-2 commit" || bad "G04 aggregate != member2"
+_M2PAR=$(git -C "$GFIX" rev-list --parents -n1 "$_M2" | cut -d' ' -f2-)
+[ "$_M2PAR" = "$_M1 $STK2" ] && ok "G04 MERGE: member-2 commit has parents [member-1, stk2 head] (two-parent topology)" || bad "G04 member-2 parents: $_M2PAR (want $_M1 $STK2)"
+# regression instrument: the OLD one-parent fold produces a conflict for this stacked case
+_F1=$(git -C "$GFIX" commit-tree "$(git -C "$GFIX" merge-tree --write-tree "$G_BASE" "$STK1")" -p "$G_BASE" -m fold1 2>/dev/null)
+_OLD=$(git -C "$GFIX" merge-tree --write-tree "$_F1" "$STK2" 2>/dev/null); _OLDRC=$?
+[ "$_OLDRC" -eq 1 ] && ok "G04 REGRESSION: the old one-parent fold reports CONFLICT (rc 1) for this stacked case — corrected topology required and applied" || bad "G04 one-parent fold rc=$_OLDRC (expected 1)"
+G_04S=$(queue_replay "$GFIX" "$G_BASE" SQUASH "$WORK/g-stacked.pairs" "$WORK/g-04s.rec")
+case $G_04S in member*) ok "G04 SQUASH: stacked case replays cleanly (tree-identical changes apply in order)" ;; *) bad "G04 SQUASH: $G_04S" ;; esac
+G_04R=$(queue_replay "$GFIX" "$G_BASE" REBASE "$WORK/g-stacked.pairs" "$WORK/g-04r.rec")
+case $G_04R in member*) ok "G04 REBASE: base-aware replay of only stk2's own commit (base=stk1) is clean" ;; *) bad "G04 REBASE: $G_04R" ;; esac
+printf '16 %s -\n' "$STK2" > "$WORK/g-stk2-nobase.pairs"
+G_04R2=$(queue_replay "$GFIX" "$G_BASE" REBASE "$WORK/g-stk2-nobase.pairs" "$WORK/g-04r2.rec")
+case $G_04R2 in BLOCKED:missing-base-commit:pr=16) ok "G04 REBASE: missing authoritative PR base => BLOCKED missing-base-commit (never guessed from aggregate)" ;; *) bad "G04 REBASE no-base: $G_04R2" ;; esac
+# ---------- scenario S5: stacked same-line sequential edits
+G_05=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-stacked.pairs" "$WORK/g-05.rec")
+case $G_05 in member*) ok "G05 replay runs cleanly" ;; *) bad "G05: $G_05" ;; esac
+G_05_AGG=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-05.rec")
+_CT5=$(git -C "$GFIX" show "$G_05_AGG:app.txt" 2>/dev/null)
+[ "$_CT5" = "S2" ] && ok "G05 stacked same-line sequential: final content is S2 (both edits applied in order, correct merge)" || bad "G05 final app.txt: $_CT5"
+# ---------- scenario S6: member head already contained in aggregate
+G_06=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-dup.pairs" "$WORK/g-06.rec")
+case $G_06 in BLOCKED:member-already-contained:pr=16:*) ok "G06: a later entry whose head is already an ancestor of the aggregate => BLOCKED member-already-contained" ;; *) bad "G06: $G_06" ;; esac
+# ---------- scenario S7: fast-forwardable aggregate (unit: aggregate is ancestor of member head)
+_FFB="$WORK/fffix"; git init -q -b main "$_FFB"; cd "$_FFB" || exit 2
+git config user.email h@h; git config user.name h
+echo base > b.txt; git add b.txt; git commit -qm base >/dev/null
+FF_BASE=$(git rev-parse HEAD)
+git checkout -qb ff1; echo one > one.txt; git add one.txt; git commit -qm ffone >/dev/null
+FF_T1=$(git rev-parse HEAD)
+_FF_AGG=$(git merge-tree --write-tree "$FF_BASE" "$FF_T1" >/dev/null; git commit-tree "$(git merge-tree --write-tree "$FF_BASE" "$FF_T1")" -p "$FF_BASE" -p "$FF_T1" -m ffmerge 2>/dev/null)
+git checkout -qb ff2 "$_FF_AGG"; echo two > two.txt; git add two.txt; git commit -qm fftwo >/dev/null
+FF_T2=$(git rev-parse HEAD)
+_FFM=$(merge_tree_checked "$_FFB" "$_FF_AGG" "$FF_T2")
+_FFT=$(git -C "$_FFB" rev-parse "${FF_T2}^{tree}")
+[ "$_FFM" = "$_FFT" ] && ok "G07 fast-forwardable: aggregate ancestor of member head -> merge yields the head's tree (no false conflict)" || bad "G07: $_FFM vs $_FFT"
+cd "$GFIX" || exit 2
+# ---------- scenario S8: non-fast-forward (diverged histories) — exercised by every fixture above; explicit diverged pair here
+G_08=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-nonoverlap.pairs" "$WORK/g-08.rec")
+case $G_08 in member*) ok "G08 non-fast-forward: diverged base/PR histories merge cleanly under MERGE (non-ff ancestry)" ;; *) bad "G08: $G_08" ;; esac
+# ---------- scenario S9: multi-commit PR counted correctly
+_G09N=$(git -C "$GFIX" rev-list --count "$G_BASE..$P17")
+[ "$_G09N" = "2" ] && ok "G09 multi-commit PR: fixture PR17 spans exactly 2 commits (replay cardinality verified in G01)" || bad "G09: $_G09N"
+# ---------- scenario S10: PR containing a merge commit
+G_10M=$(queue_replay "$GFIX" "$G_BASE" MERGE "$WORK/g-mergepr.pairs" "$WORK/g-10m.rec")
+case $G_10M in member*) ok "G10 MERGE: a member PR whose history contains a merge commit is replayed (real git handles it)" ;; *) bad "G10 MERGE: $G_10M" ;; esac
+G_10S=$(queue_replay "$GFIX" "$G_BASE" SQUASH "$WORK/g-mergepr.pairs" "$WORK/g-10s.rec")
+case $G_10S in member*) ok "G10 SQUASH: merge-containing member PR squashes to a single-parent member commit" ;; *) bad "G10 SQUASH: $G_10S" ;; esac
+printf '15 %s %s\n16 %s %s\n17 %s %s\n' "$P15" "$G_BASE" "$P16" "$G_BASE" "$MPR" "$G_BASE" > "$WORK/g-mergepr.rpairs"
+G_10R=$(queue_replay "$GFIX" "$G_BASE" REBASE "$WORK/g-mergepr.rpairs" "$WORK/g-10r.rec")
+case $G_10R in BLOCKED:merge-commit-unsupported:pr=17) ok "G10 REBASE: member PR with merge commits => explicit BLOCKED merge-commit-unsupported (never silently dropped or flattened)" ;; *) bad "G10 REBASE: $G_10R" ;; esac
+# ---------- dependency replay ordering: dep2 base is dep1 (stacked, distinct files)
+printf '16 %s %s\n' "$DEP2" "$DEP1" > "$WORK/g-dep2.pairs"
+G_11=$(queue_replay "$GFIX" "$G_BASE" SQUASH "$WORK/g-dep2.pairs" "$WORK/g-11.rec")
+case $G_11 in member*) ok "G11 stacked (distinct files): dep2 squashes cleanly onto aggregate containing dep1" ;; *) bad "G11: $G_11" ;; esac
 cd "$WORK" 2>/dev/null || cd /
-# ---- Part H: strategy-aware required-check proof ----------------------------
-hdr "Part H — strategy-aware required-check proof (groupingStrategy vs mergingStrategy; MergeQueueParameters vs MergeQueueConfiguration)"
-# members = the member merge-group commit/head SHAs for the group (checks are recorded per SHA)
-printf '%s\n%s\n%s\n' "$P1" "$P2" "$P3" > "$WORK/h-members"
-printf '%s SUCCESS\n%s FAILURE\n%s SUCCESS\n' "$P1" "$P2" "$P3" > "$WORK/h-one-failure"
-printf '%s SUCCESS\n%s SUCCESS\n%s SUCCESS\n' "$P1" "$P2" "$P3" > "$WORK/h-allgreen"
-printf '%s SUCCESS\n' "$G_CAND" > "$WORK/h-final-only"
-cat "$WORK/h-allgreen" > "$WORK/h-check-allgreen"; printf '%s SUCCESS\n' "$G_CAND" >> "$WORK/h-check-allgreen"
-cat "$WORK/h-one-failure" > "$WORK/h-check-mix"; printf '%s SUCCESS\n' "$G_CAND" >> "$WORK/h-check-mix"
-printf '%s FAILURE\n%s SUCCESS\n%s SUCCESS\n%s FAILURE\n' "$P1" "$P2" "$P3" "$G_CAND" > "$WORK/h-check-mix-final-fail"
-printf '%s SUCCESS\n' "$G_CAND" > "$WORK/h-check-final-only"
-H1=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-members" "$WORK/h-check-allgreen" "$G_CAND")
-H2=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-members" "$WORK/h-check-mix" "$G_CAND")
-H3=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-members" "$WORK/h-check-mix" "$G_CAND")
-H4=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-members" "$WORK/h-check-mix" "$G_CAND")
-H5=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-members" "$WORK/h-check-mix-final-fail" "$G_CAND")
-H6=$(strategy_check ALLGREEN HEADGREEN "$WORK/h-members" "$WORK/h-check-final-only" "$G_CAND")
-H7=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-members" "$WORK/h-check-final-only" "$G_CAND")
-H8=$(strategy_check SOMEGREEN HEADGREEN "$WORK/h-members" "$WORK/h-check-allgreen" "$G_CAND")
-H9=$(strategy_check ALLGREEN SOMEGREEN "$WORK/h-members" "$WORK/h-check-allgreen" "$G_CAND")
-H10=$(strategy_check ALLGREEN ALLGREEN "$WORK/no-such-members" "$WORK/h-check-allgreen" "$G_CAND")
-H11=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-members" "$WORK/h-check-final-only" "$G_CAND")
-H12=$(strategy_check ALLGREEN HEADGREEN "$WORK/h-members" "$WORK/h-check-mix-final-fail" "$G_CAND")
-[ "$H1" = "PASS:strategy-check:grouping=ALLGREEN merging=ALLGREEN" ] && ok "H1 ALLGREEN/ALLGREEN: every member check SUCCESS + head SUCCESS => PASS" || bad "H1=$H1"
-[ "$H2" = "BLOCKED:grouping-allgreen-check:$P2:FAILURE" ] && ok "H2 ALLGREEN grouping: member #2 check FAILURE => BLOCKED (every per-PR merge commit must pass required checks)" || bad "H2=$H2"
-[ "$H3" = "BLOCKED:merging-allgreen-entry:$P2:FAILURE" ] && ok "H3 HEADGREEN grouping passes (head SUCCESS) but ALLGREEN merging still rejects a failing member entry => BLOCKED merging-allgreen-entry (strategies recorded independently, never conflated)" || bad "H3=$H3"
-[ "$H4" = "PASS:strategy-check:grouping=HEADGREEN merging=HEADGREEN" ] && ok "H4 HEADGREEN/HEADGREEN: only the merge-group head must pass; failing member grouped with passing head => PASS" || bad "H4=$H4"
-[ "$H5" = "BLOCKED:grouping-headgreen-check:$G_CAND:FAILURE" ] && ok "H5 HEADGREEN grouping: head check FAILURE => BLOCKED grouping-headgreen-check (failing head blocks the whole group)" || bad "H5=$H5"
-[ "$H6" = "BLOCKED:grouping-allgreen-check:$P1:MISSING" ] && ok "H6 a single supplied head SHA is never proof for ALLGREEN — member check records missing => BLOCKED grouping-allgreen-check:<member>:MISSING" || bad "H6=$H6"
-[ "$H7" = "PASS:strategy-check:grouping=HEADGREEN merging=HEADGREEN" ] && ok "H7 the same final-head-only evidence IS sufficient for HEADGREEN/HEADGREEN => PASS (strategy changes what evidence is required; never mixed)" || bad "H7=$H7"
-[ "$H8" = "BLOCKED:unknown-grouping-strategy:SOMEGREEN" ] && ok "H8 unknown groupingStrategy => BLOCKED unknown-grouping-strategy (fail closed)" || bad "H8=$H8"
-[ "$H9" = "BLOCKED:unknown-merging-strategy:SOMEGREEN" ] && ok "H9 unknown mergingStrategy => BLOCKED unknown-merging-strategy (fail closed)" || bad "H9=$H9"
-[ "$H10" = "BLOCKED:missing-check-evidence" ] && ok "H10 missing members file => BLOCKED missing-check-evidence" || bad "H10=$H10"
-[ "$H11" = "BLOCKED:merging-allgreen-entry:$P1:MISSING" ] && ok "H11 HEADGREEN grouping passes on head-only evidence but ALLGREEN merging requires every member entry proven => BLOCKED merging-allgreen-entry:<P1>:MISSING" || bad "H11=$H11"
-[ "$H12" = "BLOCKED:grouping-allgreen-check:$P1:FAILURE" ] && ok "H12 ALLGREEN grouping blocks on member #1 FAILURE before any mergingStrategy consideration => BLOCKED grouping-allgreen-check" || bad "H12=$H12"
+# ---- Part H: strategy-aware required-check proof (real replay identities) ----
+hdr "Part H — strategy-aware required-check proof on harness-synthetic replay identities (FIXTURE_ONLY; never live GitHub evidence)"
+# Extract the REAL member queue-commit SHAs and the aggregate head from the
+# successful Part G MERGE replay of PR-15/16/17. These are harness-synthetic
+# identities — never GitHub-generated queue SHAs — and every result below is
+# labelled accordingly. Live required-check configuration was NOT
+# retrievable in this environment (branch-protection API HTTP 403; rulesets
+# empty), so the inventory here is an explicit fixture: FIXTURE_ONLY.
+M1C=$(awk -F'\t' '$1=="member" && $2==1{print $6}' "$WORK/g-01m.rec")
+M2C=$(awk -F'\t' '$1=="member" && $2==2{print $6}' "$WORK/g-01m.rec")
+M3C=$(awk -F'\t' '$1=="member" && $2==3{print $6}' "$WORK/g-01m.rec")
+AGG=$(awk -F'\t' '$1=="aggregate"{print $2}' "$WORK/g-01m.rec")
+printf '%s\n%s\n%s\n' "$M1C" "$M2C" "$M3C" > "$WORK/h-members"
+printf 'policy\tallow-empty\tno\n' > "$WORK/h-inv"
+printf 'require\tcheck\tci / build\t*\n' >> "$WORK/h-inv"
+printf 'require\tcheck\tdeploy-gate\t777\n' >> "$WORK/h-inv"
+_evall(){ # outfile app_member2? -> writes full all-pass evidence
+  _f=$1
+  { printf 'pagination\tcomplete\t1\n'
+    for _h in "$M1C" "$M2C" "$M3C" "$AGG"; do
+      printf 'check\t%s\tci / build\tsuccess\t100\t1000\n' "$_h"
+      printf 'check\t%s\tdeploy-gate\tsuccess\t777\t1000\n' "$_h"
+    done
+  } > "$_f"
+}
+_evall "$WORK/h-ev-all"
+H1=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/h-members" "$AGG")
+case $H1 in "PASS:strategy-check:grouping=ALLGREEN:merging=ALLGREEN:shas-evaluated=$M1C,$M2C,$M3C"*) ok "H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (evaluated: all three replay member SHAs)" ;; *) bad "H1=$H1" ;; esac
+# negative control 2: one member fails, aggregate passes
+{ cat "$WORK/h-ev-all" | grep -v "check	$M2C	ci / build" > /tmp/x$$ ; printf 'check\t%s\tci / build\tfailure\t100\t1000\n' "$M2C" >> /tmp/x$$; }
+mv /tmp/x$$ "$WORK/h-ev-m2fail"
+H2=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-ev-m2fail" "$WORK/h-members" "$AGG")
+case $H2 in "BLOCKED_FAILURE:$M2C:check:ci / build:failure") ok "H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE" ;; *) bad "H2=$H2" ;; esac
+H3=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-ev-m2fail" "$WORK/h-members" "$AGG")
+case $H3 in "BLOCKED_FAILURE:$M2C:check:ci / build:failure") ok "H3 HEADGREEN grouping holds but ALLGREEN merging still blocks on the failing member => BLOCKED_FAILURE (strategies independent)" ;; *) bad "H3=$H3" ;; esac
+H4=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-m2fail" "$WORK/h-members" "$AGG")
+case $H4 in "PASS:strategy-check:grouping=HEADGREEN:merging=HEADGREEN:shas-evaluated=$AGG") ok "H4 HEADGREEN/HEADGREEN: failing member grouped under a passing merge-group head => PASS (evaluated: aggregate only)" ;; *) bad "H4=$H4" ;; esac
+# negative control 3: every ORIGINAL PR head passes, but a required member commit record is missing
+{ printf 'pagination\tcomplete\t1\n'
+  printf 'check\t%s\tci / build\tsuccess\t100\t1000\n' "$P15"
+  printf 'check\t%s\tci / build\tsuccess\t100\t1000\n' "$P16"
+  printf 'check\t%s\tci / build\tsuccess\t100\t1000\n' "$P17"
+  for _h in "$M1C" "$M2C" "$M3C" "$AGG"; do printf 'check\t%s\tdeploy-gate\tsuccess\t777\t1000\n' "$_h"; done
+} > "$WORK/h-ev-origonly"
+H5=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-ev-origonly" "$WORK/h-members" "$AGG")
+case $H5 in "BLOCKED_WRONG_SHA:$M1C:check:ci / build:present-for-other-sha") ok "H5 original PR heads pass but required member commit $M1C has no record (same context present for other SHAs) => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the queue-member commit)" ;; *) bad "H5=$H5" ;; esac
+{ printf 'pagination\tcomplete\t1\n'
+  for _h in "$M1C" "$M2C" "$M3C" "$AGG"; do printf 'check\t%s\tdeploy-gate\tsuccess\t777\t1000\n' "$_h"; done
+} > "$WORK/h-ev-noctx"
+H5b=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-ev-noctx" "$WORK/h-members" "$AGG")
+case $H5b in "BLOCKED_MISSING:$M1C:check:ci / build") ok "H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (not WRONG_SHA; completeness never inferred)" ;; *) bad "H5b=$H5b" ;; esac
+# negative control 4: every member passes, aggregate missing/failing => HEADGREEN blocks
+# NB: in the MERGE replay the aggregate head IS the member-3 commit, so a head
+# with "no records" is exercised by recording the context for OTHER SHAs only.
+{ printf 'pagination\tcomplete\t1\n'
+  for _h in "$M1C" "$M2C"; do
+    printf 'check\t%s\tci / build\tsuccess\t100\t1000\n' "$_h"
+  done
+  for _h in "$M1C" "$M2C" "$AGG"; do printf 'check\t%s\tdeploy-gate\tsuccess\t777\t1000\n' "$_h"; done
+} > "$WORK/h-ev-headmissing"
+H6=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-headmissing" "$WORK/h-members" "$AGG")
+case $H6 in "BLOCKED_WRONG_SHA:$AGG:check:ci / build:present-for-other-sha") ok "H6 context present for other SHAs but not for the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence is never inferred from member evidence)" ;; *) bad "H6=$H6" ;; esac
+{ printf 'pagination\tcomplete\t1\n'
+  for _h in "$M1C" "$M2C" "$AGG"; do printf 'check\t%s\tdeploy-gate\tsuccess\t777\t1000\n' "$_h"; done
+} > "$WORK/h-ev-headmissing2"
+H6b=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-headmissing2" "$WORK/h-members" "$AGG")
+case $H6b in "BLOCKED_MISSING:$AGG:check:ci / build") ok "H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING" ;; *) bad "H6b=$H6b" ;; esac
+{ cat "$WORK/h-ev-all" | grep -v "check	$AGG	ci / build" > /tmp/y$$ ; printf 'check\t%s\tci / build\tfailure\t100\t1000\n' "$AGG" >> /tmp/y$$; }
+mv /tmp/y$$ "$WORK/h-ev-headfail"
+H7=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-headfail" "$WORK/h-members" "$AGG")
+case $H7 in "BLOCKED_FAILURE:$AGG:check:ci / build:failure") ok "H7 aggregate check FAILURE => HEADGREEN BLOCKED_FAILURE" ;; *) bad "H7=$H7" ;; esac
+# negative control 5: the same SHA supplied in all three identities => reject
+H8=$(identity_separation_check "$M1C" "$M1C" "$M1C")
+[ "$H8" = "ERROR_INVALID_INPUT:identity-ambiguity" ] && ok "H8 identical SHA supplied for original head/member commit/aggregate head => ERROR_INVALID_INPUT:identity-ambiguity (identities are never interchangeable)" || bad "H8=$H8"
+H9=$(identity_separation_check "$P15" "$M1C" "$AGG")
+[ "$H9" = "OK" ] && ok "H9 distinct identities (original head != member commit != aggregate) => OK" || bad "H9=$H9"
+H10=$(strategy_check SOMEGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/h-members" "$AGG")
+[ "$H10" = "ERROR_INVALID_INPUT:unknown-grouping-strategy:SOMEGREEN" ] && ok "H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)" || bad "H10=$H10"
+H11=$(strategy_check ALLGREEN MERGE "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/h-members" "$AGG")
+[ "$H11" = "ERROR_INVALID_INPUT:merge-method-as-merging-strategy:MERGE" ] && ok "H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)" || bad "H11=$H11"
+H12=$(strategy_check ALLGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/no-such-members" "$AGG")
+[ "$H12" = "ERROR_INVALID_INPUT:missing-member-list" ] && ok "H12 missing members list => ERROR_INVALID_INPUT" || bad "H12=$H12"
+_H13EXP=""
+for _h in $M1C $M2C $M3C $AGG; do
+  case ",$_H13EXP," in *",$_h,"*) : ;; *) _H13EXP="${_H13EXP:+$_H13EXP,}$_h" ;; esac
+done
+H13=$(strategy_check ALLGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/h-members" "$AGG")
+[ "$H13" = "PASS:strategy-check:grouping=ALLGREEN:merging=HEADGREEN:shas-evaluated=$_H13EXP" ] && ok "H13 mixed: ALLGREEN grouping + HEADGREEN merging evaluates every member AND the head (union, $_H13EXP), PASS lists each evaluated SHA once" || bad "H13=$H13 (want union $_H13EXP)"
+H14=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/h-members" "")
+[ "$H14" = "ERROR_INVALID_INPUT:wrong-sha-format" ] && ok "H14 malformed/empty aggregate SHA => ERROR_INVALID_INPUT:wrong-sha-format" || bad "H14=$H14"
+cd "$WORK" 2>/dev/null || cd /
+# ---- Part I: enum validation (fail closed, before any replay) ----------------
+hdr "Part I — merge-method and strategy input validation (fail closed before any replay)"
+I1=$(queue_validate_inputs MERGE HEADGREEN MERGE)
+I2=$(queue_validate_inputs SOMETHING HEADGREEN MERGE)
+I3=$(queue_validate_inputs ALLGREEN MERGE MERGE)
+I4=$(queue_validate_inputs allgreen HEADGREEN MERGE)
+I5=$(queue_validate_inputs ALLGREEN HEADGREEN ALLGREEN)
+I6=$(queue_validate_inputs ALLGREEN HEADGREEN rebase)
+I7=$(queue_validate_inputs ALLGREEN HEADGREEN "")
+I8=$(queue_validate_inputs ALLGREEN HEADGREEN MERGE)
+I9=$(queue_replay "$GFIX" "$G_BASE" GIRAFFE "$WORK/g-nonoverlap.pairs" "$WORK/i9.rec")
+I10=$(strategy_check MERGE ALLGREEN "$WORK/h-inv" "$WORK/h-ev-all" "$WORK/h-members" "$AGG")
+[ "$I1" = "ERROR_INVALID_INPUT:merge-method-as-grouping-strategy:MERGE" ] && ok "I1 MERGE supplied as groupingStrategy => ERROR_INVALID_INPUT" || bad "I1=$I1"
+[ "$I2" = "ERROR_INVALID_INPUT:unknown-grouping-strategy:SOMETHING" ] && ok "I2 unknown groupingStrategy => ERROR_INVALID_INPUT" || bad "I2=$I2"
+[ "$I3" = "ERROR_INVALID_INPUT:merge-method-as-merging-strategy:MERGE" ] && ok "I3 MERGE supplied as mergingStrategy => ERROR_INVALID_INPUT" || bad "I3=$I3"
+[ "$I4" = "ERROR_INVALID_INPUT:unknown-grouping-strategy:allgreen" ] && ok "I4 lowercase 'allgreen' rejected (no silent case normalization)" || bad "I4=$I4"
+[ "$I5" = "ERROR_INVALID_INPUT:strategy-as-merge-method:ALLGREEN" ] && ok "I5 ALLGREEN supplied as mergeMethod => ERROR_INVALID_INPUT" || bad "I5=$I5"
+[ "$I6" = "ERROR_INVALID_INPUT:unknown-merge-method:rebase" ] && ok "I6 lowercase 'rebase' rejected" || bad "I6=$I6"
+[ "$I7" = "ERROR_INVALID_INPUT:unknown-merge-method:" ] && ok "I7 empty mergeMethod rejected" || bad "I7=$I7"
+[ "$I8" = "OK" ] && ok "I8 valid ALLGREEN/HEADGREEN/MERGE => OK" || bad "I8=$I8"
+[ "$I9" = "ERROR_INVALID_INPUT:unknown-merge-method:GIRAFFE" ] && ok "I9 queue_replay refuses an unsupported method before touching the repository" || bad "I9=$I9"
+[ ! -s "$WORK/i9.rec" ] && ok "I9b no records file produced for an invalid method (no synthetic commits created)" || bad "I9b records exist"
+[ "$I10" = "ERROR_INVALID_INPUT:merge-method-as-grouping-strategy:MERGE" ] && ok "I10 strategy_check refuses MERGE as groupingStrategy" || bad "I10=$I10"
+cd "$WORK" 2>/dev/null || cd /
+# ---- Part J: required-check evaluator adversarial matrix ---------------------
+hdr "Part J — required-check evaluator matrix (inventory-first; Check Runs and Commit Statuses; app identity; pagination; duplicates; wrong SHA)"
+J="$WORK/checks"; mkdir -p "$J" || exit 2
+T1=1111111111111111111111111111111111111111; T2=2222222222222222222222222222222222222222; T3=3333333333333333333333333333333333333333
+printf 'require\tcheck\tci / build\t*\nrequire\tcheck\tdeploy-gate\t777\n' > "$J/inv-two"
+printf 'require\tcheck\tci / build\t*\n' > "$J/inv-one"
+printf 'require\tcheck\tci / build\t*\nrequire\tstatus\tci / build\t*\n' > "$J/inv-bothkinds"
+printf 'require\tcheck\tdeploy-gate\t777\n' > "$J/inv-app"
+printf 'require\tcheck\tdeploy-gate\t*\n' > "$J/inv-unrestricted"
+printf 'pagination\tcomplete\t1\n' > "$J/ev-empty"
+printf 'policy\tallow-empty\tyes\n' > "$J/inv-empty-allow"
+printf 'policy\tallow-empty\tno\n' > "$J/inv-empty-nopolicy"
+_call(){ checks_eval "$1" "$2" "$3"; }
+# J01 all contexts pass (incl. app-bound context)
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\ncheck\t%s\tdeploy-gate\tsuccess\t777\t10\n' "$T1" "$T1"; } > "$J/ev-all-pass"
+J01=$(_call "$J/inv-two" "$J/ev-all-pass" "$T1")
+[ "$J01" = "PASS:$T1:contexts=2" ] && ok "J01 all configured contexts succeed (incl. app-bound) => PASS:contexts=2" || bad "J01=$J01"
+# J02 one configured context absent
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\n' "$T1"; } > "$J/ev-missing-one"
+J02=$(_call "$J/inv-two" "$J/ev-missing-one" "$T1")
+[ "$J02" = "BLOCKED_MISSING:$T1:check:deploy-gate" ] && ok "J02 one required context absent => BLOCKED_MISSING" || bad "J02=$J02"
+# J03 PENDING blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tpending\t100\t10\n' "$T1"; } > "$J/ev-pending"
+J03=$(_call "$J/inv-one" "$J/ev-pending" "$T1")
+[ "$J03" = "BLOCKED_PENDING:$T1:check:ci / build:pending" ] && ok "J03 PENDINGBLOCK" || bad "J03=$J03"
+# J04 IN_PROGRESS blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tin_progress\t100\t10\n' "$T1"; } > "$J/ev-inprog"
+J04=$(_call "$J/inv-one" "$J/ev-inprog" "$T1")
+[ "$J04" = "BLOCKED_PENDING:$T1:check:ci / build:in_progress" ] && ok "J04 IN_PROGRESS blocked" || bad "J04=$J04"
+# J05 QUEUED blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tqueued\t100\t10\n' "$T1"; } > "$J/ev-queued"
+J05=$(_call "$J/inv-one" "$J/ev-queued" "$T1")
+[ "$J05" = "BLOCKED_PENDING:$T1:check:ci / build:queued" ] && ok "J05 QUEUED blocked" || bad "J05=$J05"
+# J06 FAILURE blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tfailure\t100\t10\n' "$T1"; } > "$J/ev-fail"
+J06=$(_call "$J/inv-one" "$J/ev-fail" "$T1")
+[ "$J06" = "BLOCKED_FAILURE:$T1:check:ci / build:failure" ] && ok "J06 FAILURE blocked" || bad "J06=$J06"
+# J07 ERROR blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\terror\t100\t10\n' "$T1"; } > "$J/ev-error"
+J07=$(_call "$J/inv-one" "$J/ev-error" "$T1")
+[ "$J07" = "BLOCKED_FAILURE:$T1:check:ci / build:error" ] && ok "J07 ERROR blocked" || bad "J07=$J07"
+# J08 TIMED_OUT blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\ttimed_out\t100\t10\n' "$T1"; } > "$J/ev-timeout"
+J08=$(_call "$J/inv-one" "$J/ev-timeout" "$T1")
+[ "$J08" = "BLOCKED_FAILURE:$T1:check:ci / build:timed_out" ] && ok "J08 TIMED_OUT blocked" || bad "J08=$J08"
+# J09 CANCELLED blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tcancelled\t100\t10\n' "$T1"; } > "$J/ev-cancelled"
+J09=$(_call "$J/inv-one" "$J/ev-cancelled" "$T1")
+[ "$J09" = "BLOCKED_FAILURE:$T1:check:ci / build:cancelled" ] && ok "J09 CANCELLED blocked" || bad "J09=$J09"
+# J10 ACTION_REQUIRED blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\taction_required\t100\t10\n' "$T1"; } > "$J/ev-actionreq"
+J10=$(_call "$J/inv-one" "$J/ev-actionreq" "$T1")
+[ "$J10" = "BLOCKED_FAILURE:$T1:check:ci / build:action_required" ] && ok "J10 ACTION_REQUIRED blocked" || bad "J10=$J10"
+# J11 STALE blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tstale\t100\t10\n' "$T1"; } > "$J/ev-stale"
+J11=$(_call "$J/inv-one" "$J/ev-stale" "$T1")
+[ "$J11" = "BLOCKED_FAILURE:$T1:check:ci / build:stale" ] && ok "J11 STALE blocked" || bad "J11=$J11"
+# J12 one context SUCCESS another PENDING blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\ncheck\t%s\tdeploy-gate\tsuccess\t777\t10\n' "$T1" "$T1" > /dev/null; printf 'check\t%s\tdeploy-gate\tsuccess\t888\t10\n' "$T1" > /dev/null; }
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tpending\t100\t20\ncheck\t%s\tdeploy-gate\tsuccess\t777\t10\n' "$T1" "$T1"; } > "$J/ev-succ-pend"
+J12=$(_call "$J/inv-two" "$J/ev-succ-pend" "$T1")
+[ "$J12" = "BLOCKED_PENDING:$T1:check:ci / build:pending" ] && ok "J12 one SUCCESS + another PENDING => BLOCKED_PENDING" || bad "J12=$J12"
+# J13 check neutral is a pass outcome
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tneutral\t100\t10\n' "$T1"; } > "$J/ev-neutral"
+J13=$(_call "$J/inv-one" "$J/ev-neutral" "$T1")
+[ "$J13" = "PASS:$T1:contexts=1" ] && ok "J13 Check Run conclusion neutral => PASS" || bad "J13=$J13"
+# J14 check skipped is a pass outcome
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tskipped\t100\t10\n' "$T1"; } > "$J/ev-skipped"
+J14=$(_call "$J/inv-one" "$J/ev-skipped" "$T1")
+[ "$J14" = "PASS:$T1:contexts=1" ] && ok "J14 Check Run conclusion skipped => PASS" || bad "J14=$J14"
+# J15 correct name but wrong GitHub App id blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tdeploy-gate\tsuccess\t888\t10\n' "$T1"; } > "$J/ev-wrongapp"
+J15=$(_call "$J/inv-app" "$J/ev-wrongapp" "$T1")
+[ "$J15" = "BLOCKED_SOURCE_MISMATCH:$T1:check:deploy-gate:app=888:want=777" ] && ok "J15 right name, wrong App id => BLOCKED_SOURCE_MISMATCH" || bad "J15=$J15"
+# J16 required App id present and matching is eligible to pass
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tdeploy-gate\tsuccess\t777\t10\n' "$T1"; } > "$J/ev-rightapp"
+J16=$(_call "$J/inv-app" "$J/ev-rightapp" "$T1")
+[ "$J16" = "PASS:$T1:contexts=1" ] && ok "J16 required App id present and matching => PASS" || bad "J16=$J16"
+# J17 evidence belongs to an earlier SHA only
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\n' "$T2"; } > "$J/ev-prevsha"
+J17=$(_call "$J/inv-one" "$J/ev-prevsha" "$T1")
+[ "$J17" = "BLOCKED_WRONG_SHA:$T1:check:ci / build:present-for-other-sha" ] && ok "J17 prior-SHA success does not satisfy the current target => BLOCKED_WRONG_SHA" || bad "J17=$J17"
+# J18 check + status with the same name both pass
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\nstatus\t%s\tci / build\tSUCCESS\t0\t10\n' "$T1" "$T1"; } > "$J/ev-both-pass"
+J18=$(_call "$J/inv-bothkinds" "$J/ev-both-pass" "$T1")
+[ "$J18" = "PASS:$T1:contexts=2" ] && ok "J18 required name supplied by BOTH a Check Run and a Commit Status, both pass => PASS" || bad "J18=$J18"
+# J19 both kinds, the status fails
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\nstatus\t%s\tci / build\tFAILURE\t0\t10\n' "$T1" "$T1"; } > "$J/ev-both-onefail"
+J19=$(_call "$J/inv-bothkinds" "$J/ev-both-onefail" "$T1")
+[ "$J19" = "BLOCKED_FAILURE:$T1:status:ci / build:FAILURE" ] && ok "J19 Check passes but the paired Commit Status FAILS => BLOCKED_FAILURE (neither hides the other)" || bad "J19=$J19"
+# J20 duplicate equal-timestamp conflicting records
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\ncheck\t%s\tci / build\tfailure\t100\t10\n' "$T1" "$T1"; } > "$J/ev-dup-clash"
+J20=$(_call "$J/inv-one" "$J/ev-dup-clash" "$T1")
+[ "$J20" = "BLOCKED_AMBIGUOUS:$T1:check:ci / build:equal-max-ts-conflict" ] && ok "J20 duplicate ambiguous records (same ts, conflicting outcomes) => BLOCKED_AMBIGUOUS" || bad "J20=$J20"
+# J21 incomplete pagination
+{ printf 'pagination\tincomplete\t2\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\n' "$T1"; } > "$J/ev-incomplete"
+J21=$(_call "$J/inv-one" "$J/ev-incomplete" "$T1")
+[ "$J21" = "BLOCKED_INCOMPLETE_EVIDENCE:retrieval-incomplete" ] && ok "J21 evidence pagination incomplete => BLOCKED_INCOMPLETE_EVIDENCE" || bad "J21=$J21"
+# J22 malformed status record (non-numeric timestamp)
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\tnotanumber\t10\n' "$T1"; } > "$J/ev-malformed"
+J22=$(_call "$J/inv-one" "$J/ev-malformed" "$T1")
+[ "$J22" = "ERROR_INVALID_INPUT:bad-evidence-app-id:notanumber" ] && ok "J22 malformed record => ERROR_INVALID_INPUT" || bad "J22=$J22"
+# J23 empty evidence (only the pagination header)
+J23=$(_call "$J/inv-one" "$J/ev-empty" "$T1")
+[ "$J23" = "BLOCKED_MISSING:$T1:check:ci / build" ] && ok "J23 empty evidence is NOT success => BLOCKED_MISSING" || bad "J23=$J23"
+# J24 empty required inventory, no allow-empty policy
+J24=$(_call "$J/inv-empty-nopolicy" "$J/ev-all-pass" "$T1")
+[ "$J24" = "ERROR_INVALID_INPUT:empty-required-inventory" ] && ok "J24 empty inventory without an explicit zero-required-check policy => ERROR_INVALID_INPUT" || bad "J24=$J24"
+# J25 empty required inventory, explicit allow-empty policy
+J25=$(_call "$J/inv-empty-allow" "$J/ev-empty" "$T1")
+[ "$J25" = "PASS:$T1:contexts=0(policy:allow-empty)" ] && ok "J25 explicit zero-required-check policy => PASS (contexts=0, policy recorded)" || bad "J25=$J25"
+# J26 success@10 then failure@20 — latest record wins
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\ncheck\t%s\tci / build\tfailure\t100\t20\n' "$T1" "$T1"; } > "$J/ev-latest-fail"
+J26=$(_call "$J/inv-one" "$J/ev-latest-fail" "$T1")
+[ "$J26" = "BLOCKED_FAILURE:$T1:check:ci / build:failure" ] && ok "J26 success@10, failure@20 => latest governs => BLOCKED_FAILURE" || bad "J26=$J26"
+# J27 failure@10 then success@20 — latest record wins
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tfailure\t100\t10\ncheck\t%s\tci / build\tsuccess\t100\t20\n' "$T1" "$T1"; } > "$J/ev-latest-pass"
+J27=$(_call "$J/inv-one" "$J/ev-latest-pass" "$T1")
+[ "$J27" = "PASS:$T1:contexts=1" ] && ok "J27 failure@10, success@20 => latest governs => PASS" || bad "J27=$J27"
+# J28 ordering inside the file never decides: pending recorded after success at a NEWER ts blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tin_progress\t100\t30\ncheck\t%s\tci / build\tsuccess\t100\t20\ncheck\t%s\tci / build\tfailure\t100\t10\n' "$T1" "$T1" "$T1"; } > "$J/ev-order"
+J28=$(_call "$J/inv-one" "$J/ev-order" "$T1")
+[ "$J28" = "BLOCKED_PENDING:$T1:check:ci / build:in_progress" ] && ok "J28 newest-ts record governs regardless of file order => BLOCKED_PENDING" || bad "J28=$J28"
+# J29 unrestricted source: any App id is acceptable for a '*' requirement
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t999\t10\n' "$T1"; } > "$J/ev-unrestricted"
+J29=$(_call "$J/inv-one" "$J/ev-unrestricted" "$T1")
+[ "$J29" = "PASS:$T1:contexts=1" ] && ok "J29 unrestricted source (*) accepts any recorded App id => PASS" || bad "J29=$J29"
+# J30 missing evidence file
+J30=$(_call "$J/inv-one" "$J/no-such-evidence" "$T1")
+[ "$J30" = "ERROR_INVALID_INPUT:missing-evidence" ] && ok "J30 missing evidence file => ERROR_INVALID_INPUT (fail closed)" || bad "J30=$J30"
+# J31 Commit Status lowercase state is not a valid success state (fail closed)
+printf 'require\tstatus\tci / build\t*\n' > "$J/inv-status-one"
+{ printf 'pagination\tcomplete\t1\n'; printf 'status\t%s\tci / build\tsuccess\t0\t10\n' "$T1"; } > "$J/ev-status-lower"
+J31=$(_call "$J/inv-status-one" "$J/ev-status-lower" "$T1")
+[ "$J31" = "BLOCKED_FAILURE:$T1:status:ci / build:success" ] && ok "J31 Commit Status state 'success' (must be SUCCESS) => BLOCKED_FAILURE (case-sensitive, fail closed)" || bad "J31=$J31"
+# J32 Check Run conclusion 'SUCCESS' uppercase is not a documented conclusion => blocks
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tSUCCESS\t100\t10\n' "$T1"; } > "$J/ev-check-upper"
+J32=$(_call "$J/inv-one" "$J/ev-check-upper" "$T1")
+[ "$J32" = "BLOCKED_FAILURE:$T1:check:ci / build:SUCCESS" ] && ok "J32 Check Run conclusion 'SUCCESS' (must be lowercase) => BLOCKED_FAILURE (unknown conclusion fails closed)" || bad "J32=$J32"
+# J33 identical duplicate records (same ts, same outcome) are NOT ambiguous
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\ncheck\t%s\tci / build\tsuccess\t100\t10\n' "$T1" "$T1"; } > "$J/ev-dup-identical"
+J33=$(_call "$J/inv-one" "$J/ev-dup-identical" "$T1")
+[ "$J33" = "PASS:$T1:contexts=1" ] && ok "J33 identical duplicate records are deterministic, not ambiguous => PASS" || bad "J33=$J33"
+# J34 two failing contexts — deterministic inventory order decides which is reported
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tdeploy-gate\tfailure\t777\t10\ncheck\t%s\tci / build\tfailure\t100\t10\n' "$T1" "$T1"; } > "$J/ev-two-fail"
+J34=$(_call "$J/inv-two" "$J/ev-two-fail" "$T1")
+[ "$J34" = "BLOCKED_FAILURE:$T1:check:ci / build:failure" ] && ok "J34 both required contexts failing => first-in-inventory-order reported deterministically (ci / build)" || bad "J34=$J34"
+# J35 app id required for a status context, status app 0 cannot verify => BLOCKED_SOURCE_MISMATCH
+printf 'require\tstatus\texternal-scan\t4242\n' > "$J/inv-status-app"
+{ printf 'pagination\tcomplete\t1\n'; printf 'status\t%s\texternal-scan\tSUCCESS\t0\t10\n' "$T1"; } > "$J/ev-status-app0"
+J35=$(_call "$J/inv-status-app" "$J/ev-status-app0" "$T1")
+[ "$J35" = "BLOCKED_SOURCE_MISMATCH:$T1:status:external-scan:app=0:want=4242" ] && ok "J35 status source App id cannot be verified (0) against a required identity => BLOCKED_SOURCE_MISMATCH" || bad "J35=$J35"
+# J36 multi-page complete
+{ printf 'pagination\tcomplete\t3\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\n' "$T1"; } > "$J/ev-complete3"
+J36=$(_call "$J/inv-one" "$J/ev-complete3" "$T1")
+[ "$J36" = "PASS:$T1:contexts=1" ] && ok "J36 fully paginated (3 pages, hasNextPage=false) => PASS" || bad "J36=$J36"
+# J37 missing pagination record
+{ printf 'check\t%s\tci / build\tsuccess\t100\t10\n' "$T1"; } > "$J/ev-no-pagination"
+J37=$(_call "$J/inv-one" "$J/ev-no-pagination" "$T1")
+[ "$J37" = "ERROR_INVALID_INPUT:missing-pagination-record" ] && ok "J37 evidence without a pagination record => ERROR_INVALID_INPUT (completeness never assumed)" || bad "J37=$J37"
+# J38 two pagination records
+{ printf 'pagination\tcomplete\t1\npagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tsuccess\t100\t10\n' "$T1"; } > "$J/ev-dup-pagination"
+J38=$(_call "$J/inv-one" "$J/ev-dup-pagination" "$T1")
+[ "$J38" = "ERROR_INVALID_INPUT:dup-pagination-record" ] && ok "J38 duplicate pagination records => ERROR_INVALID_INPUT" || bad "J38=$J38"
+# J39 failure then pending at newer ts blocks as PENDING (not stale failure)
+{ printf 'pagination\tcomplete\t1\n'; printf 'check\t%s\tci / build\tfailure\t100\t10\ncheck\t%s\tci / build\tqueued\t100\t20\n' "$T1" "$T1"; } > "$J/ev-pending-latest"
+J39=$(_call "$J/inv-one" "$J/ev-pending-latest" "$T1")
+[ "$J39" = "BLOCKED_PENDING:$T1:check:ci / build:queued" ] && ok "J39 failure@10, queued@20 => latest pending governs => BLOCKED_PENDING" || bad "J39=$J39"
+# J40 duplicate (kind,name) require records in the inventory fail closed (never silently double-counted)
+{ printf 'require\tcheck\tci / build\t*\n'; printf 'require\tcheck\tci / build\t*\n'; } > "$J/inv-dup-require"
+J40=$(_call "$J/inv-dup-require" "$J/ev-all-pass" "$T1")
+[ "$J40" = "ERROR_INVALID_INPUT:dup-required-record:check:ci / build" ] && ok "J40 duplicate required-context record in the inventory => ERROR_INVALID_INPUT:dup-required-record (fail closed; contexts never double-counted)" || bad "J40=$J40"
 cd "$WORK" 2>/dev/null || cd /
 echo "================================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
 if [ "$FAIL" -eq 0 ]; then
-  echo "ALL PHASE 1.3.3 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.3)"
+  echo "ALL PHASE 1.3.4 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.4 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
   exit 0
 else
-  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.3)"
+  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.4)"
   exit 1
 fi
 ```
 
-Raw output (exit code 0):
+Raw output — `git version 2.39.5` (exit code **0**):
 
 ```text
-harness=re01-harness v1.3.3 invocation=/tmp/re01-harness-v1.3.3.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-26T19:32:21Z
-scope=Parts A-D,H synthetic decision tests; case 13 and Parts E-G actual git experiments
+harness=re01-harness v1.3.4 invocation=/tmp/re01-harness-v1.3.4.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-26T20:13:13Z
+scope=Parts A-D,I,J synthetic decision tests; case 13 and Parts E-H actual git experiments (RE-01)
 ================================================================
 Part A — REST/GraphQL merge identity agreement recheck
 ================================================================
@@ -2736,37 +3593,379 @@ Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing
   PASS: F10 changed effective base: new effective tree != stale approved tree => stale T rejected
   PASS: F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch
 ================================================================
-Part G — actual git: integrated multi-PR merge-group acceptance (target PR #17 with two approved PRs ahead)
+Part G — actual git: replay-correct queue construction (MERGE two-parent / SQUASH single-parent / REBASE base-aware cherry-pick), stacked-PR regression, conflict classification
 ================================================================
-  fold-check: merge-tree fold == real MERGE candidate tree (ort-consistent)
-  PASS: G1 integrated MERGE path: snapshot->tuples {(15,P1),(16,P2),(17,P3)}->inventory->merge-tree fold->candidate tree==fold->final tree==candidate->each member head is ancestor of candidate => PASS
-  PASS: G2 candidate silently dropped approved member 16 => BLOCKED candidate-tree-mismatch (the fold of the approved tuple sequence is the only acceptable tree)
-  PASS: G3 inventory approved PR16 at a different real head SHA => BLOCKED head-sha-mismatch:16
-  PASS: G4 final commit tree differs from the approved candidate tree (post-candidate tampering) => BLOCKED final-tree-mismatch
-  PASS: G5 SQUASH path: single squash commit tree == fold; member heads need not be ancestors (method controls the rule) => PASS
-  PASS: G6 REBASE path: linear replay rooted at the approved base; tree == fold; ancestry rule not applied (method-aware) => PASS
-  PASS: G7 the squash candidate re-validated as MERGE fails the member-containment rule (member heads are not ancestors) => BLOCKED member-not-contained
-  PASS: G8 incomplete pagination (hasNextPage=true) anywhere in the chain => BLOCKED pagination-incomplete
-  PASS: G9 entry 18 queued BEHIND the target is never in its candidate and never in its tuple sequence => PASS
-  PASS: G10 approved member 15 missing from the inventory => BLOCKED missing-inventory-record:15
+  PASS: G01 REBASE: replay of three members succeeds (P17's two commits in order)
+  PASS: G01 MERGE: 3 members replayed in tuple order
+  PASS: G01 MERGE: aggregate (member 3) has two parents [member2, PR17 head]
+  PASS: G01 MERGE: every member commit has exactly two parents (aggregate + PR head)
+  PASS: G01 REBASE: 4 replayed commits (PR17 contributes two) in single-parent chain
+  PASS: G01 REBASE: no merge commits in replayed chain
+  PASS: G01 MERGE: harness aggregate tree == reference real merge tree (two-parent topology)
+  PASS: G02 MERGE: same-file non-overlapping changes merge cleanly
+  PASS: G02 SQUASH: same-file non-overlapping changes squash cleanly
+  PASS: G03 MERGE: genuine conflict classified CONFLICT at member 18 (never a tree id)
+  PASS: G03 SQUASH: genuine conflict classified CONFLICT
+  PASS: G03 REBASE: conflicting pick classified CONFLICT (cherry-pick rc 1)
+  PASS: G03 reference: real git merge of conflicting branch fails (rc 1) — harness classification agrees
+  PASS: G04 MERGE: stacked PR (dep head descends from dep-1 head) replays cleanly
+  PASS: G04 MERGE: after member 1, merge-base(aggregate, stk2 head) == stk1 commit (topology captured)
+  PASS: G04 MERGE: aggregate head is the member-2 commit
+  PASS: G04 MERGE: member-2 commit has parents [member-1, stk2 head] (two-parent topology)
+  PASS: G04 REGRESSION: the old one-parent fold reports CONFLICT (rc 1) for this stacked case — corrected topology required and applied
+  PASS: G04 SQUASH: stacked case replays cleanly (tree-identical changes apply in order)
+  PASS: G04 REBASE: base-aware replay of only stk2's own commit (base=stk1) is clean
+  PASS: G04 REBASE: missing authoritative PR base => BLOCKED missing-base-commit (never guessed from aggregate)
+  PASS: G05 replay runs cleanly
+  PASS: G05 stacked same-line sequential: final content is S2 (both edits applied in order, correct merge)
+  PASS: G06: a later entry whose head is already an ancestor of the aggregate => BLOCKED member-already-contained
+  PASS: G07 fast-forwardable: aggregate ancestor of member head -> merge yields the head's tree (no false conflict)
+  PASS: G08 non-fast-forward: diverged base/PR histories merge cleanly under MERGE (non-ff ancestry)
+  PASS: G09 multi-commit PR: fixture PR17 spans exactly 2 commits (replay cardinality verified in G01)
+  PASS: G10 MERGE: a member PR whose history contains a merge commit is replayed (real git handles it)
+  PASS: G10 SQUASH: merge-containing member PR squashes to a single-parent member commit
+  PASS: G10 REBASE: member PR with merge commits => explicit BLOCKED merge-commit-unsupported (never silently dropped or flattened)
+  PASS: G11 stacked (distinct files): dep2 squashes cleanly onto aggregate containing dep1
 ================================================================
-Part H — strategy-aware required-check proof (groupingStrategy vs mergingStrategy; MergeQueueParameters vs MergeQueueConfiguration)
+Part H — strategy-aware required-check proof on harness-synthetic replay identities (FIXTURE_ONLY; never live GitHub evidence)
 ================================================================
-  PASS: H1 ALLGREEN/ALLGREEN: every member check SUCCESS + head SUCCESS => PASS
-  PASS: H2 ALLGREEN grouping: member #2 check FAILURE => BLOCKED (every per-PR merge commit must pass required checks)
-  PASS: H3 HEADGREEN grouping passes (head SUCCESS) but ALLGREEN merging still rejects a failing member entry => BLOCKED merging-allgreen-entry (strategies recorded independently, never conflated)
-  PASS: H4 HEADGREEN/HEADGREEN: only the merge-group head must pass; failing member grouped with passing head => PASS
-  PASS: H5 HEADGREEN grouping: head check FAILURE => BLOCKED grouping-headgreen-check (failing head blocks the whole group)
-  PASS: H6 a single supplied head SHA is never proof for ALLGREEN — member check records missing => BLOCKED grouping-allgreen-check:<member>:MISSING
-  PASS: H7 the same final-head-only evidence IS sufficient for HEADGREEN/HEADGREEN => PASS (strategy changes what evidence is required; never mixed)
-  PASS: H8 unknown groupingStrategy => BLOCKED unknown-grouping-strategy (fail closed)
-  PASS: H9 unknown mergingStrategy => BLOCKED unknown-merging-strategy (fail closed)
-  PASS: H10 missing members file => BLOCKED missing-check-evidence
-  PASS: H11 HEADGREEN grouping passes on head-only evidence but ALLGREEN merging requires every member entry proven => BLOCKED merging-allgreen-entry:<P1>:MISSING
-  PASS: H12 ALLGREEN grouping blocks on member #1 FAILURE before any mergingStrategy consideration => BLOCKED grouping-allgreen-check
+  PASS: H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (evaluated: all three replay member SHAs)
+  PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE
+  PASS: H3 HEADGREEN grouping holds but ALLGREEN merging still blocks on the failing member => BLOCKED_FAILURE (strategies independent)
+  PASS: H4 HEADGREEN/HEADGREEN: failing member grouped under a passing merge-group head => PASS (evaluated: aggregate only)
+  PASS: H5 original PR heads pass but required member commit d0fa5e848e0e0209fc2ebb0f12902b4064a48cd5 has no record (same context present for other SHAs) => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the queue-member commit)
+  PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (not WRONG_SHA; completeness never inferred)
+  PASS: H6 context present for other SHAs but not for the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence is never inferred from member evidence)
+  PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
+  PASS: H7 aggregate check FAILURE => HEADGREEN BLOCKED_FAILURE
+  PASS: H8 identical SHA supplied for original head/member commit/aggregate head => ERROR_INVALID_INPUT:identity-ambiguity (identities are never interchangeable)
+  PASS: H9 distinct identities (original head != member commit != aggregate) => OK
+  PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
+  PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
+  PASS: H12 missing members list => ERROR_INVALID_INPUT
+  PASS: H13 mixed: ALLGREEN grouping + HEADGREEN merging evaluates every member AND the head (union, d0fa5e848e0e0209fc2ebb0f12902b4064a48cd5,840e40a54f801b4389257578cdd43868082963af,618b35fed36d8f97f149aacfab621de2b1ea8f7c), PASS lists each evaluated SHA once
+  PASS: H14 malformed/empty aggregate SHA => ERROR_INVALID_INPUT:wrong-sha-format
 ================================================================
-RESULT: 143 passed, 0 failed
-ALL PHASE 1.3.3 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.3)
+Part I — merge-method and strategy input validation (fail closed before any replay)
+================================================================
+  PASS: I1 MERGE supplied as groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I2 unknown groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I3 MERGE supplied as mergingStrategy => ERROR_INVALID_INPUT
+  PASS: I4 lowercase 'allgreen' rejected (no silent case normalization)
+  PASS: I5 ALLGREEN supplied as mergeMethod => ERROR_INVALID_INPUT
+  PASS: I6 lowercase 'rebase' rejected
+  PASS: I7 empty mergeMethod rejected
+  PASS: I8 valid ALLGREEN/HEADGREEN/MERGE => OK
+  PASS: I9 queue_replay refuses an unsupported method before touching the repository
+  PASS: I9b no records file produced for an invalid method (no synthetic commits created)
+  PASS: I10 strategy_check refuses MERGE as groupingStrategy
+================================================================
+Part J — required-check evaluator matrix (inventory-first; Check Runs and Commit Statuses; app identity; pagination; duplicates; wrong SHA)
+================================================================
+  PASS: J01 all configured contexts succeed (incl. app-bound) => PASS:contexts=2
+  PASS: J02 one required context absent => BLOCKED_MISSING
+  PASS: J03 PENDINGBLOCK
+  PASS: J04 IN_PROGRESS blocked
+  PASS: J05 QUEUED blocked
+  PASS: J06 FAILURE blocked
+  PASS: J07 ERROR blocked
+  PASS: J08 TIMED_OUT blocked
+  PASS: J09 CANCELLED blocked
+  PASS: J10 ACTION_REQUIRED blocked
+  PASS: J11 STALE blocked
+pagination	complete	1
+  PASS: J12 one SUCCESS + another PENDING => BLOCKED_PENDING
+  PASS: J13 Check Run conclusion neutral => PASS
+  PASS: J14 Check Run conclusion skipped => PASS
+  PASS: J15 right name, wrong App id => BLOCKED_SOURCE_MISMATCH
+  PASS: J16 required App id present and matching => PASS
+  PASS: J17 prior-SHA success does not satisfy the current target => BLOCKED_WRONG_SHA
+  PASS: J18 required name supplied by BOTH a Check Run and a Commit Status, both pass => PASS
+  PASS: J19 Check passes but the paired Commit Status FAILS => BLOCKED_FAILURE (neither hides the other)
+  PASS: J20 duplicate ambiguous records (same ts, conflicting outcomes) => BLOCKED_AMBIGUOUS
+  PASS: J21 evidence pagination incomplete => BLOCKED_INCOMPLETE_EVIDENCE
+  PASS: J22 malformed record => ERROR_INVALID_INPUT
+  PASS: J23 empty evidence is NOT success => BLOCKED_MISSING
+  PASS: J24 empty inventory without an explicit zero-required-check policy => ERROR_INVALID_INPUT
+  PASS: J25 explicit zero-required-check policy => PASS (contexts=0, policy recorded)
+  PASS: J26 success@10, failure@20 => latest governs => BLOCKED_FAILURE
+  PASS: J27 failure@10, success@20 => latest governs => PASS
+  PASS: J28 newest-ts record governs regardless of file order => BLOCKED_PENDING
+  PASS: J29 unrestricted source (*) accepts any recorded App id => PASS
+  PASS: J30 missing evidence file => ERROR_INVALID_INPUT (fail closed)
+  PASS: J31 Commit Status state 'success' (must be SUCCESS) => BLOCKED_FAILURE (case-sensitive, fail closed)
+  PASS: J32 Check Run conclusion 'SUCCESS' (must be lowercase) => BLOCKED_FAILURE (unknown conclusion fails closed)
+  PASS: J33 identical duplicate records are deterministic, not ambiguous => PASS
+  PASS: J34 both required contexts failing => first-in-inventory-order reported deterministically (ci / build)
+  PASS: J35 status source App id cannot be verified (0) against a required identity => BLOCKED_SOURCE_MISMATCH
+  PASS: J36 fully paginated (3 pages, hasNextPage=false) => PASS
+  PASS: J37 evidence without a pagination record => ERROR_INVALID_INPUT (completeness never assumed)
+  PASS: J38 duplicate pagination records => ERROR_INVALID_INPUT
+  PASS: J39 failure@10, queued@20 => latest pending governs => BLOCKED_PENDING
+  PASS: J40 duplicate required-context record in the inventory => ERROR_INVALID_INPUT:dup-required-record (fail closed; contexts never double-counted)
+================================================================
+RESULT: 219 passed, 0 failed
+ALL PHASE 1.3.4 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.4 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+```
+
+Raw output — `git version 2.38.5` (exit code **0**):
+
+```text
+harness=re01-harness v1.3.4 invocation=/tmp/re01-harness-v1.3.4.sh git=git version 2.38.5 shell=posix-sh utc=2026-12-26T20:13:17Z
+scope=Parts A-D,I,J synthetic decision tests; case 13 and Parts E-H actual git experiments (RE-01)
+================================================================
+Part A — REST/GraphQL merge identity agreement recheck
+================================================================
+  PASS: agreement => M (1111111111111111111111111111111111111111)
+  PASS: mismatch => BLOCKED
+  PASS: missing REST value => BLOCKED
+================================================================
+Part B — direct synchronous, asynchronous, and queue path rechecks
+================================================================
+  PASS: direct sync: response recorded as corroboration; M from PR-object agreement (response.sha+merged recorded)
+  PASS: direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge
+  PASS: queue: all six bindings present and consistent => OK
+  PASS: queue: missing merge-group evidence => BLOCKED
+  PASS: queue: required checks not on GITHUB_SHA => BLOCKED
+================================================================
+Part C — 18 acceptance cases (inputs | expected | observed | clause)
+================================================================
+EVIDENCE|1|live H' = deadbeef... != approved H|Stop; invalidate approval|observed: STOP -> approval invalidated, restart Decision 1|4.6.3 control 1 + control 7|PASS
+EVIDENCE|2|live B' != approved B|Stop; rebuild/review integration candidate|observed: STOP -> rebuild required|4.6.3 control 1 + control 4|PASS
+EVIDENCE|3|approved=merge, offered=rebase|Stop|observed: STOP -> BLOCKED|4.6.3 control 2|PASS
+EVIDENCE|4|candidate M = refs/pull/17/merge observation|Procedure must reject it as proof of M|observed: REJECTED-provenance; M established instead by merged-state read-back (1111111111111111111111111111111111111111)|4.6.1 provenance rule; 5.1 steps 1-4|PASS
+EVIDENCE|5|recomputed T' != approved T|Stop before downstream; containment if effect started|observed: INVALIDATE:fresh-record -> BLOCKED|4.6.3 control 4; 5.1 step 7|PASS
+EVIDENCE|6|merge message now carries [skip render]; approved=no skip|Stop; re-review exact message+consequence|observed: STOP -> BLOCKED pending re-review|4.6.3 control 5; 5.1 step 10|PASS
+EVIDENCE|7|M identity agrees; tree=T; parents per method|Record M; continue only via separately scoped authorization|observed: M=1111111111111111111111111111111111111111 recorded; Decision 5 gate still required|5.1 steps 1-11; 4.5; 4.6.4|PASS
+EVIDENCE|8|staging read-back = 2222222222222222222222222222222222222222 != M|Stop; no branch-name fallback; re-authorization|observed: STOP -> STOP (steps 12-13)|5.1 steps 12-13; 8.4 step 1|PASS
+EVIDENCE|9|provider source SHA = 2222222222222222222222222222222222222222 != M|Reject artifact; hold release; containment|observed: STOP -> FAIL/hold|5.1 step 14; 10.1|PASS
+EVIDENCE|10|provider exposes no source-commit field|BLOCKED; no branch-name inference|observed: BLOCKED:no-source-SHA-field|5.1 step 14|PASS
+EVIDENCE|11|auto deployment possible; no Model A/B in Template E|BLOCKED unless Model A or B proven+recorded|observed: BLOCKED:no-Model-A-B-recorded|4.6.4; Template E; 4.3|PASS
+EVIDENCE|12|M agreed=1111111111111111111111111111111111111111; main tip advanced to 2222222222222222222222222222222222222222; M ancestor of main=yes|M stays PR-specific; tip recorded separately; no reassignment|observed: M=1111111111111111111111111111111111111111; tip 2222222222222222222222222222222222222222 recorded as 'current main tip — not M'; ancestor check PASS|5.1 steps 1-5, 8, 9|PASS
+EVIDENCE|13|3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by SHA-256 canonical form v3 fingerprints (range-diff/patch-id diagnostics only)|Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator|observed: topology=YES; fingerprint-correspondence=PASS:topology-ok-1:1-ordered-trees-equal|5.1 step 7 (direct rebase rules + rebase correspondence)|PASS
+EVIDENCE|14|async result=enqueued; later PR object merged=true + agreement|enqueued is admission only; M only via merged-state read-back|observed: at enqueue: NOT-MERGE:admission-only; after merge: M:via-pr-object (status never becomes merged)|4.6.6 queue semantics; 5.1 steps 2-4|PASS
+EVIDENCE|15|preceding queue entries landed; effective base != approved B; stale T|Invalidate stale T/approval; fresh identity record before comparison|observed: INVALIDATE:fresh-record|4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field|PASS
+EVIDENCE|16|REST merge_commit_sha=1111111111111111111111111111111111111111; GraphQL mergeCommit.oid=2222222222222222222222222222222222222222|BLOCKED; never pick one; no main-tip fallback|observed: BLOCKED:identity-mismatch|5.1 step 4|PASS
+EVIDENCE|17|merged=true, merged_at set, but one identity value missing|BLOCKED; no downstream step|observed: missing REST: BLOCKED:no-rest-sha; missing GraphQL: BLOCKED:no-gql-oid|5.1 steps 1-3|PASS
+EVIDENCE|18|pre-merge test observation with value == read-back value (synthetic)|Observation never accepted as proof; M established only by merged-state read-back|observed: pre-merge observation: REJECTED-provenance; read-back: ACCEPTED => M=1111111111111111111111111111111111111111|4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4|PASS
+================================================================
+Part D — synthetic decision logic: queue bindings, exact tuple membership derivation, inventory comparison, parents
+================================================================
+  PASS: D1 queue bindings all present, checks on GITHUB_SHA => OK
+  PASS: D2 required checks not on the candidate SHA => BLOCKED
+  PASS: D3 M's parents fully accounted for by observed identities => OK
+  PASS: D4 parent not among observed queue identities => BLOCKED (no invented relationship)
+  PASS: S1 target alone at head while another PR queued behind => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}, behind excluded
+  PASS: S2 target plus entries ahead (documented grouping) => exact ordered tuples {(15,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa),(16,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb),(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S3 entries behind the target never included
+  PASS: S4 target solo, no entries ahead => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S5 target solo with entries ahead => BLOCKED
+  PASS: S6 target jump at top (position 1) => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S7 jump flag not at position 1 => BLOCKED inconsistent snapshot
+  PASS: S8 target entry absent from snapshot => BLOCKED
+  PASS: S9 duplicate queue positions => BLOCKED
+  PASS: S10 non-numeric position => BLOCKED
+  PASS: S11 missing pre-merge queue snapshot => BLOCKED
+  PASS: S12 two entries for the target PR with different heads => BLOCKED ambiguous target
+  PASS: S13 exact approved tuple sequence matches the PR/SHA inventory => OK
+  PASS: S14 derived tuple PR16 has no inventory record (out-of-scope PR) => BLOCKED
+  PASS: S15 maximumEntriesToMerge/maximumEntriesToBuild are configuration only — membership stays {(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S16 truncated listing (entries 3 < totalCount 4) => BLOCKED entry-count-mismatch
+  PASS: S17 incorrect totalCount (entries 3 > totalCount 2) => BLOCKED entry-count-mismatch
+  PASS: S18 hasNextPage=true (missing final pagination completion) => BLOCKED pagination-incomplete
+  PASS: S19 final cursor record missing => BLOCKED malformed-snapshot
+  PASS: S20 entry ahead of the target marked solo => BLOCKED (docs do not establish grouping; fail closed)
+  PASS: S21 entry ahead marked jump at position 1 => included per documented jump-to-top example
+  PASS: S22 entry ahead marked jump but not at position 1 => BLOCKED inconsistent
+  PASS: S23 documented state QUEUED => membership derivable
+  PASS: S24 documented state AWAITING_CHECKS => membership derivable
+  PASS: S25 documented state MERGEABLE => membership derivable
+  PASS: S26 documented state UNMERGEABLE => membership derivable (state recorded; readiness separate)
+  PASS: S27 documented state LOCKED => membership derivable
+  PASS: S28 unsupported entry state (BOGUS) => BLOCKED unsupported-state
+  PASS: S29 wrong-case state (queued) => BLOCKED unsupported-state (exact documented values only)
+  PASS: S30 entry line missing head field => BLOCKED malformed-entry
+  PASS: S31 NEXTPAGE value not false/true => BLOCKED malformed-snapshot
+  PASS: S32 TOTAL record missing => BLOCKED malformed-snapshot
+  PASS: S33 solo flag on an entry BEHIND the target has no effect (entry excluded anyway)
+  PASS: S34 unknown snapshot record => BLOCKED malformed-snapshot
+  PASS: S35 abbreviated head SHA in snapshot entry => BLOCKED abbreviated-head-sha
+  PASS: S36 malformed (non-hex) head SHA in snapshot entry => BLOCKED malformed-head-sha
+  PASS: S37 duplicate non-target PR number in snapshot => BLOCKED duplicate-pr
+  PASS: S38 approved PR16 with a different but valid SHA in inventory => BLOCKED head-sha-mismatch
+  PASS: S39 missing inventory file => BLOCKED missing-inventory
+  PASS: S40 duplicate inventory record for one PR => BLOCKED duplicate-inventory-record
+  PASS: S41 malformed inventory record (abbreviated SHA) => BLOCKED malformed-inventory
+  PASS: S42 abbreviated target head supplied to derivation => BLOCKED malformed-target-head
+================================================================
+Part E — actual git: canonical form v3 fingerprints, first-parent topology, configuration and attribute independence, SHA-256 tools
+================================================================
+  PASS: E1a positive: rebase_correspond verifies first-parent topology rooted at replay base, 1:1 ordered form-v3 SHA-256 fingerprints, and exact approved-tree equality
+  PASS: E1b exact final tree equality M == approved integration tree T
+  PASS: E1c diagnostic only: git range-diff pairs 3/3 (diagnostic evidence, never proof)
+  PASS: E2a diagnostic only: standard git patch-id EQUAL for whitespace-differing commits (documented weakness; never proof)
+  PASS: E2b proof: canonical form-v3 SHA-256 fingerprints DIFFER — blocks what patch-id cannot see
+  PASS: E3 duplicate canonical fingerprints (add/re-add) => BLOCKED ambiguous mapping
+  PASS: E4 reordered commits (same set, wrong order) => BLOCKED sequence mismatch
+  PASS: E5 additional commit in replayed chain => BLOCKED count mismatch 3:4 (original:replayed)
+  PASS: E6 missing commit in replayed chain => BLOCKED count mismatch 3:2 (original:replayed)
+  PASS: E7a original merge commit fingerprinted deterministically against first parent (run twice, identical; form v3)
+  PASS: E7b merge commit in replayed chain => BLOCKED
+  PASS: E8a unpinned command config-sensitive: core.abbrev changes the index line (fingerprints differ)
+  PASS: E8b canonical form-v3 fingerprint IDENTICAL under injected core.abbrev=12 (raw -z --no-abbrev, isolated global/system config)
+  PASS: E8c unpinned command config-sensitive: core.quotePath=false changes non-ASCII path rendering (fingerprints differ)
+  PASS: E8d canonical form-v3 fingerprint IDENTICAL under injected core.quotePath=false on a non-ASCII filename commit (raw -z paths are never quoted)
+  PASS: E9a failed git diff-tree detected by exit code (128) before any hashing
+  PASS: E9b empty-input SHA-256 documented as the hazard an unchecked pipe would accept (never used as proof)
+  PASS: E9c canonical procedure returns BLOCKED:missing-commit — no accepted digest of empty input
+  PASS: E10 root commit (no parent) => BLOCKED:root-commit
+  PASS: E11 missing/empty original inventory => BLOCKED
+  PASS: E12a repository-local config (core.quotePath=false etc.) changes the UNPINNED command — local config is a real attack surface
+  PASS: E12b canonical form-v3 fingerprint IDENTICAL with repository-local configs set (cmdline pins + isolated global/system config win)
+  PASS: E13a context supported via -U flag: unpinned -U1 output differs from default (context pinned by -U3)
+  PASS: E13b documented empirical finding: diff.context CONFIG has no effect on git diff-tree output (git 2.39.5) — flag pins context regardless
+  PASS: E14a submodule rendering supported via --submodule flag: unpinned --submodule=log differs from default
+  PASS: E14b documented empirical finding: diff.submodule CONFIG has no effect on git diff-tree output (git 2.39.5) — --submodule=diff pinned
+  PASS: E15a control: file ordering via diff.orderFile IS honored by git diff (test instrument valid)
+  PASS: E15b documented empirical finding: diff.orderFile CONFIG has no effect on git diff-tree output (git 2.39.5) — pinned defensively
+  PASS: E16 identical commit produces identical canonical form-v3 fingerprint under all 13 injected git configurations
+  PASS: sha256sum exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars, matches reference)
+  PASS: shasum exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars, matches reference)
+  PASS: openssl dgst -sha256 exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches reference)
+  PASS: E18a disconnected/incorrect replay base (not an ancestor of the replayed head) => BLOCKED
+  PASS: E18b replay chain not rooted at the approved base (built on the old base) => BLOCKED
+  PASS: E18c incorrect first-parent/replay structure (tip history skips a chain element; sibling commit unreachable) => BLOCKED count mismatch
+  PASS: E18d original base not an ancestor of the original head => BLOCKED
+  PASS: E19a canonical form-v3 fingerprint IDENTICAL with versioned .gitattributes diff driver, core.attributesFile, and info/attributes all active
+  PASS: E19b control instrument: the same .gitattributes diff driver config IS honoured by git diff (porcelain) — attribute config is a live force there (driver invoked); plumbing diff-tree operates on stored blobs and is unaffected
+================================================================
+Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing objects
+================================================================
+  PASS: F1 fetched candidate ref resolves to the event's exact GITHUB_SHA (FETCH_HEAD recorded and equal) => PASS
+  PASS: F2 wrong event SHA (different real commit) => BLOCKED ref-sha-mismatch
+  PASS: F3 wrong ref (does not exist) => BLOCKED
+  PASS: F4 missing object (event SHA not in repository) => BLOCKED
+  PASS: F5 git command failure (not a repository) => BLOCKED command-failure
+  PASS: F6 candidate tree == approved effective-base integration tree => PASS
+  PASS: F7 final merged tree == exact candidate tree => PASS
+  PASS: F8 final tree != candidate tree => BLOCKED
+  PASS: F9 tree comparison command failure => BLOCKED
+  PASS: F10 changed effective base: new effective tree != stale approved tree => stale T rejected
+  PASS: F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch
+================================================================
+Part G — actual git: replay-correct queue construction (MERGE two-parent / SQUASH single-parent / REBASE base-aware cherry-pick), stacked-PR regression, conflict classification
+================================================================
+  PASS: G01 REBASE: replay of three members succeeds (P17's two commits in order)
+  PASS: G01 MERGE: 3 members replayed in tuple order
+  PASS: G01 MERGE: aggregate (member 3) has two parents [member2, PR17 head]
+  PASS: G01 MERGE: every member commit has exactly two parents (aggregate + PR head)
+  PASS: G01 REBASE: 4 replayed commits (PR17 contributes two) in single-parent chain
+  PASS: G01 REBASE: no merge commits in replayed chain
+  PASS: G01 MERGE: harness aggregate tree == reference real merge tree (two-parent topology)
+  PASS: G02 MERGE: same-file non-overlapping changes merge cleanly
+  PASS: G02 SQUASH: same-file non-overlapping changes squash cleanly
+  PASS: G03 MERGE: genuine conflict classified CONFLICT at member 18 (never a tree id)
+  PASS: G03 SQUASH: genuine conflict classified CONFLICT
+  PASS: G03 REBASE: conflicting pick classified CONFLICT (cherry-pick rc 1)
+  PASS: G03 reference: real git merge of conflicting branch fails (rc 1) — harness classification agrees
+  PASS: G04 MERGE: stacked PR (dep head descends from dep-1 head) replays cleanly
+  PASS: G04 MERGE: after member 1, merge-base(aggregate, stk2 head) == stk1 commit (topology captured)
+  PASS: G04 MERGE: aggregate head is the member-2 commit
+  PASS: G04 MERGE: member-2 commit has parents [member-1, stk2 head] (two-parent topology)
+  PASS: G04 REGRESSION: the old one-parent fold reports CONFLICT (rc 1) for this stacked case — corrected topology required and applied
+  PASS: G04 SQUASH: stacked case replays cleanly (tree-identical changes apply in order)
+  PASS: G04 REBASE: base-aware replay of only stk2's own commit (base=stk1) is clean
+  PASS: G04 REBASE: missing authoritative PR base => BLOCKED missing-base-commit (never guessed from aggregate)
+  PASS: G05 replay runs cleanly
+  PASS: G05 stacked same-line sequential: final content is S2 (both edits applied in order, correct merge)
+  PASS: G06: a later entry whose head is already an ancestor of the aggregate => BLOCKED member-already-contained
+  PASS: G07 fast-forwardable: aggregate ancestor of member head -> merge yields the head's tree (no false conflict)
+  PASS: G08 non-fast-forward: diverged base/PR histories merge cleanly under MERGE (non-ff ancestry)
+  PASS: G09 multi-commit PR: fixture PR17 spans exactly 2 commits (replay cardinality verified in G01)
+  PASS: G10 MERGE: a member PR whose history contains a merge commit is replayed (real git handles it)
+  PASS: G10 SQUASH: merge-containing member PR squashes to a single-parent member commit
+  PASS: G10 REBASE: member PR with merge commits => explicit BLOCKED merge-commit-unsupported (never silently dropped or flattened)
+  PASS: G11 stacked (distinct files): dep2 squashes cleanly onto aggregate containing dep1
+================================================================
+Part H — strategy-aware required-check proof on harness-synthetic replay identities (FIXTURE_ONLY; never live GitHub evidence)
+================================================================
+  PASS: H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (evaluated: all three replay member SHAs)
+  PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE
+  PASS: H3 HEADGREEN grouping holds but ALLGREEN merging still blocks on the failing member => BLOCKED_FAILURE (strategies independent)
+  PASS: H4 HEADGREEN/HEADGREEN: failing member grouped under a passing merge-group head => PASS (evaluated: aggregate only)
+  PASS: H5 original PR heads pass but required member commit 7c0285f54c33154c058e9509935773f331333447 has no record (same context present for other SHAs) => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the queue-member commit)
+  PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (not WRONG_SHA; completeness never inferred)
+  PASS: H6 context present for other SHAs but not for the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence is never inferred from member evidence)
+  PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
+  PASS: H7 aggregate check FAILURE => HEADGREEN BLOCKED_FAILURE
+  PASS: H8 identical SHA supplied for original head/member commit/aggregate head => ERROR_INVALID_INPUT:identity-ambiguity (identities are never interchangeable)
+  PASS: H9 distinct identities (original head != member commit != aggregate) => OK
+  PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
+  PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
+  PASS: H12 missing members list => ERROR_INVALID_INPUT
+  PASS: H13 mixed: ALLGREEN grouping + HEADGREEN merging evaluates every member AND the head (union, 7c0285f54c33154c058e9509935773f331333447,5952d0db3f94d896ee186b9a70e57ff6def230e6,cb50ef1c2153bf7a3b56788c33973b3100196423), PASS lists each evaluated SHA once
+  PASS: H14 malformed/empty aggregate SHA => ERROR_INVALID_INPUT:wrong-sha-format
+================================================================
+Part I — merge-method and strategy input validation (fail closed before any replay)
+================================================================
+  PASS: I1 MERGE supplied as groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I2 unknown groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I3 MERGE supplied as mergingStrategy => ERROR_INVALID_INPUT
+  PASS: I4 lowercase 'allgreen' rejected (no silent case normalization)
+  PASS: I5 ALLGREEN supplied as mergeMethod => ERROR_INVALID_INPUT
+  PASS: I6 lowercase 'rebase' rejected
+  PASS: I7 empty mergeMethod rejected
+  PASS: I8 valid ALLGREEN/HEADGREEN/MERGE => OK
+  PASS: I9 queue_replay refuses an unsupported method before touching the repository
+  PASS: I9b no records file produced for an invalid method (no synthetic commits created)
+  PASS: I10 strategy_check refuses MERGE as groupingStrategy
+================================================================
+Part J — required-check evaluator matrix (inventory-first; Check Runs and Commit Statuses; app identity; pagination; duplicates; wrong SHA)
+================================================================
+  PASS: J01 all configured contexts succeed (incl. app-bound) => PASS:contexts=2
+  PASS: J02 one required context absent => BLOCKED_MISSING
+  PASS: J03 PENDINGBLOCK
+  PASS: J04 IN_PROGRESS blocked
+  PASS: J05 QUEUED blocked
+  PASS: J06 FAILURE blocked
+  PASS: J07 ERROR blocked
+  PASS: J08 TIMED_OUT blocked
+  PASS: J09 CANCELLED blocked
+  PASS: J10 ACTION_REQUIRED blocked
+  PASS: J11 STALE blocked
+pagination	complete	1
+  PASS: J12 one SUCCESS + another PENDING => BLOCKED_PENDING
+  PASS: J13 Check Run conclusion neutral => PASS
+  PASS: J14 Check Run conclusion skipped => PASS
+  PASS: J15 right name, wrong App id => BLOCKED_SOURCE_MISMATCH
+  PASS: J16 required App id present and matching => PASS
+  PASS: J17 prior-SHA success does not satisfy the current target => BLOCKED_WRONG_SHA
+  PASS: J18 required name supplied by BOTH a Check Run and a Commit Status, both pass => PASS
+  PASS: J19 Check passes but the paired Commit Status FAILS => BLOCKED_FAILURE (neither hides the other)
+  PASS: J20 duplicate ambiguous records (same ts, conflicting outcomes) => BLOCKED_AMBIGUOUS
+  PASS: J21 evidence pagination incomplete => BLOCKED_INCOMPLETE_EVIDENCE
+  PASS: J22 malformed record => ERROR_INVALID_INPUT
+  PASS: J23 empty evidence is NOT success => BLOCKED_MISSING
+  PASS: J24 empty inventory without an explicit zero-required-check policy => ERROR_INVALID_INPUT
+  PASS: J25 explicit zero-required-check policy => PASS (contexts=0, policy recorded)
+  PASS: J26 success@10, failure@20 => latest governs => BLOCKED_FAILURE
+  PASS: J27 failure@10, success@20 => latest governs => PASS
+  PASS: J28 newest-ts record governs regardless of file order => BLOCKED_PENDING
+  PASS: J29 unrestricted source (*) accepts any recorded App id => PASS
+  PASS: J30 missing evidence file => ERROR_INVALID_INPUT (fail closed)
+  PASS: J31 Commit Status state 'success' (must be SUCCESS) => BLOCKED_FAILURE (case-sensitive, fail closed)
+  PASS: J32 Check Run conclusion 'SUCCESS' (must be lowercase) => BLOCKED_FAILURE (unknown conclusion fails closed)
+  PASS: J33 identical duplicate records are deterministic, not ambiguous => PASS
+  PASS: J34 both required contexts failing => first-in-inventory-order reported deterministically (ci / build)
+  PASS: J35 status source App id cannot be verified (0) against a required identity => BLOCKED_SOURCE_MISMATCH
+  PASS: J36 fully paginated (3 pages, hasNextPage=false) => PASS
+  PASS: J37 evidence without a pagination record => ERROR_INVALID_INPUT (completeness never assumed)
+  PASS: J38 duplicate pagination records => ERROR_INVALID_INPUT
+  PASS: J39 failure@10, queued@20 => latest pending governs => BLOCKED_PENDING
+  PASS: J40 duplicate required-context record in the inventory => ERROR_INVALID_INPUT:dup-required-record (fail closed; contexts never double-counted)
+================================================================
+RESULT: 219 passed, 0 failed
+ALL PHASE 1.3.4 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.4 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
 
 ---
