@@ -165,6 +165,35 @@ back unexpected deployments.
 > both `git` 2.39.5 and `git` 2.38.5, **369/369 on each** — and the
 > republished harness
 > `re01-harness v1.3.6`: Sections 4.6.6, 4.6.7, Template E, and 5.1).
+> **Phase 1.3.7 strictly canonical Base64 cursor enforcement and
+> byte-exact manifest parsing** (two narrowly scoped correctness
+> remediations from the independent Phase 1.3.6 review; no redesign, no
+> scope broadening) — Defect A: the pagination ledger verifier now
+> enforces **strictly canonical Base64** for every `req`/`end` cursor
+> token (length %4==0, `=` only as the final one or two characters,
+> data alphabet in the core, and the **unused low bits of the final
+> data sextet(s) must be zero** — decoding and re-encoding reproduces
+> the token exactly); any alias of the same decoded bytes (e.g. `eHl=`
+> for `eHk=`, both decoding to `xy`) is rejected **before any cursor
+> comparison or token-cycle evaluation**, closing the cycle-detection
+> bypass demonstrated in Phase 1.3.6 review; `b64canon()` now applies
+> the identical rule (single shared awk implementation injected into
+> both the collector helper and the verifier's phase-1 program — no
+> decoder leniency, no normalization, fail-closed); Defect B: both
+> manifest-parsing sites in the mock ledger collector (`set -- $_ln` and
+> `set -- $_lne`) now split with pathname expansion **disabled**
+> (`set -f`, field capture, `-f` state restored immediately; IFS and all
+> other shell state untouched), so manifest tokens containing `*`, `?`
+> or bracket expressions are preserved byte-for-byte and can never be
+> expanded against the filesystem — the demonstrated silent-substitution
+> case (`a[12]b` collected as `a1b`) and the field-inflation case
+> (`a[12]b` → `a1b a2b` → `mock-manifest-page-fields`) are both closed;
+> field splitting semantics are otherwise identical to the previous
+> implementation) — executed on both `git` 2.39.5 and `git` 2.38.5,
+> **391/391 on each** (22 new Phase 1.3.7 regression assertions in a new
+> Part N; all 369 baseline assertions preserved) — and the republished
+> harness
+> `re01-harness v1.3.7`: Sections 4.6.6, 4.6.7, Template E, and 5.1).
 > Live merge-queue and required-check configuration remains
 > **unverified** from the authoring environment (branch-protection API:
 > HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
@@ -1406,7 +1435,7 @@ below interpret results produced by the authorized Decision 4 merge.
   exact effective integration identity or the required checks for the
   queue candidate cannot be established, the outcome is **`BLOCKED`**.
 
-#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.6 fail-closed merge-queue eligibility aggregation and pagination-ledger integrity, harness `re01-harness v1.3.6`; execution clocks `2026-12-27` UTC — git 2.39.5 and git 2.38.5 runs)
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.7 strictly canonical Base64 cursor enforcement and byte-exact manifest parsing — on top of the Phase 1.3.6 fail-closed eligibility model — harness `re01-harness v1.3.7`; execution clocks `2026-12-27` UTC — git 2.39.5 and git 2.38.5 runs)
 
 Durable, reproducible record of the executed acceptance tabletop for all
 eighteen cases in Section 4.6.5, the exact-`(PR number, full 40-hex
@@ -1419,11 +1448,12 @@ inventory is an explicit fixture because live configuration was not
 retrievable: branch-protection API HTTP 403, rulesets empty), the topology-verified canonical fingerprint
 **form v3** correspondence tests, the configuration- and
 attribute-independence and SHA-256-tool tests, and the candidate
-ref/tree binding tests. Parts A–D, H, H2, I, J, K and M (bindings, parents, tuple
+ref/tree binding tests. Parts A–D, H, H2, I, J, K, M and N (bindings, parents, tuple
 membership derivation S1–S42, inventory comparison, enum fail-closed
 validation, the inventory-first required-check evaluator matrix, the
 entry-classification precedence and member-order permutation matrix (Part H2),
-the mock-fixture pagination ledger matrix, and the strict global base-map
+the Phase 1.3.7 canonical-Base64/manifest-parsing hardening regression
+matrix (Part N), the mock-fixture pagination ledger matrix, and the strict global base-map
 validation contract) are **synthetic decision/evaluator/collector
 tests** — pagination completeness comes from a structural ledger, never
 from a bare marker, and the collector never touches the network —;
@@ -1437,19 +1467,19 @@ observations fed through the decision logic of Sections 4.6.1, 4.6.4,
 PowerShell state machine is **not** covered by this record and remains
 unverified pending execution on Windows with `pwsh`.
 
-- Harness: `re01-harness v1.3.6` — source preserved in the fenced `sh`
-  block below (3,417 lines; SHA-256 `85243c9b0856d9487c4ed44acd7eddd2cd08ea62a9f92aa85cad7b79619ff0f8`).
-- Invocation: save that fenced source as `re01-harness-v1.3.6.sh` (exact
-  hyphenated filename) and run `sh re01-harness-v1.3.6.sh` (requires
+- Harness: `re01-harness v1.3.7` — source preserved in the fenced `sh`
+  block below (3,669 lines; SHA-256 `1fbd427d635b6f4cab7e56cbc33b804ae6c95aa2f2027358896b52c4df317d06`).
+- Invocation: save that fenced source as `re01-harness-v1.3.7.sh` (exact
+  hyphenated filename) and run `sh re01-harness-v1.3.7.sh` (requires
   `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); the
   identical source was executed twice in this phase — once against
   system `git version 2.39.5` (recording
-  `utc=2026-12-27T15:18:00Z`) and once against a from-source
+  `utc=2026-12-27T15:52:46Z`) and once against a from-source
   `git version 2.38.5` build (the documented floor; recording
-  `utc=2026-12-27T15:18:16Z`) — **369 passed, 0 failed, exit 0 on both
+  `utc=2026-12-27T15:53:07Z`) — **391 passed, 0 failed, exit 0 on both
   runs** (execution-environment clocks, as recorded verbatim by the
   harness in the two output blocks below).
-- Recorded exit code: **0** on both runs; recorded result: **369 passed,
+- Recorded exit code: **0** on both runs; recorded result: **391 passed,
   0 failed** on both runs (18 acceptance-case EVIDENCE assertions plus
   Part A 3 agreement; Part B 5 paths; Part D 46 synthetic decision
   including exact-tuple membership derivation S1–S42 and inventory
@@ -1465,7 +1495,18 @@ unverified pending execution on Windows with `pwsh`.
   wrong-SHA/source-mismatch/ambiguous/all-pass/all-fail mixes;
   cross-entry member-order permutations of definite-failure +
   unresolved + pass; all four groupingStrategy×mergingStrategy
-  combinations); Part I 18 input-enum validation tests; Part J 45
+  combinations); Part N 22 Phase 1.3.7 hardening regression tests
+  (strictly canonical Base64 cursor enforcement — three-page cycle
+  bypass fixture rejected at the canonicality gate before any
+  cycle/continuity comparison; non-canonical req and end tokens in both
+  positions; invalid padding bits in both `npad` classes; embedded and
+  over-padding `=`; empty and sentinel handling; canonical positive
+  controls; wildcard-bearing manifest tokens — `*`, `?`, bracket
+  expressions and character ranges with decoy files matching the glob in
+  the working directory — preserved byte-for-byte through the actual
+  collector, in both the manifest-validation and evidence-emission
+  parsing paths; ordinary-URL and opaque `+`/`/`/`=` positive controls);
+  Part I 18 input-enum validation tests; Part J 45
   required-check evaluator tests; Part K 42 mock-fixture pagination-
   ledger collector/verifier tests (structural only; canonical-base64
   round-trip of opaque GraphQL cursors — including the documented
@@ -1562,9 +1603,9 @@ exercised separately (`sha256sum`, `shasum -a 256`, `openssl dgst
 -sha256` — hex digest parsed after `=` — each exactly 64 hex and equal
 to the reference).
 
-Record totals — harness `re01-harness v1.3.6`, exit code **0** on both runs, run date
+Record totals — harness `re01-harness v1.3.7`, exit code **0** on both runs, run date
 `2026-12-27` (UTC, execution-environment clocks; see the `utc=` lines of the
-verbatim output blocks below): 18/18 acceptance cases PASS; 369/369 harness assertions
+verbatim output blocks below): 18/18 acceptance cases PASS; 391/391 harness assertions
 PASS on **both** `git` 2.39.5 and `git` 2.38.5 (Part A 3 agreement; Part B 5
 paths; Part C 18 acceptance; Part D 46 synthetic decision incl. exact-tuple
 membership derivation S1–S42 and inventory comparison; Part E 38 real-git
@@ -1580,7 +1621,19 @@ unresolved-over-failure precedence in both inventory orders; all-pass /
 all-fail / mixed failure+pending/missing/wrong-SHA/source-mismatch/
 ambiguous cases; cross-entry member-order permutations of
 definite-failure + unresolved + pass; all four
-groupingStrategy×mergingStrategy combinations); Part I 18 input-enum validation
+groupingStrategy×mergingStrategy combinations); Part N 22 Phase 1.3.7
+hardening regression tests (strict canonical Base64: three-page
+cycle-bypass fixture blocked at the canonicality gate before any
+cycle/continuity comparison; non-canonical req and end tokens in both
+positions; invalid padding bits in both npad classes; embedded and
+over-padding '='; empty-value fail-closed; canonical positive
+controls — the pre-fix verifier returned OK on the same fixture, and
+the pre-fix collector silently collected `a[12]b` as `a1b` when a
+glob match existed in CWD; byte-exact manifest parsing: `*`, `?`,
+bracket expressions and ranges preserved verbatim with glob-matching
+decoys present in CWD, both parsing paths, in GraphQL and REST
+fixtures; ordinary-URL and opaque `+`/`/`/`=` positive controls);
+Part I 18 input-enum validation
 tests; Part J 45 required-check evaluator tests; Part K 42 mock-fixture
 pagination-ledger collector/verifier tests (4-phase structural verification;
 canonical-base64 token round-trip incl. the documented opaque cursor
@@ -1683,11 +1736,87 @@ parent. RE-02 POSIX harness 11/11 PASS (Section 10.6 block unchanged).
 PowerShell matrix **unverified** — outstanding until executed on
 Windows with `pwsh`.
 
-Harness source (`re01-harness v1.3.6`):
+**Phase 1.3.7 hardening detail (Defects A and B; narrowly scoped
+correctness remediations from the independent Phase 1.3.6 review):**
+
+- **Defect A — non-canonical Base64 pagination cursors could bypass
+  cursor-cycle detection.** The v1.3.6 `isb64()` check accepted any
+  token with valid alphabet, `%4` length, and `=` placement — e.g.
+  `eHl=`, whose final sextet carries unused bits that are NOT zero —
+  and the v1.3.6 `b64canon()` helper was never called on the verify
+  path. The ledger verifier compared cursor tokens as strings, so two
+  different encoded strings decoding to the same bytes were treated as
+  distinct cursors. Demonstrated bypass: page 1 emits canonical
+  `eHk=` (bytes `xy`); page 2 requests `eHk=` and returns its
+  non-canonical alias `eHl=`; page 3 requests `eHl=`. The pre-fix
+  verifier returns `OK` on a digest-consistent fixture of exactly this
+  shape (reproduced out-of-tree against the v1.3.6 function set in a
+  scratch driver; the digest-consistent bypass fixture verifies `OK`).
+  Fix: one strict canonical-Base64 implementation (shared awk source —
+  `_B64_STRICT_AWK` — injected verbatim into both the collector's
+  `b64canon()` and the verifier's phase-1 program; single source of
+  truth, no second copy) enforcing: length `%4==0` and `<=16384`;
+  `=` only as the final one or two characters; data alphabet in the
+  core; **the unused low bits of the final data sextet are zero**
+  (npad==1 → `v % 4 == 0`; npad==2 → `v % 16 == 0`). Decoding and
+  re-encoding is therefore the identity for every accepted token, and
+  every non-canonical alias is rejected **before any cursor comparison
+  or token-cycle evaluation** (phase-1 runs before continuity/cycle
+  checks). `req` and `end` are both covered (`page-req-cursor:not-
+  canonical-base64:<n>` / `page-end-cursor:not-canonical-base64:<n>`).
+  No decoder is involved; `b64dec`/`b64enc` are not on the validation
+  path, so GNU/OpenSSL decoder leniency cannot mask an alias. Empty
+  values, over-padding (`A===`), embedded `=` (`AB=C`), and
+  `%4`-violating lengths fail closed. The empty-end-field case is
+  rejected by the pre-existing grammar (`page-fields:*`) as before —
+  documented, unchanged.
+- **Defect B — unquoted `set -- $_ln` / `set -- $_lne` in the mock
+  ledger collector performed pathname expansion.** Manifest tokens may
+  be full REST `rel="next"` URLs and opaque bytes including `*`, `?`
+  and `[...]`. Pre-fix reproduction (cwd contains decoys `a1b` /
+  `a2b`): the token `a[12]b` was collected as `a1b` (single matching
+  decoy — silent substitution, verifier `OK` on the corrupted ledger),
+  and expanded to two words with two matching decoys (`page-fields`
+  error — fail-closed, but CWD-dependent). Fix: both parsing sites now
+  save the `-f` state, `set -f` (no pathname expansion), split, copy
+  the eight fields into named variables, and restore the previous `-f`
+  state immediately — IFS and all other shell state are untouched, no
+  option leaks across `return` paths (no `return` executes between
+  `set -f` and the restore), and field splitting is otherwise
+  byte-identical to the previous implementation. The same discipline is
+  applied at the emit path (`_lne`). Handled identically in GraphQL
+  and REST fixtures.
+- **Regression results (this phase):** Part N — 22 new assertions,
+  all passing on both exact Git versions: N01 three-page cycle-bypass
+  fixture → `BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-
+  canonical-base64:2` (digest-consistent; fails at the canonicality
+  gate before any cycle comparison); N02 alias in req position →
+  `page-req-cursor:not-canonical-base64:2`; N03–N13 padding/alphabet/
+  empty/`%4`/alias boundaries plus canonical positive controls
+  (`eHk=` accepted; `AQ==` accepted; REST chain accepted); N15–N22
+  wildcard tokens (`*`, `?`, `[12]`, `[0-9]` ranges) preserved
+  byte-for-byte through the actual collector with glob-matching decoys
+  present in the working directory, verified in both the manifest
+  validation loop and the evidence-emission path, with ordinary-URL
+  and opaque-cursor `+`/`/`/`=` positive controls.
+- **Environment (this phase):** Debian GNU/Linux 12 (bookworm),
+  x86_64; `/bin/sh` → dash 0.5.12-2 (`posix-sh`, as recorded by the
+  harness); awk mawk 1.3.4 20200120; base64 GNU coreutils 9.1;
+  OpenSSL 3.0.20; `git --version` 2.39.5 (system) and 2.38.5
+  (from-source build for the documented floor) — verified from the
+  running executables, not from package labels.
+- **Boundaries:** all results are `FIXTURE_ONLY`. The ledger remains
+  an internal-consistency binding (never live-GitHub proof). RE-02
+  remains 11/11 on v1.3.5-only evidence; the PowerShell RE-02 matrix
+  remains unexecuted. Phase 1 acceptance, merge authorization,
+  deployment authorization, and production readiness are **not**
+  claimed.
+
+Harness source (`re01-harness v1.3.7`):
 
 ```sh
 #!/bin/sh
-# SENTINEL AI Phase 1.3.6 RE-01 evidence harness re01-harness v1.3.6:
+# SENTINEL AI Phase 1.3.7 RE-01 evidence harness re01-harness v1.3.7:
 # agreement recheck, mechanism paths, all 18 acceptance cases, exact
 # (PR number, full 40-hex head SHA) queue-member tuples, approved PR/SHA
 # inventory comparison, replay-correct queue construction (two-parent
@@ -1701,10 +1830,17 @@ Harness source (`re01-harness v1.3.6`):
 # latest-record handling, groupingStrategy (ALLGREEN|HEADGREEN) proof
 # evaluated on the per-member replay commits (ALLGREEN) or the aggregate
 # merge-group head (HEADGREEN), fail-closed mergeMethod/groupingStrategy
-# enum validation before any replay, and an attribute-/configuration-
+# enum validation before any replay, an attribute-/configuration-
 # independent canonical SHA-256 fingerprint form v3 (raw tree-delta
-# serializer, two-phase manifest/hash-map build — no AWK system()).
-# Parts A-D,H,I,J,K,L,M are synthetic decision/evaluator/collector tests;
+# serializer, two-phase manifest/hash-map build — no AWK system()), and
+# Phase 1.3.7 hardening: STRICTLY canonical Base64 cursor tokens in the
+# pagination ledger verifier (unused padding bits must be zero — any
+# alias of the same decoded bytes, e.g. eHk= vs eHl=, is rejected before
+# any cursor comparison or cycle detection, closing the alias bypass of
+# token-cycle detection) and byte-exact manifest parsing in the mock
+# ledger collector (no pathname expansion on `set --` — wildcard tokens
+# such as *, ? and [...] survive collection verbatim).
+# Parts A-D,H,I,J,K,L,M are synthetic decision/evaluator/collector tests; Part N is the Phase 1.3.7 hardening regression matrix.
 # case 13 and Parts E-G are actual git experiments in disposable mktemp
 # repositories. Part L additionally exercises hostile repository-root,
 # TMPDIR, and filename cases end-to-end through the serializer.
@@ -1735,8 +1871,8 @@ trap 'exit 143' TERM
 if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
 elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
 else SHELL_REC="posix-sh"; fi
-echo "harness=re01-harness v1.3.6 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
+echo "harness=re01-harness v1.3.7 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 hardening (canonical-Base64 cursors, byte-exact manifest parsing); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
 # ---- canonical form v3 serializer (two-phase: parse, then hash; no system()) -
 # Written to $WORK at setup; used by canon_fp. The serializer parses
 # `git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id`
@@ -2134,13 +2270,40 @@ b64dec(){ # canonical base64 -> raw bytes (no trailing newline); nonzero rc on t
     *) echo ERROR_INFRASTRUCTURE:base64-tool >&2; return 1 ;;
   esac
 }
-b64canon(){ # token -> 0 iff it is canonical base64 (decodes and re-encodes identically)
-  _t=$1
-  case $_t in ""|*[!A-Za-z0-9+/=]*) return 1 ;; esac
-  [ "${#_t}" -le 16384 ] || return 1
-  _d=$(b64dec "$_t") || return 1
-  _r=$(b64enc "$_d") || return 1
-  [ "$_r" = "$_t" ]
+# Single source of truth for STRICT canonical-base64 validation, injected into BOTH the
+# mock collector's b64canon() and the ledger verifier's phase-1 awk program (as
+# "$_B64_STRICT_AWK"). Do not fork this logic into a second copy. Strictly canonical
+# means: length %4==0, '=' only as the final 1-2 characters, data alphabet in the core,
+# and the unused low bits of the final data sextet(s) are zero — i.e. decoding and
+# re-encoding reproduces the input EXACTLY. Any alias of the same decoded bytes (e.g.
+# eHl= for eHk=, both decoding to "xy") is rejected, which closes the token-cycle
+# detection bypass. No decoding is performed here, so no decoder leniency can mask a
+# non-canonical representation; safety does not depend on the base64/openssl tools.
+_B64_STRICT_AWK='
+function b64val(c,   v){
+  if (c ~ /^[A-Z]$/) return index("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c) - 1
+  if (c ~ /^[a-z]$/) return index("abcdefghijklmnopqrstuvwxyz", c) + 25
+  if (c ~ /^[0-9]$/) return index("0123456789", c) + 51
+  if (c == "+") return 62
+  if (c == "/") return 63
+  return -1
+}
+function isb64(t,   n,i,c,npad,core,lv){
+  n=length(t); if (n==0 || n%4 != 0 || n > 16384) return 1
+  npad=0
+  while (substr(t, n-npad, 1) == "=") { npad++; if (npad > 2) return 1 }
+  core=(npad ? substr(t, 1, n-npad) : t)
+  if (core ~ /=/) return 1
+  for (i=1; i<=length(core); i++) { if (b64val(substr(core,i,1)) < 0) return 1 }
+  if (npad == 0) return 0
+  lv=b64val(substr(core, length(core), 1))
+  if (npad == 1) return (lv % 4 == 0) ? 0 : 1
+  return (lv % 16 == 0) ? 0 : 1
+}
+'
+b64canon(){ # token -> 0 iff it is strictly canonical base64 (identical rules to the ledger verifier's isb64; no decoding performed)
+  [ $# -eq 1 ] || return 1
+  t="$1" awk "$_B64_STRICT_AWK" 'BEGIN{ exit isb64(ENVIRON["t"]) }'
 }
 # ---- canonical fingerprint form v3 (attribute-independent, fail-closed, injection-hardened) ----
 # Complete canonical representation: LC_ALL=C; GIT_CONFIG_GLOBAL and
@@ -2645,20 +2808,32 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
         esac ;;
       page\ *)
         _npages=$((_npages+1))
+        # Defect B fix (exact-byte manifest parsing): split with pathname
+        # expansion DISABLED (set -f), capture the eight fields into named
+        # variables, and restore the previous -f state immediately — no
+        # other shell state (IFS, glob options) is left modified and no
+        # wildcard bytes in a token can be expanded to a filesystem path.
+        # Splitting rules are otherwise IDENTICAL to the previous `set --`
+        # behavior (same IFS, same field count semantics) so the fail-closed
+        # contract is preserved exactly.
+        case $- in *f*) _dl_hadf=1 ;; *) _dl_hadf= ;; esac
+        set -f
         set -- $_ln
-        [ $# -eq 8 ] || { echo "ERROR_INVALID_INPUT:mock-manifest-page-fields:$_ln"; return 0; }
-        case $2 in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:mock-manifest-page-number"; return 0 ;; esac
-        [ "$2" -eq $_npages ] || { echo "ERROR_INVALID_INPUT:mock-manifest-page-order"; return 0; }
-        case $3 in req) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
-        case $5 in end) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
-        case $7 in next) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
-        case $8 in true|false) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-next-value"; return 0 ;; esac
+        _dl_nf=$#; _dl_2=$2; _dl_3=$3; _dl_4=$4; _dl_5=$5; _dl_6=$6; _dl_7=$7; _dl_8=$8
+        [ -n "$_dl_hadf" ] || set +f
+        [ "$_dl_nf" -eq 8 ] || { echo "ERROR_INVALID_INPUT:mock-manifest-page-fields:$_ln"; return 0; }
+        case $_dl_2 in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:mock-manifest-page-number"; return 0 ;; esac
+        [ "$_dl_2" -eq $_npages ] || { echo "ERROR_INVALID_INPUT:mock-manifest-page-order"; return 0; }
+        case $_dl_3 in req) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
+        case $_dl_5 in end) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
+        case $_dl_7 in next) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
+        case $_dl_8 in true|false) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-next-value"; return 0 ;; esac
         # opaque tokens: any non-whitespace bytes up to 4096 chars, or the '-'
         # null sentinel. The collector does NOT interpret, normalize, decode,
         # or split the cursor (REST pagination uses full URLs incl. query
         # strings — e.g. '&' '=' — and GraphQL uses arbitrary Base64 cursors,
         # potentially containing '=' '+' '/'). No alphabet is imposed.
-        for _tok in "$4" "$6"; do
+        for _tok in "$_dl_4" "$_dl_6"; do
           [ "$_tok" = "-" ] && continue
           case $_tok in
             *[[:space:]]*) echo "ERROR_INVALID_INPUT:mock-manifest-cursor-whitespace:page-$_npages"; return 0 ;;
@@ -2689,8 +2864,15 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
     _cnt=$(wc -l < "$_pf.emit"); _cnt=$((_cnt+0))
     _dg=$(sha256_file "$_pf.emit") || { rm -f "$_pf.emit"; echo "ERROR_INFRASTRUCTURE:sha256-failed:page-$_i"; return 0; }
     _lne=$(grep "^page $_i " "$_d/manifest") || { rm -f "$_pf.emit"; echo "ERROR_INFRASTRUCTURE:mock-manifest-page-unreadable"; return 0; }
+    # Defect B fix (exact-byte manifest parsing): same set -f discipline as the
+    # manifest loop — no pathname expansion; the page's req/end tokens are
+    # copied byte-for-byte into the ledger. IFS is untouched and the previous
+    # -f state is restored immediately.
+    case $- in *f*) _dl_hadf=1 ;; *) _dl_hadf= ;; esac
+    set -f
     set -- $_lne
     _req=$4; _end=$6; _next=$8
+    [ -n "$_dl_hadf" ] || set +f
     rm -f "$_pf.emit"
     # store tokens base64-encoded (byte-exact round-trip; canonical form enforced by the verifier)
     if [ "$_req" = "-" ]; then _reqb="-"; else _reqb=$(b64enc "$_req") || { echo "ERROR_INFRASTRUCTURE:base64-encode:page-$_i"; return 0; }; fi
@@ -2726,19 +2908,8 @@ ledger_verify(){ # evidence ledger -> OK | BLOCKED_PAGINATION:<reason> | ERROR_I
   # tokens (the request identity used to fetch pages 2..N and the rel="next"/
   # endCursor each followed page emitted, except the final page's trailing
   # token which is never followed).
-  _ph1=$(awk '
+  _ph1=$(awk "$_B64_STRICT_AWK"'
     function fail(r){ bad=r; exit 3 }
-    function isb64(t,   n,i,c,pad){ # canonical base64: len%4==0, data alphabet, '=' only in last 2 positions and only at end
-      n=length(t); if (n==0 || n%4 != 0) return 1
-      pad=0
-      for (i=1; i<=n; i++) {
-        c=substr(t,i,1)
-        if (c == "=") { if (i < n-1) return 1; pad=1; continue }
-        if (pad) return 1
-        if (c !~ /^[A-Za-z0-9+\/]$/) return 1
-      }
-      return 0
-    }
         {
       ln++
       if (ln==1) { if ($0 == "ledger-version\t1") next; fail("bad-ledger-version") }
@@ -5093,14 +5264,224 @@ M23=$(mq MERGE "$M/bases-shorth" m-23.rec)
 printf '15 %s -\n16 %s %s\n17 %s %s\n' "$P15" "$P16" "$G_BASE" "$P17" "$G_BASE" > "$M/bases-merge-mixed"
 M24=$(mq MERGE "$M/bases-merge-mixed" m-24.rec)
 case $M24 in PASS:queue-accept:members=3*) ok "M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS" ;; *) bad "M24=$M24" ;; esac
+# ---- Part N: Phase 1.3.7 hardening regression matrix -------------------------
+hdr "Part N — Phase 1.3.7: strictly canonical Base64 cursor enforcement (defect A) and byte-exact manifest parsing (defect B)"
+N="$WORK/hardening"; mkdir -p "$N" || exit 2
+NT_KT1=$KT1   # Part K fixtures share KT1/KT2; reuse the same SHAs
+# nt_mk <name> : hand-writes a mock fixture dir at $N/mock-<name>
+nt_mk(){ _d="$N/mock-$1"; rm -rf "$_d"; mkdir -p "$_d"; }
+# mk_n1 <req> <end> : writes a digest-consistent 1-page GraphQL ledger (+evidence) to
+# $N/l1n.ledger / $N/e1n.ev using the collector's own digest convention; req may be the
+# '-' sentinel. Used to probe the verifier's canonicality gate on crafted inputs.
+# NOTE: evidence lines carry the page prefix as the SECOND field, matching the
+# collector's emitted format (check\t<page>\t...).
+mk_n1(){
+  _r=$1; _e=$2
+  printf 'check\t1\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$NT_KT1" > "$N/e1n.ev"
+  _dg=$(sha256_file "$N/e1n.ev") || { echo "SETUP FAIL: mk_n1 digest"; exit 2; }
+  { printf 'ledger-version\t1\nsource\tgraphql\n'
+    printf 'page\t1\t%s\t%s\tfalse\t1\t%s\n' "$_r" "$_e" "$_dg"
+  } > "$N/l1n.ledger"
+  awk -F'\t' '$1=="page"' "$N/l1n.ledger" > "$N/s1n" || { echo "SETUP FAIL: mk_n1 set"; exit 2; }
+  _sd=$(sha256_file "$N/s1n") || { echo "SETUP FAIL: mk_n1 set-digest"; exit 2; }
+  printf 'total\t1\npages\t1\nset-digest\t%s\n' "$_sd" >> "$N/l1n.ledger" || { echo "SETUP FAIL: mk_n1 trailer"; exit 2; }
+}
+# mk_n3 <end2> <req2> <req3> : writes a digest-consistent 3-page GraphQL ledger + evidence
+# to $N/l3n.ledger / $N/e3n.ev, replicating the collector byte-for-byte EXCEPT that the
+# stored req/end tokens are taken verbatim from the arguments (which is how a tampered or
+# hostile fixture would present itself to the verifier). Page 1 is the canonical
+# preamble: req '-' -> end eHk= (bytes xy); page 2 req/end and page 3 req are parameters;
+# page 3 is terminal with end '-'. Digests are computed from the emitted bytes, so the
+# fixture fails (if at all) on the canonicality gate, never on an incidental digest drift.
+mk_n3(){
+  _e2=$1; _r2=$2; _r3=$3
+  : > "$N/e3n.ev"
+  printf 'check\t1\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$NT_KT1" >> "$N/e3n.ev"
+  printf 'check\t2\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2"     >> "$N/e3n.ev"
+  printf 'check\t3\t%s\tc3\tcompleted\tsuccess\t100\t12\n' "$NT_KT1"   >> "$N/e3n.ev"
+  : > "$N/l3n.ledger"
+  printf 'ledger-version\t1\nsource\tgraphql\n' >> "$N/l3n.ledger"
+  for _i in 1 2 3; do
+    case $_i in
+      1) _req='-';  _end='eHk='; _nx='true'  ;;
+      2) _req="$_r2"; _end="$_e2"; _nx='true' ;;
+      3) _req="$_r3"; _end='-';   _nx='false' ;;
+    esac
+    awk -F'\t' -v p="$_i" '$2==p' "$N/e3n.ev" > "$N/pg$_i"
+    _dg=$(sha256_file "$N/pg$_i") || { echo "SETUP FAIL: mk_n3 page digest"; exit 2; }
+    printf 'page\t%s\t%s\t%s\t%s\t1\t%s\n' "$_i" "$_req" "$_end" "$_nx" "$_dg" >> "$N/l3n.ledger"
+  done
+  awk -F'\t' '$1=="page"' "$N/l3n.ledger" > "$N/s3n" || { echo "SETUP FAIL: mk_n3 set"; exit 2; }
+  _sd=$(sha256_file "$N/s3n") || { echo "SETUP FAIL: mk_n3 set-digest"; exit 2; }
+  printf 'total\t3\npages\t3\nset-digest\t%s\n' "$_sd" >> "$N/l3n.ledger" || { echo "SETUP FAIL: mk_n3 trailer"; exit 2; }
+}
+# ---------- defect A: strict canonical Base64 cursor enforcement --------------
+# N01 — the demonstrated three-page bypass. Page 1 returns canonical eHk= (bytes "xy");
+# page 2 requests eHk= and returns its NON-CANONICAL ALIAS eHl= (identical decoded
+# bytes; low 2 bits of the final sextet are NOT zero); page 3 attempts to request
+# eHl=. Digests are internally consistent (collector-built), so the ONLY possible
+# failure is the canonicality gate — which must fire BEFORE cursor-cycle evaluation.
+# NOTE: the mock collector canonicalizes on write, so a non-canonical stored alias
+# can only arrive in a tampered or hostile SUPPLIED ledger — which is exactly the
+# verifier's documented input surface. The fixture is built by hand with digests
+# computed over the emitted bytes (identical convention to the collector).
+mk_n3 eHl= eHk= eHl=
+N01=$(ledger_verify "$N/e3n.ev" "$N/l3n.ledger")
+[ "$N01" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:2" ] && ok "N01 page-2 end token is the non-canonical alias of page-2's own request bytes (eHl= vs eHk=) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64 (cycle bypass closed by canonicality; digests consistent; failure fires before cycle detection)" || bad "N01=$N01"
+# N02 — non-canonical ALIAS in the req position (page 2 requests the alias of page 1's end) => req gate fires (alias continuity is NOT accepted)
+mk_n3 eHo= eHl= eHo=
+N02=$(ledger_verify "$N/e3n.ev" "$N/l3n.ledger")
+[ "$N02" = "BLOCKED_PAGINATION:ledger-structure:page-req-cursor:not-canonical-base64:2" ] && ok "N02 non-canonical alias in the req position (page 2 req eHl= where page 1 emitted eHk=) => BLOCKED_PAGINATION:page-req-cursor:not-canonical-base64 (alias continuity never accepted)" || bad "N02=$N02"
+# N03 — bare non-canonical end token, single minimal page
+mk_n1 - eHl=
+N03=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N03" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N03 bare non-canonical end token => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N03=$N03"
+# N04 — positive control: fully canonical three-page chain (eHk= then eHo=) => OK
+nt_mk n04
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$NT_KT1" > "$N/mock-n04/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2"     > "$N/mock-n04/page-2.rec"
+printf 'check\t%s\tc3\tcompleted\tsuccess\t100\t12\n' "$NT_KT1"   > "$N/mock-n04/page-3.rec"
+printf 'source graphql\npage 1 req - end eHk= next true\npage 2 req eHk= end eHo= next true\npage 3 req eHo= end - next false\n' > "$N/mock-n04/manifest"
+collect_ledger "$N/mock-n04" graphql "$N/n04.ev" "$N/n04.ledger" >/dev/null
+N04=$(ledger_verify "$N/n04.ev" "$N/n04.ledger")
+[ "$N04" = "OK" ] && ok "N04 canonical three-page chain (eHk= -> eHo=) => OK (valid canonical Base64 still accepted; digests consistent)" || bad "N04=$N04"
+# N05 — invalid padding bits, one-byte encoding: "AB==" (final sextet B=1, low 4 bits NOT zero) => rejected
+mk_n1 - AB==
+N05=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N05" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N05 AB== (unused padding bits set) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N05=$N05"
+# N06 — valid one-byte canonical encoding "AQ==" (decodes 0x01; low 4 bits zero) => OK
+mk_n1 - AQ==
+N06=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N06" = "OK" ] && ok "N06 AQ== (valid canonical one-byte encoding) => OK (positive control)" || bad "N06=$N06"
+# N07 — empty end field: the verifier's phase-1 grammar (whitespace-separated, as recorded
+# in the harness since v1.3.5) collapses the doubled delimiter and fails closed with
+# page-fields — empty is never a valid token (not '-', not canonical base64).
+printf 'check\t1\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$NT_KT1" > "$N/e1n.ev"
+_dg=$(sha256_file "$N/e1n.ev") || { echo "SETUP FAIL: N07 digest"; exit 2; }
+{ printf 'ledger-version\t1\nsource\tgraphql\n'
+  printf 'page\t1\t-\t\tfalse\t1\t%s\n' "$_dg"
+} > "$N/l1n.ledger"
+awk -F'\t' '$1=="page"' "$N/l1n.ledger" > "$N/s1n"
+_sd=$(sha256_file "$N/s1n") || { echo "SETUP FAIL: N07 set-digest"; exit 2; }
+printf 'total\t1\npages\t1\nset-digest\t%s\n' "$_sd" >> "$N/l1n.ledger"
+N07=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+case $N07 in BLOCKED_PAGINATION:ledger-structure:page-fields:*) ok "N07 empty end field => BLOCKED_PAGINATION:ledger-structure:page-fields (fail closed: empty is never a valid token)" ;; *) bad "N07=$N07" ;; esac
+# N08 — "A===" (three '=') => rejected
+mk_n1 - A===
+N08=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N08" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N08 A=== (over-padded) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N08=$N08"
+# N09 — "AB=C" ('=' inside the data core) => rejected
+mk_n1 - AB=C
+N09=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N09" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N09 AB=C (embedded '=') => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N09=$N09"
+# N10/N11/N12 — non-canonical final sextets (low bits of the last data sextet are
+# 10 (i=34), 11 (j=35), 01 (l=37)). eHi=/eHj= decode to 0x78 0x78 ("xx"); eHk=/eHl=
+# decode to 0x78 0x79 ("xy") — i.e. eHl= is the documented non-canonical alias of eHk=.
+# All three are rejected; only the zero-unused-bits form (eHk=) is accepted.
+mk_n1 - eHi=
+N10=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N10" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N10 eHi= (non-canonical encoding of 0x78 0x78; unused bits 10) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N10=$N10"
+mk_n1 - eHj=
+N11=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N11" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N11 eHj= (non-canonical encoding of 0x78 0x78; unused bits 11) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N11=$N11"
+mk_n1 - eHl=
+N12=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N12" = "BLOCKED_PAGINATION:ledger-structure:page-end-cursor:not-canonical-base64:1" ] && ok "N12 eHl= (alias of eHk=; unused bits 01) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1" || bad "N12=$N12"
+# N13 — the canonical form eHk= (final graphql page may carry a non-null endCursor) => OK
+mk_n1 - eHk=
+N13=$(ledger_verify "$N/e1n.ev" "$N/l1n.ledger")
+[ "$N13" = "OK" ] && ok "N13 eHk= (canonical encoding of 'xy') => OK (positive control)" || bad "N13=$N13"
+# N14 — positive control across REST: three-page chain with plain URLs => OK
+nt_mk n14 rest
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$NT_KT1" > "$N/mock-n14/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2"     > "$N/mock-n14/page-2.rec"
+printf 'check\t%s\tc3\tcompleted\tsuccess\t100\t12\n' "$NT_KT1"   > "$N/mock-n14/page-3.rec"
+printf 'source rest\npage 1 req - end https://example.invalid/items?page=2 next true\npage 2 req https://example.invalid/items?page=2 end https://example.invalid/items?page=3 next true\npage 3 req https://example.invalid/items?page=3 end - next false\n' > "$N/mock-n14/manifest"
+collect_ledger "$N/mock-n14" rest "$N/n14.ev" "$N/n14.ledger" >/dev/null
+N14=$(ledger_verify "$N/n14.ev" "$N/n14.ledger")
+[ "$N14" = "OK" ] && ok "N14 REST three-page chain (plain URLs) => OK (canonicality gate is protocol-agnostic)" || bad "N14=$N14"
+# ---------- defect B: byte-exact manifest parsing (no pathname expansion) -----
+# Helper: build a 2-page GraphQL fixture whose TOK (a wildcard-bearing token) is the
+# page-1 endCursor and page-2 reqCursor; run the collector with CWD set to a directory
+# containing decoy files that MATCH the wildcard; verify the ledger preserves TOK
+# byte-for-byte. Both unsafe parsing paths are exercised by every call (_ln in the
+# manifest validation loop, _lne in the evidence-emission loop).
+nt_b(){ # name source tokd... decoys-created-by-caller
+  _d="$N/cwd-$1"; rm -rf "$_d"; mkdir -p "$_d"
+  nt_mk "b$1" "$2"
+  printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$NT_KT1" > "$N/mock-b$1/page-1.rec"
+  printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2"     > "$N/mock-b$1/page-2.rec"
+}
+def_b_check(){ # ledger b64tok : assert page-1 end AND page-2 req decode fields equal the expected base64
+  _end=$(awk -F'\t' '$1=="page" && $2==1 {print $4}' "$1")
+  _req=$(awk -F'\t' '$1=="page" && $2==2 {print $3}' "$1")
+  [ "$_end" = "$2" ] && [ "$_req" = "$2" ]
+}
+# N15 — star with TWO matching decoys: 'pre*post'
+nt_b 15 graphql 'pre*post'; touch "$N/cwd-15/pre1post" "$N/cwd-15/pre2post"
+printf 'source graphql\npage 1 req - end pre*post next true\npage 2 req pre*post end - next false\n' > "$N/mock-b15/manifest"
+EXP=$(b64enc 'pre*post')
+N15=$( cd "$N/cwd-15" && collect_ledger "$N/mock-b15" graphql "$N/n15.ev" "$N/n15.ledger" )
+N15b=$(ledger_verify "$N/n15.ev" "$N/n15.ledger")
+{ [ "$N15" = "OK" ] && [ "$N15b" = "OK" ] && def_b_check "$N/n15.ledger" "$EXP"; } && ok "N15 token 'pre*post' with 2 matching files in CWD => collector OK, ledger holds the verbatim token (no pathname expansion)" || bad "N15 collector=$N15 verify=$N15b end/req mismatch"
+# N16 — question mark, single matching decoy: 'p?q'
+nt_b 16 graphql 'p?q'; touch "$N/cwd-16/pXq"
+printf 'source graphql\npage 1 req - end p?q next true\npage 2 req p?q end - next false\n' > "$N/mock-b16/manifest"
+EXP=$(b64enc 'p?q')
+N16=$( cd "$N/cwd-16" && collect_ledger "$N/mock-b16" graphql "$N/n16.ev" "$N/n16.ledger" )
+N16b=$(ledger_verify "$N/n16.ev" "$N/n16.ledger")
+{ [ "$N16" = "OK" ] && [ "$N16b" = "OK" ] && def_b_check "$N/n16.ledger" "$EXP"; } && ok "N16 token 'p?q' (single matching decoy pXq) => ledger holds 'p?q' verbatim" || bad "N16 collector=$N16 verify=$N16b"
+# N17 — bracket expression, ONE matching decoy: 'a[12]b' / a1b  (silent token substitution case)
+nt_b 17 graphql 'a[12]b'; touch "$N/cwd-17/a1b"
+printf 'source graphql\npage 1 req - end a[12]b next true\npage 2 req a[12]b end - next false\n' > "$N/mock-b17/manifest"
+EXP=$(b64enc 'a[12]b')
+N17=$( cd "$N/cwd-17" && collect_ledger "$N/mock-b17" graphql "$N/n17.ev" "$N/n17.ledger" )
+N17b=$(ledger_verify "$N/n17.ev" "$N/n17.ledger")
+{ [ "$N17" = "OK" ] && [ "$N17b" = "OK" ] && def_b_check "$N/n17.ledger" "$EXP"; } && ok "N17 token 'a[12]b' with single matching decoy a1b => ledger holds 'a[12]b' verbatim (no silent substitution with the expanded path)" || bad "N17 collector=$N17 verify=$N17b"
+# N18 — bracket expression, TWO matching decoys: 'a[12]b' / a1b a2b (would split into 2 fields)
+nt_b 18 graphql 'a[12]b'; touch "$N/cwd-18/a1b" "$N/cwd-18/a2b"
+printf 'source graphql\npage 1 req - end a[12]b next true\npage 2 req a[12]b end - next false\n' > "$N/mock-b18/manifest"
+EXP=$(b64enc 'a[12]b')
+N18=$( cd "$N/cwd-18" && collect_ledger "$N/mock-b18" graphql "$N/n18.ev" "$N/n18.ledger" )
+N18b=$(ledger_verify "$N/n18.ev" "$N/n18.ledger")
+{ [ "$N18" = "OK" ] && [ "$N18b" = "OK" ] && def_b_check "$N/n18.ledger" "$EXP"; } && ok "N18 token 'a[12]b' with two matching decoys => ledger holds 'a[12]b' verbatim (field splitting did not occur)" || bad "N18 collector=$N18 verify=$N18b"
+# N19 — bracket character RANGE, two matching decoys: 'x[0-9]y' / x1y x2y
+nt_b 19 graphql 'x[0-9]y'; touch "$N/cwd-19/x1y" "$N/cwd-19/x2y"
+printf 'source graphql\npage 1 req - end x[0-9]y next true\npage 2 req x[0-9]y end - next false\n' > "$N/mock-b19/manifest"
+EXP=$(b64enc 'x[0-9]y')
+N19=$( cd "$N/cwd-19" && collect_ledger "$N/mock-b19" graphql "$N/n19.ev" "$N/n19.ledger" )
+N19b=$(ledger_verify "$N/n19.ev" "$N/n19.ledger")
+{ [ "$N19" = "OK" ] && [ "$N19b" = "OK" ] && def_b_check "$N/n19.ledger" "$EXP"; } && ok "N19 token 'x[0-9]y' with matching decoys x1y x2y => ledger holds 'x[0-9]y' verbatim" || bad "N19 collector=$N19 verify=$N19b"
+# N20 — positive control: ordinary full REST URL with query string => preserved
+nt_b 20 rest 'https://example.invalid/items?a=1&b=2'; touch "$N/cwd-20/https:" 2>/dev/null || true
+printf 'source rest\npage 1 req - end https://example.invalid/items?a=1&b=2 next true\npage 2 req https://example.invalid/items?a=1&b=2 end - next false\n' > "$N/mock-b20/manifest"
+EXP=$(b64enc 'https://example.invalid/items?a=1&b=2')
+N20=$( cd "$N/cwd-20" && collect_ledger "$N/mock-b20" rest "$N/n20.ev" "$N/n20.ledger" )
+N20b=$(ledger_verify "$N/n20.ev" "$N/n20.ledger")
+{ [ "$N20" = "OK" ] && [ "$N20b" = "OK" ] && def_b_check "$N/n20.ledger" "$EXP"; } && ok "N20 ordinary REST URL with query string => preserved verbatim through the collector and verifier" || bad "N20 collector=$N20 verify=$N20b"
+# N21 — positive control: documented opaque base64 endCursor (+ / =) => preserved
+nt_b 21 graphql 'Y3Vyc29yOnYyOpHOUH8B7g=='; touch "$N/cwd-21/Y3Vyc29yOnYyOpHOUH8B7g=="
+printf 'source graphql\npage 1 req - end Y3Vyc29yOnYyOpHOUH8B7g== next true\npage 2 req Y3Vyc29yOnYyOpHOUH8B7g== end - next false\n' > "$N/mock-b21/manifest"
+EXP=$(b64enc 'Y3Vyc29yOnYyOpHOUH8B7g==')
+N21=$( cd "$N/cwd-21" && collect_ledger "$N/mock-b21" graphql "$N/n21.ev" "$N/n21.ledger" )
+N21b=$(ledger_verify "$N/n21.ev" "$N/n21.ledger")
+{ [ "$N21" = "OK" ] && [ "$N21b" = "OK" ] && def_b_check "$N/n21.ledger" "$EXP"; } && ok "N21 documented opaque endCursor with '+', '/', '=' => preserved verbatim through the collector and verifier" || bad "N21 collector=$N21 verify=$N21b"
+# N22 — wildcard token in the REST next-link position (fully qualified glob in query) => preserved
+nt_b 22 rest 'https://h.invalid/p?q=pre*post&x=1'; touch "$N/cwd-22/pre1post"
+printf 'source rest\npage 1 req - end https://h.invalid/p?q=pre*post&x=1 next true\npage 2 req https://h.invalid/p?q=pre*post&x=1 end - next false\n' > "$N/mock-b22/manifest"
+EXP=$(b64enc 'https://h.invalid/p?q=pre*post&x=1')
+N22=$( cd "$N/cwd-22" && collect_ledger "$N/mock-b22" rest "$N/n22.ev" "$N/n22.ledger" )
+N22b=$(ledger_verify "$N/n22.ev" "$N/n22.ledger")
+{ [ "$N22" = "OK" ] && [ "$N22b" = "OK" ] && def_b_check "$N/n22.ledger" "$EXP"; } && ok "N22 wildcard '*' inside a REST next-link query => preserved verbatim (no expansion, URL intact)" || bad "N22 collector=$N22 verify=$N22b"
+cd "$WORK" 2>/dev/null || cd /
 cd "$WORK" 2>/dev/null || cd /
 echo "================================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
 if [ "$FAIL" -eq 0 ]; then
-  echo "ALL PHASE 1.3.6 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.6 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
+  echo "ALL PHASE 1.3.7 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.7 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
   exit 0
 else
-  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.6)"
+  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.7)"
   exit 1
 fi
 ```
@@ -5108,8 +5489,8 @@ fi
 Raw output — `git version 2.39.5` (exit code **0**):
 
 ```text
-harness=re01-harness v1.3.6 invocation=re01-harness-v1.3.6.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-27T15:18:00Z
-scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
+harness=re01-harness v1.3.7 invocation=./re01-harness-v1.3.7.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-27T15:52:46Z
+scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 hardening (canonical-Base64 cursors, byte-exact manifest parsing); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
 ================================================================
 Part A — REST/GraphQL merge identity agreement recheck
 ================================================================
@@ -5291,7 +5672,7 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)
   PASS: H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)
   PASS: H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)
-  PASS: H5 original PR heads pass but required member commit 889d76b49e394b8ab7c031e00b86a5bffca99397 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
+  PASS: H5 original PR heads pass but required member commit 7189edf60f9a47455b5bdb95611caad4370419fc has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
   PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (completeness never inferred)
   PASS: H6 context present for member SHAs but not the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence never inferred from member evidence)
   PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
@@ -5301,8 +5682,8 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
   PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
   PASS: H12 missing replay records file => ERROR_INVALID_INPUT (obligations are never derived from anything but the replay)
-  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [889d76b49e394b8ab7c031e00b86a5bffca99397,16b07fde7456946e555b7c4c424c7b0faf872b99,3ced1bdd06512ea9918662c081e90e6288025a5d] to aggregate [3ced1bdd06512ea9918662c081e90e6288025a5d]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
-  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [3ced1bdd06512ea9918662c081e90e6288025a5d]; eligibility flips to BLOCKED_INELIGIBLE:16b07fde7456946e555b7c4c424c7b0faf872b99:entry-failing
+  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [7189edf60f9a47455b5bdb95611caad4370419fc,bd7d37e1ca2a320625072c4ff472e08e83a8273d,24907fa540226b95ab64986e361ae9a7b7d6c161] to aggregate [24907fa540226b95ab64986e361ae9a7b7d6c161]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
+  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [24907fa540226b95ab64986e361ae9a7b7d6c161]; eligibility flips to BLOCKED_INELIGIBLE:bd7d37e1ca2a320625072c4ff472e08e83a8273d:entry-failing
   PASS: H16 ALLGREEN grouping obligation blocks on the failing member even with HEADGREEN merging
   PASS: H18 entry evidence ABSENT for its own SHA (context exists elsewhere) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:wrong-sha (unverifiable is not failing; fail closed)
   PASS: H18b entry whose REQUIRED App id is unverifiable (888 vs required 777) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:source-mismatch (fail closed)
@@ -5331,20 +5712,20 @@ Part H2 — entry-classification precedence (unresolved > definite failure) and 
   PASS: S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0
   PASS: S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE
   PASS: S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE
-  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:16b07fde7456946e555b7c4c424c7b0faf872b99:entry-pending
-  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:16b07fde7456946e555b7c4c424c7b0faf872b99:entry-pending
-  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:bd7d37e1ca2a320625072c4ff472e08e83a8273d:entry-pending
+  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:bd7d37e1ca2a320625072c4ff472e08e83a8273d:entry-pending
+  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:bd7d37e1…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:bd7d37e1…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:24907fa5…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:24907fa5…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:bd7d37e1…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:bd7d37e1…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:bd7d37e1…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:bd7d37e1…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:24907fa5…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:24907fa5…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:24907fa5…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:24907fa5…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
   PASS: S-fu2 permutation [1,2,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
   PASS: S-fu2 permutation [1,3,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
   PASS: S-fu2 permutation [2,1,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
@@ -5522,15 +5903,40 @@ Part M — strict queue base-map contract (queue_accept/queue_replay/base_map_va
   PASS: M23 abbreviated head SHA in the map => ERROR_INVALID_INPUT:invalid-head-sha
   PASS: M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS
 ================================================================
-RESULT: 369 passed, 0 failed
-ALL PHASE 1.3.6 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.6 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+Part N — Phase 1.3.7: strictly canonical Base64 cursor enforcement (defect A) and byte-exact manifest parsing (defect B)
+================================================================
+  PASS: N01 page-2 end token is the non-canonical alias of page-2's own request bytes (eHl= vs eHk=) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64 (cycle bypass closed by canonicality; digests consistent; failure fires before cycle detection)
+  PASS: N02 non-canonical alias in the req position (page 2 req eHl= where page 1 emitted eHk=) => BLOCKED_PAGINATION:page-req-cursor:not-canonical-base64 (alias continuity never accepted)
+  PASS: N03 bare non-canonical end token => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N04 canonical three-page chain (eHk= -> eHo=) => OK (valid canonical Base64 still accepted; digests consistent)
+  PASS: N05 AB== (unused padding bits set) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N06 AQ== (valid canonical one-byte encoding) => OK (positive control)
+  PASS: N07 empty end field => BLOCKED_PAGINATION:ledger-structure:page-fields (fail closed: empty is never a valid token)
+  PASS: N08 A=== (over-padded) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N09 AB=C (embedded '=') => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N10 eHi= (non-canonical encoding of 0x78 0x78; unused bits 10) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N11 eHj= (non-canonical encoding of 0x78 0x78; unused bits 11) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N12 eHl= (alias of eHk=; unused bits 01) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N13 eHk= (canonical encoding of 'xy') => OK (positive control)
+  PASS: N14 REST three-page chain (plain URLs) => OK (canonicality gate is protocol-agnostic)
+  PASS: N15 token 'pre*post' with 2 matching files in CWD => collector OK, ledger holds the verbatim token (no pathname expansion)
+  PASS: N16 token 'p?q' (single matching decoy pXq) => ledger holds 'p?q' verbatim
+  PASS: N17 token 'a[12]b' with single matching decoy a1b => ledger holds 'a[12]b' verbatim (no silent substitution with the expanded path)
+  PASS: N18 token 'a[12]b' with two matching decoys => ledger holds 'a[12]b' verbatim (field splitting did not occur)
+  PASS: N19 token 'x[0-9]y' with matching decoys x1y x2y => ledger holds 'x[0-9]y' verbatim
+  PASS: N20 ordinary REST URL with query string => preserved verbatim through the collector and verifier
+  PASS: N21 documented opaque endCursor with '+', '/', '=' => preserved verbatim through the collector and verifier
+  PASS: N22 wildcard '*' inside a REST next-link query => preserved verbatim (no expansion, URL intact)
+================================================================
+RESULT: 391 passed, 0 failed
+ALL PHASE 1.3.7 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.7 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
 
 Raw output — `git version 2.38.5` (exit code **0**):
 
 ```text
-harness=re01-harness v1.3.6 invocation=re01-harness-v1.3.6.sh git=git version 2.38.5 shell=posix-sh utc=2026-12-27T15:18:16Z
-scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
+harness=re01-harness v1.3.7 invocation=./re01-harness-v1.3.7.sh git=git version 2.38.5 shell=posix-sh utc=2026-12-27T15:53:07Z
+scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 hardening (canonical-Base64 cursors, byte-exact manifest parsing); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
 warning: templates not found in /home/user/share/git-core/templates
 ================================================================
 Part A — REST/GraphQL merge identity agreement recheck
@@ -5717,7 +6123,7 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)
   PASS: H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)
   PASS: H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)
-  PASS: H5 original PR heads pass but required member commit 72c0a1b8e4a9f763ff0b321440def9122916a591 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
+  PASS: H5 original PR heads pass but required member commit f3e9d9c0dfafa8d9c805504f1f339a6abc7ae818 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
   PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (completeness never inferred)
   PASS: H6 context present for member SHAs but not the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence never inferred from member evidence)
   PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
@@ -5727,8 +6133,8 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
   PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
   PASS: H12 missing replay records file => ERROR_INVALID_INPUT (obligations are never derived from anything but the replay)
-  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [72c0a1b8e4a9f763ff0b321440def9122916a591,3bac4e14bffbae06e2c57a1565ec9f9cf1bee088,61df78eb00b242e74e624ae7e41c6c64f4b59396] to aggregate [61df78eb00b242e74e624ae7e41c6c64f4b59396]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
-  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [61df78eb00b242e74e624ae7e41c6c64f4b59396]; eligibility flips to BLOCKED_INELIGIBLE:3bac4e14bffbae06e2c57a1565ec9f9cf1bee088:entry-failing
+  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [f3e9d9c0dfafa8d9c805504f1f339a6abc7ae818,2c64c598ea0e220073706117f0f31e676f520522,239cb3fda428cd9a2c2545af44b3259e61c9bb00] to aggregate [239cb3fda428cd9a2c2545af44b3259e61c9bb00]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
+  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [239cb3fda428cd9a2c2545af44b3259e61c9bb00]; eligibility flips to BLOCKED_INELIGIBLE:2c64c598ea0e220073706117f0f31e676f520522:entry-failing
   PASS: H16 ALLGREEN grouping obligation blocks on the failing member even with HEADGREEN merging
   PASS: H18 entry evidence ABSENT for its own SHA (context exists elsewhere) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:wrong-sha (unverifiable is not failing; fail closed)
   PASS: H18b entry whose REQUIRED App id is unverifiable (888 vs required 777) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:source-mismatch (fail closed)
@@ -5757,20 +6163,20 @@ Part H2 — entry-classification precedence (unresolved > definite failure) and 
   PASS: S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0
   PASS: S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE
   PASS: S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE
-  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:3bac4e14bffbae06e2c57a1565ec9f9cf1bee088:entry-pending
-  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:3bac4e14bffbae06e2c57a1565ec9f9cf1bee088:entry-pending
-  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
-  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:2c64c598ea0e220073706117f0f31e676f520522:entry-pending
+  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:2c64c598ea0e220073706117f0f31e676f520522:entry-pending
+  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:2c64c598…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:2c64c598…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:239cb3fd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:239cb3fd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:2c64c598…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:2c64c598…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:2c64c598…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:2c64c598…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:239cb3fd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:239cb3fd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:239cb3fd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:239cb3fd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
   PASS: S-fu2 permutation [1,2,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
   PASS: S-fu2 permutation [1,3,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
   PASS: S-fu2 permutation [2,1,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
@@ -5956,8 +6362,33 @@ Part M — strict queue base-map contract (queue_accept/queue_replay/base_map_va
   PASS: M23 abbreviated head SHA in the map => ERROR_INVALID_INPUT:invalid-head-sha
   PASS: M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS
 ================================================================
-RESULT: 369 passed, 0 failed
-ALL PHASE 1.3.6 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.6 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+Part N — Phase 1.3.7: strictly canonical Base64 cursor enforcement (defect A) and byte-exact manifest parsing (defect B)
+================================================================
+  PASS: N01 page-2 end token is the non-canonical alias of page-2's own request bytes (eHl= vs eHk=) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64 (cycle bypass closed by canonicality; digests consistent; failure fires before cycle detection)
+  PASS: N02 non-canonical alias in the req position (page 2 req eHl= where page 1 emitted eHk=) => BLOCKED_PAGINATION:page-req-cursor:not-canonical-base64 (alias continuity never accepted)
+  PASS: N03 bare non-canonical end token => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N04 canonical three-page chain (eHk= -> eHo=) => OK (valid canonical Base64 still accepted; digests consistent)
+  PASS: N05 AB== (unused padding bits set) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N06 AQ== (valid canonical one-byte encoding) => OK (positive control)
+  PASS: N07 empty end field => BLOCKED_PAGINATION:ledger-structure:page-fields (fail closed: empty is never a valid token)
+  PASS: N08 A=== (over-padded) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N09 AB=C (embedded '=') => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N10 eHi= (non-canonical encoding of 0x78 0x78; unused bits 10) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N11 eHj= (non-canonical encoding of 0x78 0x78; unused bits 11) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N12 eHl= (alias of eHk=; unused bits 01) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N13 eHk= (canonical encoding of 'xy') => OK (positive control)
+  PASS: N14 REST three-page chain (plain URLs) => OK (canonicality gate is protocol-agnostic)
+  PASS: N15 token 'pre*post' with 2 matching files in CWD => collector OK, ledger holds the verbatim token (no pathname expansion)
+  PASS: N16 token 'p?q' (single matching decoy pXq) => ledger holds 'p?q' verbatim
+  PASS: N17 token 'a[12]b' with single matching decoy a1b => ledger holds 'a[12]b' verbatim (no silent substitution with the expanded path)
+  PASS: N18 token 'a[12]b' with two matching decoys => ledger holds 'a[12]b' verbatim (field splitting did not occur)
+  PASS: N19 token 'x[0-9]y' with matching decoys x1y x2y => ledger holds 'x[0-9]y' verbatim
+  PASS: N20 ordinary REST URL with query string => preserved verbatim through the collector and verifier
+  PASS: N21 documented opaque endCursor with '+', '/', '=' => preserved verbatim through the collector and verifier
+  PASS: N22 wildcard '*' inside a REST next-link query => preserved verbatim (no expansion, URL intact)
+================================================================
+RESULT: 391 passed, 0 failed
+ALL PHASE 1.3.7 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.7 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
 
 ---
