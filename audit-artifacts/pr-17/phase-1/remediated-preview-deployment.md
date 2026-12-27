@@ -127,6 +127,44 @@ back unexpected deployments.
 > `git` 2.39.5 and `git` 2.38.5, **310/310 on each** — and the
 > republished harness
 > `re01-harness v1.3.5`: Sections 4.6.6, 4.6.7, Template E, and 5.1).
+> **Phase 1.3.6 fail-closed merge-queue eligibility aggregation and
+> pagination-ledger integrity** (entry-classification aggregation in the
+> required-check evaluator — every required inventory item is classified
+> per member SHA and **unresolved takes precedence over any definite
+> failure in the same entry**: missing/pending/ambiguous/wrong-SHA/
+> source-mismatch/ledger evidence is never reported as a conclusive
+> failure; entry-level verdicts derive from the aggregate, never from a
+> first-observed failure or a single remembered offender (the
+> `_firstbad` single-slot memory is removed); `HEADGREEN` merging
+> tolerates definite failures only alongside at least one passing entry,
+> `ALLGREEN` merging requires every entry to classify passing, and
+> unresolved or error entries are never tolerated under either merging
+> strategy; the grouping obligations (which commits must pass) and the
+> merging eligibility (whether entries may merge) remain fully
+> independent rule sets, evaluated and reported separately); the
+> pagination **ledger verifier** now enforces one canonical grammar
+> end-to-end (exactly one `ledger-version` first line, one `source`
+> second, ≥1 unique contiguous page records, exactly one fixed-order
+> trailer `total`→`pages`→`set-digest`, and nothing after the terminal
+> trailer — duplicate byte-identical trailers are rejected, never
+> last-wins), **canonical base64** token storage (opaque GraphQL
+> `endCursor` values and full REST `rel="next"` URLs round-trip
+> byte-exactly — `+`, `/` and `=` padding included — with no imposed
+> alphabet, and no token is ever decoded, re-encoded, reordered, or
+> normalized by the verifier; token-cycle rules apply to followed tokens
+> only — immediate repeats, A→B→A cycles and reused request identities
+> are rejected by exact case-sensitive equality, while a final page's
+> unfollowed trailing token is permitted), protocol invariants (GraphQL
+> `hasNextPage=true` requires a non-null `endCursor`; a final page may
+> carry a non-null `endCursor` when `hasNextPage=false`; REST paginates
+> by link following and terminates by **absent** `rel="next"`), and the
+> ledger's trust boundary is stated explicitly: it is an
+> internal-consistency binding between the supplied evidence rows and the
+> fixture, **never** proof that GitHub served those pages, that no page
+> was omitted, or that the fixture reflects live state) — executed on
+> both `git` 2.39.5 and `git` 2.38.5, **369/369 on each** — and the
+> republished harness
+> `re01-harness v1.3.6`: Sections 4.6.6, 4.6.7, Template E, and 5.1).
 > Live merge-queue and required-check configuration remains
 > **unverified** from the authoring environment (branch-protection API:
 > HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
@@ -1250,29 +1288,63 @@ below interpret results produced by the authorized Decision 4 merge.
        are not membership evidence.
     8. **strategy-aware required-check proof (mandatory for the queue
        path).** Record `groupingStrategy` and `mergingStrategy`
-       separately and evaluate, per strategy, against an **expected
-       inventory established first** (the recorded required-check
-       configuration — or an explicitly recorded fixture when live
-       configuration is not retrievable; it is never inferred from
-       check results, never from `maximumEntriesToMerge` or any other
-       configuration limit, and never defaulted to "no checks"): for
-       `ALLGREEN` grouping, every member's per-PR merge commit must
-       pass **every** required context; for `HEADGREEN` grouping, only
-       the merge-group head (`GITHUB_SHA`) must; for `ALLGREEN`
-       merging, every member entry must satisfy the same per-member
-       requirement; for `HEADGREEN` merging, a failing entry may merge
-       only alongside at least one passing entry in the group
-       (eligibility is decided on the entry's own queue-member commit,
-       never the head, never a PR head), and pending, missing,
-       ambiguous, wrong-SHA or source-mismatched entry evidence is never
-       tolerated as “failing” — eligibility fails closed. Evidence rules
+       separately and evaluate them as **two independent rule sets**
+       against an **expected inventory established first** (the
+       recorded required-check configuration — or an explicitly
+       recorded fixture when live configuration is not retrievable; it
+       is never inferred from check results, never from
+       `maximumEntriesToMerge` or any other configuration limit, and
+       never defaulted to "no checks"). The two rule sets answer
+       different questions and are never interchangeable:
+       **groupingStrategy selects which commits must pass** — for
+       `ALLGREEN`, **every queue-created per-PR merge commit** (the
+       actual replay commits from the merge-group construction, never
+       the original PR heads) must pass **every** required context;
+       for `HEADGREEN`, only the **final merge-group head** (the
+       aggregate replay commit / `GITHUB_SHA`) must. **mergingStrategy
+       selects queue-entry eligibility** — for `ALLGREEN`, every entry
+       may merge only if its own required checks pass; for `HEADGREEN`,
+       a definite-failure entry may merge only alongside at least one
+       passing entry in the group; mergingStrategy never selects which
+       commits must pass, and groupingStrategy never selects entry
+       eligibility. Entry eligibility is decided **per entry**, on the
+       entry's own queue-member commit (never the head, never a PR
+       head), by classifying every required inventory item for that
+       SHA into exactly one of **ENTRY_PASS / ENTRY_DEFINITE_FAILURE /
+       ENTRY_UNRESOLVED / ERROR_INVALID_INPUT**, with **unresolved
+       taking precedence over any definite failure in the same entry**
+       (missing, pending, ambiguous, wrong-SHA, source-mismatch,
+       unverifiable-ledger or error evidence is never reported as — and
+       never merges as — a conclusive failure); entry eligibility
+       derives from the aggregate classification of that entry's
+       required inventory, never from the first-observed failure and
+       never from a remembered single offender; an `ALLGREEN` group
+       requires every entry to classify ENTRY_PASS, and an
+       ENTRY_UNRESOLVED or error entry blocks under **both** merging
+       strategies even alongside passing entries. Latest-timestamp
+       selection, equal-max-timestamp ambiguity rejection, App/
+       integration identity binding and the Check Run vs Commit Status
+       kind separation apply identically per evaluated SHA. Evidence rules
        (applied identically per evaluated SHA): both Check Runs and
        Commit Statuses are in scope; the expected set is never widened
        or narrowed by what passes; retrieval completeness is explicit
        and structural — every evidence page must be covered by a
-       verified ledger (per-page record count and SHA-256 digest,
-       declared trailer totals, set digest, protocol cursor/next-link
-       continuity, terminal page); an unverifiable or tampered ledger, a
+       verified ledger enforcing one canonical grammar end-to-end
+       (`ledger-version` first, one `source` second, ≥1 unique
+       contiguous page records with per-page record count and SHA-256
+       digest, exactly one fixed-order trailer `total`→`pages`→
+       `set-digest` with nothing after the terminal trailer and no
+       duplicate byte-identical trailers, canonical base64 token storage
+       — opaque GraphQL `endCursor`s such as the documented
+       `Y3Vyc29yOnYyOpHOUH8B7g==` and full REST `rel="next"` URLs
+       round-trip byte-exactly, `+`/`/`/`=` included; no alphabet is
+       imposed and tokens are never decoded, re-encoded, reordered or
+       normalized; cycle rules apply to followed tokens only — immediate
+       repeats, A→B→A cycles and reused request identities rejected by
+       exact case-sensitive equality, while a final page's unfollowed
+       trailing token is permitted; protocol `hasNextPage`/`rel="next"`
+       continuity; a final page may carry a non-null `endCursor` only
+       when `hasNextPage=false`; terminal page); an unverifiable or tampered ledger, a
        legacy `pagination` marker record, or a missing final page ⇒
        `BLOCKED_PAGINATION:*` (the marker alone is never accepted); per
        (kind, name, SHA) the greatest-integer-UTC record governs
@@ -1334,7 +1406,7 @@ below interpret results produced by the authorized Decision 4 merge.
   exact effective integration identity or the required checks for the
   queue candidate cannot be established, the outcome is **`BLOCKED`**.
 
-#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.5 strict-input and evidence-ledger corrections, harness `re01-harness v1.3.5`; execution clocks `2026-12-27` UTC — git 2.39.5 and git 2.38.5 runs)
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.6 fail-closed merge-queue eligibility aggregation and pagination-ledger integrity, harness `re01-harness v1.3.6`; execution clocks `2026-12-27` UTC — git 2.39.5 and git 2.38.5 runs)
 
 Durable, reproducible record of the executed acceptance tabletop for all
 eighteen cases in Section 4.6.5, the exact-`(PR number, full 40-hex
@@ -1347,10 +1419,11 @@ inventory is an explicit fixture because live configuration was not
 retrievable: branch-protection API HTTP 403, rulesets empty), the topology-verified canonical fingerprint
 **form v3** correspondence tests, the configuration- and
 attribute-independence and SHA-256-tool tests, and the candidate
-ref/tree binding tests. Parts A–D, H, I, J, K and M (bindings, parents, tuple
+ref/tree binding tests. Parts A–D, H, H2, I, J, K and M (bindings, parents, tuple
 membership derivation S1–S42, inventory comparison, enum fail-closed
 validation, the inventory-first required-check evaluator matrix, the
-mock-fixture pagination ledger matrix, and the strict global base-map
+entry-classification precedence and member-order permutation matrix (Part H2),
+the mock-fixture pagination ledger matrix, and the strict global base-map
 validation contract) are **synthetic decision/evaluator/collector
 tests** — pagination completeness comes from a structural ledger, never
 from a bare marker, and the collector never touches the network —;
@@ -1364,19 +1437,19 @@ observations fed through the decision logic of Sections 4.6.1, 4.6.4,
 PowerShell state machine is **not** covered by this record and remains
 unverified pending execution on Windows with `pwsh`.
 
-- Harness: `re01-harness v1.3.5` — source preserved in the fenced `sh`
-  block below (2,938 lines).
-- Invocation: save that fenced source as `re01-harness-v1.3.5.sh` (exact
-  hyphenated filename) and run `sh re01-harness-v1.3.5.sh` (requires
+- Harness: `re01-harness v1.3.6` — source preserved in the fenced `sh`
+  block below (3,417 lines; SHA-256 `85243c9b0856d9487c4ed44acd7eddd2cd08ea62a9f92aa85cad7b79619ff0f8`).
+- Invocation: save that fenced source as `re01-harness-v1.3.6.sh` (exact
+  hyphenated filename) and run `sh re01-harness-v1.3.6.sh` (requires
   `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); the
   identical source was executed twice in this phase — once against
   system `git version 2.39.5` (recording
-  `utc=2026-12-27T14:42:16Z`) and once against a from-source
+  `utc=2026-12-27T15:18:00Z`) and once against a from-source
   `git version 2.38.5` build (the documented floor; recording
-  `utc=2026-12-27T14:42:28Z`) — **310 passed, 0 failed, exit 0 on both
+  `utc=2026-12-27T15:18:16Z`) — **369 passed, 0 failed, exit 0 on both
   runs** (execution-environment clocks, as recorded verbatim by the
   harness in the two output blocks below).
-- Recorded exit code: **0** on both runs; recorded result: **310 passed,
+- Recorded exit code: **0** on both runs; recorded result: **369 passed,
   0 failed** on both runs (18 acceptance-case EVIDENCE assertions plus
   Part A 3 agreement; Part B 5 paths; Part D 46 synthetic decision
   including exact-tuple membership derivation S1–S42 and inventory
@@ -1386,10 +1459,22 @@ unverified pending execution on Windows with `pwsh`.
   strict pre-scan (duplicate (PR, head) member keys and missing base
   commits refused before any synthetic commit is created); Part H 23
   strategy/identity tests on harness-synthetic replay identities;
-  Part I 18 input-enum validation tests; Part J 45 required-check
-  evaluator tests; Part K 27 mock-fixture pagination-ledger
-  collector/verifier tests (structural only; no network; never live
-  GitHub evidence); Part L 20 hostile-path git+serializer tests; Part M
+  Part H2 44 entry-classification precedence and member-order
+  permutation-matrix tests (within-entry unresolved-over-failure
+  precedence in both inventory orders; failure/pending/missing/
+  wrong-SHA/source-mismatch/ambiguous/all-pass/all-fail mixes;
+  cross-entry member-order permutations of definite-failure +
+  unresolved + pass; all four groupingStrategy×mergingStrategy
+  combinations); Part I 18 input-enum validation tests; Part J 45
+  required-check evaluator tests; Part K 42 mock-fixture pagination-
+  ledger collector/verifier tests (structural only; canonical-base64
+  round-trip of opaque GraphQL cursors — including the documented
+  `Y3Vyc29yOnYyOpHOUH8B7g==` endCursor — and of REST `rel="next"` URLs
+  with query strings; immediate-repeat/A→B→A/reused-token rejection;
+  fixed-order trailer grammar with duplicate byte-identical trailers
+  rejected; GraphQL `hasNextPage`/REST next-link protocol rules; no
+  network; never live GitHub evidence); Part L 20 hostile-path
+  git+serializer tests; Part M
   24 strict global base-map validation tests). Raw outputs for **both**
   runs are preserved verbatim
   in the fenced `text` blocks below, produced by exactly that source;
@@ -1452,9 +1537,14 @@ git in MERGE, SQUASH and REBASE shapes (behind entry never gates;
 a dropped approved member ⇒ BLOCKED); strategy-aware required-check
 proof (`groupingStrategy` read from the ruleset/branch-protection
 `merge_queue` rule `grouping_strategy` parameter vs `mergingStrategy`
-from `MergeQueue.configuration`, recorded separately; ALLGREEN grouping
-or merging requires every member proven; HEADGREEN requires only the
-merge-group head; one supplied check SHA is never proof for every
+from `MergeQueue.configuration`, recorded separately; groupingStrategy
+selects which commits must pass — `ALLGREEN`: every queue-created
+per-PR merge commit; `HEADGREEN`: the final merge-group head only —
+while mergingStrategy selects queue-entry eligibility — `ALLGREEN`:
+every entry passing; `HEADGREEN`: a definite-failure entry only
+alongside at least one passing entry, with unresolved entries blocked
+under both — and the two rule sets are evaluated and reported
+independently; one supplied check SHA is never proof for every
 strategy; unknown strategies and missing evidence fail closed);
 configuration-independence (pinned canonical form identical under every
 injected configuration, repository-local configuration, and a
@@ -1472,9 +1562,9 @@ exercised separately (`sha256sum`, `shasum -a 256`, `openssl dgst
 -sha256` — hex digest parsed after `=` — each exactly 64 hex and equal
 to the reference).
 
-Record totals — harness `re01-harness v1.3.5`, exit code **0** on both runs, run date
+Record totals — harness `re01-harness v1.3.6`, exit code **0** on both runs, run date
 `2026-12-27` (UTC, execution-environment clocks; see the `utc=` lines of the
-verbatim output blocks below): 18/18 acceptance cases PASS; 310/310 harness assertions
+verbatim output blocks below): 18/18 acceptance cases PASS; 369/369 harness assertions
 PASS on **both** `git` 2.39.5 and `git` 2.38.5 (Part A 3 agreement; Part B 5
 paths; Part C 18 acceptance; Part D 46 synthetic decision incl. exact-tuple
 membership derivation S1–S42 and inventory comparison; Part E 38 real-git
@@ -1484,10 +1574,21 @@ incl. the strict pre-scan (duplicate member keys and missing base commits
 refused before replay); Part H 23 strategy/identity tests on
 harness-synthetic replay identities (obligations vs eligibility are
 independent decision paths; the aggregate is the final member commit by
-construction and is evaluated as such); Part I 18 input-enum validation
-tests; Part J 45 required-check evaluator tests; Part K 27 mock-fixture
+construction and is evaluated as such); Part H2 44 entry-classification
+precedence and member-order permutation-matrix tests (within-entry
+unresolved-over-failure precedence in both inventory orders; all-pass /
+all-fail / mixed failure+pending/missing/wrong-SHA/source-mismatch/
+ambiguous cases; cross-entry member-order permutations of
+definite-failure + unresolved + pass; all four
+groupingStrategy×mergingStrategy combinations); Part I 18 input-enum validation
+tests; Part J 45 required-check evaluator tests; Part K 42 mock-fixture
 pagination-ledger collector/verifier tests (4-phase structural verification;
-legacy `pagination` markers rejected; no network); Part L 20 hostile-path
+canonical-base64 token round-trip incl. the documented opaque cursor
+`Y3Vyc29yOnYyOpHOUH8B7g==` and full REST `rel="next"` URLs; immediate-
+repeat / A→B→A / reused-token rejection; fixed-order trailer grammar
+with duplicate byte-identical trailers rejected; protocol `hasNextPage`
+/ `rel="next"` rules; legacy `pagination` markers rejected; no network);
+Part L 20 hostile-path
 git+serializer tests; Part M 24 strict global base-map validation tests),
 including the preserved negative controls: whitespace-only change
 (patch-id equal, SHA-256 fingerprints differ ⇒ blocked), duplicate
@@ -1518,9 +1619,28 @@ PR rejected; the `-` sentinel accepted for `MERGE` only; SQUASH/REBASE
 require an authoritative base; explicit base objects must exist and be
 ancestors of the member head; nothing is replayed on a rejected map)), strategy-aware required-check proof reworked
 onto the inventory-first evaluator (Check Runs AND Commit Statuses;
-pagination completeness required — a structurally verified ledger covers
-every evidence page (per-page count/SHA-256 digest, trailer totals, set
-digest, protocol cursor/next-link continuity, terminal page); an
+entry classifications ENTRY_PASS / ENTRY_DEFINITE_FAILURE /
+ENTRY_UNRESOLVED / ERROR_INVALID_INPUT with unresolved taking
+precedence over any definite failure in the same entry; groupingStrategy
+selects which commits must pass — `ALLGREEN`: every queue-created
+per-PR merge commit; `HEADGREEN`: the final merge-group head only —
+while mergingStrategy selects queue-entry eligibility — `ALLGREEN`:
+every entry passing; `HEADGREEN`: a definite-failure entry only
+alongside at least one passing entry, unresolved entries blocked
+under both — reported as independent rule sets; pagination completeness
+required — a structurally verified ledger covers
+every evidence page (one canonical grammar: exactly one `ledger-version`
+first, one `source` second, ≥1 unique contiguous page records, exactly
+one fixed-order trailer `total`→`pages`→`set-digest`, nothing after the
+terminal trailer, duplicate byte-identical trailers rejected; canonical
+base64 token storage — opaque GraphQL `endCursor`s such as the
+documented `Y3Vyc29yOnYyOpHOUH8B7g==` and full REST `rel="next"` URLs
+round-trip byte-exactly, `+`/`/`/`=` included, with no imposed alphabet
+and no token ever decoded, re-encoded, reordered or normalized;
+token-cycle rules apply to followed tokens only — immediate repeats,
+A→B→A cycles and reused request identities are rejected by exact
+case-sensitive equality); per-page count/SHA-256 digest, set digest,
+protocol `hasNextPage`/`rel="next"` continuity, terminal page); an
 unverifiable or tampered ledger ⇒ `BLOCKED_PAGINATION:*`, and legacy
 `pagination` marker records fail closed; per-(kind, name, SHA)
 greatest-timestamp record governs and file order is inelev;
@@ -1563,11 +1683,11 @@ parent. RE-02 POSIX harness 11/11 PASS (Section 10.6 block unchanged).
 PowerShell matrix **unverified** — outstanding until executed on
 Windows with `pwsh`.
 
-Harness source (`re01-harness v1.3.5`):
+Harness source (`re01-harness v1.3.6`):
 
 ```sh
 #!/bin/sh
-# SENTINEL AI Phase 1.3.5 RE-01 evidence harness re01-harness v1.3.5:
+# SENTINEL AI Phase 1.3.6 RE-01 evidence harness re01-harness v1.3.6:
 # agreement recheck, mechanism paths, all 18 acceptance cases, exact
 # (PR number, full 40-hex head SHA) queue-member tuples, approved PR/SHA
 # inventory comparison, replay-correct queue construction (two-parent
@@ -1615,7 +1735,7 @@ trap 'exit 143' TERM
 if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
 elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
 else SHELL_REC="posix-sh"; fi
-echo "harness=re01-harness v1.3.5 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "harness=re01-harness v1.3.6 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
 # ---- canonical form v3 serializer (two-phase: parse, then hash; no system()) -
 # Written to $WORK at setup; used by canon_fp. The serializer parses
@@ -1981,6 +2101,46 @@ sha256_file(){ # file -> exactly-64-hex digest; nonzero rc if no/failed tool
   case $_h in *[!0-9a-f]*) return 1 ;; esac
   [ "${#_h}" -eq 64 ] || return 1
   printf '%s\n' "$_h"
+}
+# ---- base64 helpers for ledger cursor encoding (opaque tokens, byte-exact) ----
+# Cursors/next URLs are stored in the ledger base64-encoded so arbitrary bytes
+# (including '=' '+' '/' whitespace-free opaque GraphQL Base64 cursors such as the
+# documented GitHub example ending in '==', and full REST pagination URLs) survive
+# serialization EXACTLY. Equality comparison on the canonical encoded form is byte
+# equality of the decoded token. Canonical form is enforced (re-encode must match);
+# non-canonical payloads are rejected fail-closed. Tokens are never used as shell
+# code, filenames, or unquoted arguments; every comparison is string equality.
+b64enc(){ # raw token (single line, non-space) -> canonical base64 on stdout; nonzero rc on tool failure
+  [ -n "${BB64_TOOL+x}" ] || {
+    if command -v base64 >/dev/null 2>&1; then BB64_TOOL=base64-gnu
+    elif command -v openssl >/dev/null 2>&1; then BB64_TOOL=openssl
+    else echo ERROR_INFRASTRUCTURE:base64-unavailable >&2; return 1; fi
+  }
+  case $BB64_TOOL in
+    base64-gnu) printf '%s' "$1" | base64 -w0 ;;
+    openssl)    printf '%s' "$1" | openssl base64 -A ;;
+    *) echo ERROR_INFRASTRUCTURE:base64-tool >&2; return 1 ;;
+  esac
+}
+b64dec(){ # canonical base64 -> raw bytes (no trailing newline); nonzero rc on tool/format failure
+  [ -n "${BB64_TOOL+x}" ] || {
+    if command -v base64 >/dev/null 2>&1; then BB64_TOOL=base64-gnu
+    elif command -v openssl >/dev/null 2>&1; then BB64_TOOL=openssl
+    else echo ERROR_INFRASTRUCTURE:base64-unavailable >&2; return 1; fi
+  }
+  case $BB64_TOOL in
+    base64-gnu) printf '%s' "$1" | base64 -d 2>/dev/null ;;
+    openssl)    printf '%s' "$1" | openssl base64 -d -A 2>/dev/null ;;
+    *) echo ERROR_INFRASTRUCTURE:base64-tool >&2; return 1 ;;
+  esac
+}
+b64canon(){ # token -> 0 iff it is canonical base64 (decodes and re-encodes identically)
+  _t=$1
+  case $_t in ""|*[!A-Za-z0-9+/=]*) return 1 ;; esac
+  [ "${#_t}" -le 16384 ] || return 1
+  _d=$(b64dec "$_t") || return 1
+  _r=$(b64enc "$_d") || return 1
+  [ "$_r" = "$_t" ]
 }
 # ---- canonical fingerprint form v3 (attribute-independent, fail-closed, injection-hardened) ----
 # Complete canonical representation: LC_ALL=C; GIT_CONFIG_GLOBAL and
@@ -2459,6 +2619,19 @@ queue_accept(){ # repo base target_pr target_head snapshot inventory candidate f
 # the page prefix; the collector emits them WITH the page prefix into the
 # evidence file (prefix inserted as second field), computes digests from the
 # emitted bytes, and writes the ledger. Deterministic; no network.
+# GraphQL cursors are opaque Strings (arbitrary bytes, potentially containing
+# '=' '+' '/' Base64 padding/alphabet, e.g. the documented GitHub endCursor
+# example 'Y3Vyc29yOnYyOpHOUH8B7g=='); the collector never parses, normalizes,
+# decodes/re-encodes, or rewrites a cursor. REST next links are the FULL URLs
+# carried by the HTTP Link header's rel="next" relation (query strings,
+# including '&' and '=', included), or '-' when the page is terminal (no
+# rel="next"). Other Link relations (rel=last/prev/first) are NOT recorded and
+# carry no weight.
+# The collector RECORDS; the VERIFIER decides validity. Nothing here
+# normalizes a cursor or URL, and the collector enforces no protocol
+# invariants beyond UTF-8-clean non-whitespace tokens of bounded length —
+# all chain semantics (continuity, cycles, protocol rules, trailer grammar)
+# are enforced by ledger_verify, fail-closed.
 collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED...
   _d=$1; _src=$2; _ev=$3; _ld=$4
   [ -f "$_d/manifest" ] || { echo "ERROR_INVALID_INPUT:mock-manifest-missing"; return 0; }
@@ -2480,7 +2653,19 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
         case $5 in end) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
         case $7 in next) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
         case $8 in true|false) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-next-value"; return 0 ;; esac
-        ;;
+        # opaque tokens: any non-whitespace bytes up to 4096 chars, or the '-'
+        # null sentinel. The collector does NOT interpret, normalize, decode,
+        # or split the cursor (REST pagination uses full URLs incl. query
+        # strings — e.g. '&' '=' — and GraphQL uses arbitrary Base64 cursors,
+        # potentially containing '=' '+' '/'). No alphabet is imposed.
+        for _tok in "$4" "$6"; do
+          [ "$_tok" = "-" ] && continue
+          case $_tok in
+            *[[:space:]]*) echo "ERROR_INVALID_INPUT:mock-manifest-cursor-whitespace:page-$_npages"; return 0 ;;
+          esac
+          [ "${#_tok}" -le 8192 ] || { echo "ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-$_npages"; return 0; }
+        done ;;
+
       "") ;;
       *) echo "ERROR_INVALID_INPUT:mock-manifest-record:$_ln"; return 0 ;;
     esac
@@ -2507,7 +2692,10 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
     set -- $_lne
     _req=$4; _end=$6; _next=$8
     rm -f "$_pf.emit"
-    printf 'page\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_i" "$_req" "$_end" "$_next" "$_cnt" "$_dg" >> "$_ld"
+    # store tokens base64-encoded (byte-exact round-trip; canonical form enforced by the verifier)
+    if [ "$_req" = "-" ]; then _reqb="-"; else _reqb=$(b64enc "$_req") || { echo "ERROR_INFRASTRUCTURE:base64-encode:page-$_i"; return 0; }; fi
+    if [ "$_end" = "-" ]; then _endb="-"; else _endb=$(b64enc "$_end") || { echo "ERROR_INFRASTRUCTURE:base64-encode:page-$_i"; return 0; }; fi
+    printf 'page\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_i" "$_reqb" "$_endb" "$_next" "$_cnt" "$_dg" >> "$_ld"
     _tot=$((_tot+_cnt))
     _i=$((_i+1))
   done
@@ -2527,49 +2715,107 @@ ledger_verify(){ # evidence ledger -> OK | BLOCKED_PAGINATION:<reason> | ERROR_I
   [ -f "$_ev" ] || { echo "ERROR_INVALID_INPUT:missing-evidence"; return 0; }
   [ -f "$_ld" ] || { echo "ERROR_INVALID_INPUT:missing-ledger"; return 0; }
   _cut=$(mktemp -d "$WORK/ledger-cut.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
-  # phase 1 (awk): ledger grammar + protocol continuity
+  # phase 1 (awk): ledger grammar — one ledger-version FIRST, one source SECOND,
+  # >=1 contiguous unique page records, exactly one ordered trailer
+  # (total -> pages -> set-digest), NOTHING after the terminal trailer.
+  # Token handling: req/end fields are either '-' or canonical base64.
+  # Equality is exact case-sensitive string equality of the canonical forms,
+  # which is byte equality of the decoded tokens; NO decoding/re-encoding,
+  # parameter reordering, or normalization is applied anywhere. Non-canonical
+  # base64 is rejected fail-closed. Token-cycle rules apply to FOLLOWED
+  # tokens (the request identity used to fetch pages 2..N and the rel="next"/
+  # endCursor each followed page emitted, except the final page's trailing
+  # token which is never followed).
   _ph1=$(awk '
     function fail(r){ bad=r; exit 3 }
-    {
+    function isb64(t,   n,i,c,pad){ # canonical base64: len%4==0, data alphabet, '=' only in last 2 positions and only at end
+      n=length(t); if (n==0 || n%4 != 0) return 1
+      pad=0
+      for (i=1; i<=n; i++) {
+        c=substr(t,i,1)
+        if (c == "=") { if (i < n-1) return 1; pad=1; continue }
+        if (pad) return 1
+        if (c !~ /^[A-Za-z0-9+\/]$/) return 1
+      }
+      return 0
+    }
+        {
       ln++
-      if (ln==1) { if ($0 != "ledger-version\t1") fail("bad-ledger-version"); next }
+      if (ln==1) { if ($0 == "ledger-version\t1") next; fail("bad-ledger-version") }
       if (ln==2) { if ($0 ~ /^source\t(graphql|rest)$/) { src=$0; sub(/^source\t/,"",src); next } fail("bad-ledger-source") }
       if ($1=="page") {
+        if (trailer != 0) fail("page-record-after-trailer")
         if (NF != 7) fail("page-fields:" $0)
         n=++npage
         if ($2 != n) fail("page-order:" $2 ":expected-" n)
         req=$3; end=$4; nx=$5; cnt=$6; dg=$7
-        if (req != "-" && (req !~ /^[A-Za-z0-9._-]+$/ || length(req) > 200)) fail("page-req-cursor:" n)
-        if (end != "-" && (end !~ /^[A-Za-z0-9._-]+$/ || length(end) > 200)) fail("page-end-cursor:" n)
+        if (req != "-" && (isb64(req) || length(req) > 12000)) fail("page-req-cursor:not-canonical-base64:" n)
+        if (end != "-" && (isb64(end) || length(end) > 12000)) fail("page-end-cursor:not-canonical-base64:" n)
         if (nx != "true" && nx != "false") fail("page-next-value:" n)
         if (cnt !~ /^[0-9]+$/) fail("page-count:" n)
         if (dg !~ /^[0-9a-f]+$/ || length(dg) != 64) fail("page-digest:" n)
+        # protocol invariants. GraphQL hasNextPage=true requires a non-null endCursor
+        # and (like REST) a non-terminal page must record what gets followed; a FINAL
+        # page may carry a non-null endCursor when hasNextPage=false. REST terminates
+        # by ABSENT rel="next" — so next=false must mean NO recorded next URI.
+        if (nx == "true" && end == "-") fail("has-next-without-end-cursor:page-" n)
+        if (src == "rest" && nx == "false" && end != "-") fail("rest-terminal-with-next-uri:page-" n)
         reqs[n]=req; ends[n]=end; nxt[n]=nx; cnts[n]=cnt
         total += cnt+0
+        # cycle detection on FOLLOWED tokens: a followed token is (a) the
+        # request identity of pages 2..N, (b) the end/rel=next token of every
+        # page whose nx is true (it will be followed by the next page).
+        # reqs[1] must be the null sentinel and may not repeat.
+        if (n==1) { if (req != "-") fail("first-page-req-not-empty") }
+        else {
+          if (req == "-") fail("continuation-page-req-null:page-" n)
+          if (req in reqseen) fail("token-cycle:page-" n ":request-token-reused")
+          reqseen[req]=1
+          if (req != prev_end) fail("cursor-continuity-broken:page-" n)
+        }
+        prev_end=end
+        if (nx == "true") {
+          if (end == req) fail("token-cycle:page-" n ":immediate-repeat")
+          if (end in reqseen) fail("token-cycle:page-" n ":next-token-already-seen")
+        }
         next
       }
-      if ($1=="total") { if (NF!=2 || $2 !~ /^[0-9]+$/) fail("bad-total"); totln=$2; next }
-      if ($1=="pages") { if (NF!=2 || $2 !~ /^[0-9]+$/) fail("bad-pages"); pagln=$2; next }
-      if ($1=="set-digest") { if (NF!=2 || $2 !~ /^[0-9a-f]+$/ || length($2) != 64) fail("bad-set-digest"); setln=$2; next }
+      if ($1=="total") {
+        if (npage < 1) fail("trailer-before-any-page")
+        if (trailer != 0) fail("duplicate-or-misordered-trailer:total")
+        if (NF!=2 || $2 !~ /^[0-9]+$/) fail("bad-total")
+        totln=$2; trailer=1
+        next
+      }
+      if ($1=="pages") {
+        if (trailer != 1) fail("trailer-order:pages-before-total-or-after-set-digest")
+        if (NF!=2 || $2 !~ /^[0-9]+$/) fail("bad-pages")
+        pagln=$2; trailer=2
+        next
+      }
+      if ($1=="set-digest") {
+        if (trailer != 2) fail("trailer-order:set-digest-before-pages-or-total")
+        if (NF!=2 || $2 !~ /^[0-9a-f]+$/ || length($2) != 64) fail("bad-set-digest")
+        setln=$2; trailer=3
+        next
+      }
+      if (trailer == 3) fail("trailer-content-after-set-digest:" $1)
       fail("unknown-ledger-record:" $1)
     }
     END {
       if (bad != "") { print bad; exit 3 }
       if (src == "" || npage < 1) { print "ledger-incomplete"; exit 3 }
-      if (totln == "" || pagln == "" || setln == "") { print "ledger-missing-trailer"; exit 3 }
+      if (npage < 1) { print "ledger-no-pages"; exit 3 }
+      if (trailer != 3) { print "ledger-missing-trailer"; exit 3 }
       if (pagln+0 != npage) { print "pages-count-mismatch:ledger-trailer=" pagln ":pages=" npage; exit 3 }
       if (totln+0 != total) { print "total-count-mismatch:ledger-trailer=" totln ":sum=" total; exit 3 }
-      prev_end = "-"
+      # ordered-trailer + nothing-after-terminal is enforced by the state machine above
       for (i=1; i<=npage; i++) {
-        if (i==1) { if (reqs[1] != "-") { print "first-page-req-not-empty"; exit 3 } }
-        else if (reqs[i] != prev_end) { print "cursor-continuity-broken:page-" i; exit 3 }
-        if (nxt[i] == "true") {
-          if (ends[i] == "-") { print "has-next-without-end-cursor:page-" i; exit 3 }
-          if (i == npage) { print "terminal-has-next:page-" i; exit 3 }
-        } else {
+        if (nxt[i] == "false") {
           if (i != npage) { print "missing-final-page:page-" i "-terminal-before-end"; exit 3 }
+        } else {
+          if (i == npage) { print "terminal-has-next:page-" i; exit 3 }
         }
-        prev_end = ends[i]
       }
       print "PHASE1-OK " npage " " total
     }' "$_ld")
@@ -2712,6 +2958,7 @@ checks_eval(){ # inventory evidence sha ledger
     fi
     echo "ERROR_INVALID_INPUT:empty-required-inventory"; return 0
   fi
+  _n_fail=0; _n_unres=0; _first_fail=""; _first_unres=""
   # full evidence file must parse: validate every record once (per-kind models)
   while IFS="$TAB" read -r _a _b _c _d _e _f _g _h _z || [ -n "$_a$_b$_c$_d$_e$_f$_g$_h$_z" ]; do
     [ -n "$_a$_b$_c$_d$_e$_f$_g$_h$_z" ] || continue
@@ -2769,6 +3016,13 @@ checks_eval(){ # inventory evidence sha ledger
         if [ "$_out" != "$_best_out" ] || [ "$_app" != "$_best_app" ]; then _clash=1; fi
       fi
     done < "$_ev"
+    # ---- per-item classification: EVERY required item is classified; no early return.
+    # UNRESOLVED (missing / wrong-sha / ambiguous / source-mismatch / pending) takes
+    # PRECEDENCE over DEFINITE FAILURE: an entry is conclusively failing only when
+    # NOTHING is unresolved. Latest-timestamp selection, equal-max ambiguity, App/source
+    # binding and per-kind Check Run vs Commit Status separation are all preserved.
+    _item=""     # definite-failure code for this item (empty if not a failure)
+    _item_u=""   # unresolved code for this item (empty if item resolved)
     if [ "$_best_ts" = "-1" ]; then
       _any_other=0
       while IFS="$TAB" read -r _a _b _c _d _e _f _g _h || [ -n "$_a$_b$_c$_d$_e$_f$_g$_h" ]; do
@@ -2777,43 +3031,62 @@ checks_eval(){ # inventory evidence sha ledger
         _any_other=1; break
       done < "$_ev"
       if [ "$_any_other" -eq 1 ]; then
-        printf 'BLOCKED_WRONG_SHA:%s:%s:%s:present-for-other-sha\n' "$_sha" "$_kind" "$_name"; return 0
+        _item_u=$(printf 'BLOCKED_WRONG_SHA:%s:%s:%s:present-for-other-sha' "$_sha" "$_kind" "$_name")
+      else
+        _item_u=$(printf 'BLOCKED_MISSING:%s:%s:%s' "$_sha" "$_kind" "$_name")
       fi
-      printf 'BLOCKED_MISSING:%s:%s:%s\n' "$_sha" "$_kind" "$_name"; return 0
+    elif [ "$_clash" -ne 0 ]; then
+      _item_u=$(printf 'BLOCKED_AMBIGUOUS:%s:%s:%s:equal-max-ts-conflict' "$_sha" "$_kind" "$_name")
+    elif [ "$_want_app" != "*" ] && [ "$_best_app" != "$_want_app" ]; then
+      _item_u=$(printf 'BLOCKED_SOURCE_MISMATCH:%s:%s:%s:app=%s:want=%s' "$_sha" "$_kind" "$_name" "$_best_app" "$_want_app")
+    else
+      case $_kind in
+        check)
+          _st=${_best_out%%:*}; _ccl=${_best_out#*:}
+          if [ "$_st" != "completed" ]; then
+            _item_u=$(printf 'BLOCKED_PENDING:%s:%s:%s:%s' "$_sha" "$_kind" "$_name" "$_st")
+          else
+            case $_ccl in
+              success|neutral|skipped) : ;;
+              *) _item=$(printf 'BLOCKED_FAILURE:%s:%s:%s:%s' "$_sha" "$_kind" "$_name" "$_ccl") ;;
+            esac
+          fi ;;
+        status)
+          case $_best_out in
+            success) : ;;
+            pending) _item_u=$(printf 'BLOCKED_PENDING:%s:%s:%s:pending' "$_sha" "$_kind" "$_name") ;;
+            *) _item=$(printf 'BLOCKED_FAILURE:%s:%s:%s:%s' "$_sha" "$_kind" "$_name" "$_best_out") ;;
+          esac ;;
+      esac
     fi
-    [ "$_clash" -eq 0 ] || { printf 'BLOCKED_AMBIGUOUS:%s:%s:%s:equal-max-ts-conflict\n' "$_sha" "$_kind" "$_name"; return 0; }
-    if [ "$_want_app" != "*" ] && [ "$_best_app" != "$_want_app" ]; then
-      printf 'BLOCKED_SOURCE_MISMATCH:%s:%s:%s:app=%s:want=%s\n' "$_sha" "$_kind" "$_name" "$_best_app" "$_want_app"; return 0
+    if [ -n "$_item_u" ]; then
+      _n_unres=$((_n_unres+1))
+      if [ -z "$_first_unres" ]; then _first_unres=$_item_u; fi
+    elif [ -n "$_item" ]; then
+      _n_fail=$((_n_fail+1))
+      if [ -z "$_first_fail" ]; then _first_fail=$_item; fi
     fi
-    case $_kind in
-      check)
-        _st=${_best_out%%:*}; _ccl=${_best_out#*:}
-        if [ "$_st" != "completed" ]; then
-          printf 'BLOCKED_PENDING:%s:%s:%s:%s\n' "$_sha" "$_kind" "$_name" "$_st"; return 0
-        fi
-        case $_ccl in
-          success|neutral|skipped) : ;;
-          *) printf 'BLOCKED_FAILURE:%s:%s:%s:%s\n' "$_sha" "$_kind" "$_name" "$_ccl"; return 0 ;;
-        esac ;;
-      status)
-        case $_best_out in
-          success) : ;;
-          pending) printf 'BLOCKED_PENDING:%s:%s:%s:pending\n' "$_sha" "$_kind" "$_name"; return 0 ;;
-          *) printf 'BLOCKED_FAILURE:%s:%s:%s:%s\n' "$_sha" "$_kind" "$_name" "$_best_out"; return 0 ;;
-        esac ;;
-    esac
   done < "$_inv"
+  # precedence: any UNRESOLVED item blocks with the FIRST unresolved code (inventory order),
+  # regardless of ordering vs failures; only an all-resolved set may report definite failure.
+  if [ "$_n_unres" -gt 0 ]; then printf '%s\n' "$_first_unres"; return 0; fi
+  if [ "$_n_fail" -gt 0 ]; then printf '%s\n' "$_first_fail"; return 0; fi
   printf 'PASS:%s:contexts=%s\n' "$_sha" "$_nreq"; return 0
 }
 # ---- entry-level eligibility (mergingStrategy path) -------------------------
 # Entry evidence = the required-check evaluation applied to the ENTRY'S OWN
 # queue-member commit SHA (never the PR head, never the aggregate). Returns a
 # classified disposition used by strategy_check for queue-entry eligibility:
+# Entry-level classification of EVERY required item for ONE member SHA (unresolved
+# precedence is enforced inside checks_eval — an entry is CONCLUSIVELY FAILING only
+# when every required item resolved and at least one completed with a failure
+# conclusion). Returns exactly one of:
 #   entry-pass | entry-failing | entry-pending | entry-unverifiable:<sub>
+#   | entry-error-invalid-input | entry-error-infrastructure
 # A conclusive failing result is an eligible input for HEADGREEN groups; a
-# MISSING/PENDING/AMBIGUOUS/SOURCE result is NOT "failing" and is NEVER
+# MISSING/PENDING/AMBIGUOUS/SOURCE/ERROR result is NOT "failing" and is NEVER
 # tolerated as one — eligibility fails closed on unverifiable entry evidence.
-entry_eval(){ # inventory evidence sha ledger -> entry-pass | entry-failing | entry-pending | entry-unverifiable:<sub>
+entry_eval(){ # inventory evidence sha ledger -> entry-pass | entry-failing | entry-pending | entry-unverifiable:<sub> | entry-error-invalid-input | entry-error-infrastructure
   _r=$(checks_eval "$1" "$2" "$3" "$4")
   case $_r in
     PASS:*) echo entry-pass ;;
@@ -2824,6 +3097,8 @@ entry_eval(){ # inventory evidence sha ledger -> entry-pass | entry-failing | en
     BLOCKED_AMBIGUOUS:*) echo entry-unverifiable:ambiguous ;;
     BLOCKED_SOURCE_MISMATCH:*) echo entry-unverifiable:source-mismatch ;;
     BLOCKED_PAGINATION:*) echo entry-unverifiable:ledger ;;
+    ERROR_INVALID_INPUT:*) echo entry-error-invalid-input ;;
+    ERROR_INFRASTRUCTURE:*) echo entry-error-infrastructure ;;
     *) echo entry-unverifiable:other ;;
   esac
 }
@@ -2840,16 +3115,21 @@ entry_eval(){ # inventory evidence sha ledger -> entry-pass | entry-failing | en
 #                   always the replay aggregate, never a caller-supplied
 #                   stand-in) must pass.
 # (B) mergingStrategy — QUEUE-ENTRY ELIGIBILITY (whether the entries in the
-#     group may be merged):
-#       ALLGREEN => every entry may merge only if ITS OWN required checks
-#                   pass. A failing/pending/unverifiable entry blocks.
-#       HEADGREEN => a FAILING entry may still be merged when grouped with at
-#                   least one PASSING entry. Entry-level evidence is required:
-#                   missing/pending/ambiguous/source-mismatched evidence is
-#                   not "failing" and is never tolerated — eligibility fails
-#                   closed. If the evidence source cannot supply per-entry
-#                   results at all, fail closed and document (per-entry
-#                   absence IS detected and treated as unverifiable).
+#     group may be merged). Every entry is classified independently per MEMBER
+#     SHA into exactly one of: ENTRY_PASS / ENTRY_DEFINITE_FAILURE /
+#     ENTRY_UNRESOLVED / ERROR_INVALID_INPUT(infrastructure). Unresolved
+#     (missing/pending/ambiguous/wrong-SHA/source-mismatch/ledger/infrastructure)
+#     takes PRECEDENCE over any definite failure in the same entry.
+#       ALLGREEN => every entry must classify ENTRY_PASS. Any definite failure
+#                   OR unresolved/error blocks; unresolved is reported first.
+#       HEADGREEN => ENTRY_DEFINITE_FAILURE entries may merge ONLY when at
+#                   least one entry in the group classifies ENTRY_PASS;
+#                   ENTRY_UNRESOLVED / ERROR_INVALID_INPUT entries are NEVER
+#                   tolerated — not even alongside passing entries.
+#     combines with (A): BOTH rule sets must hold simultaneously; they never
+#     share a decision or an evaluated-SHA set. If the evidence source cannot
+#     supply per-entry results at all, fail closed and document (per-entry
+#     absence IS detected and treated as unresolved).
 # Obligations and eligibility are evaluated by DIFFERENT code paths sharing
 # only the inventory/evidence parsers; changing one strategy never changes
 # the other's decision logic or evaluated-SHA set. Unknown/absent/malformed/
@@ -2960,16 +3240,21 @@ strategy_check(){ # grouping merging inventory evidence records_file ledger [rep
     _ob=" $_agg_sha"
   fi
   # ---- (B) mergingStrategy eligibility (entry-level; independent path)
-  _npass=0; _nent=0; _firstbad=""
+  # EVERY entry is classified per member SHA; no first-match memory. Unresolved
+  # takes precedence over any definite failure for the final verdict message:
+  # ENTRY_UNRESOLVED / ENTRY_ERROR_* never merge-tolerated, and reporting names
+  # the first (records order) unresolved entry when one exists.
+  _npass=0; _nfail=0; _nunres=0; _nent=0; _firstfail=""; _firstunres=""
   while IFS="$TAB" read -r _i _pr _h _mc || [ -n "$_i$_pr$_h$_mc" ]; do
     [ -n "$_i" ] || continue
     _nent=$((_nent+1))
     _ee=$(entry_eval "$_inv" "$_ev" "$_mc" "$_ledger")
     case $_ee in
       entry-pass) _npass=$((_npass+1)) ;;
-      entry-failing) [ -z "$_firstbad" ] && _firstbad="$_mc:entry-failing" ;;
-      entry-pending) [ -z "$_firstbad" ] && _firstbad="$_mc:entry-pending" ;;
-      entry-unverifiable:*) [ -z "$_firstbad" ] && _firstbad="$_mc:$_ee" ;;
+      entry-failing) _nfail=$((_nfail+1)); [ -z "$_firstfail" ] && _firstfail="$_mc:entry-failing" ;;
+      entry-pending) _nunres=$((_nunres+1)); [ -z "$_firstunres" ] && _firstunres="$_mc:entry-pending" ;;
+      entry-unverifiable:*|entry-error-invalid-input|entry-error-infrastructure) _nunres=$((_nunres+1)); [ -z "$_firstunres" ] && _firstunres="$_mc:$_ee" ;;
+      *) _nunres=$((_nunres+1)); [ -z "$_firstunres" ] && _firstunres="$_mc:$_ee" ;;
     esac
   done < "$_mem"
   # obligations evaluation (in records order)
@@ -2981,23 +3266,26 @@ strategy_check(){ # grouping merging inventory evidence records_file ledger [rep
     case $_r in PASS:*) : ;; *) printf '%s\n' "$_r"; rm -f "$_mem"; return 0 ;; esac
     _evaluated="$_evaluated $_s"
   done
-  # eligibility decision (independent)
+  # eligibility decision (independent path). Unresolved ALWAYS blocks (never tolerated);
+  # definite failures are tolerated under HEADGREEN only with >=1 passing entry;
+  # ALLGREEN requires every entry to pass.
+  if [ -n "$_firstunres" ]; then
+    printf 'BLOCKED_INELIGIBLE:%s\n' "$_firstunres"
+    rm -f "$_mem"; return 0
+  fi
   if [ "$_m" = "ALLGREEN" ]; then
-    if [ -n "$_firstbad" ]; then
-      printf 'BLOCKED_INELIGIBLE:%s\n' "$_firstbad"
+    if [ -n "$_firstfail" ]; then
+      printf 'BLOCKED_INELIGIBLE:%s\n' "$_firstfail"
       rm -f "$_mem"; return 0
     fi
-  else  # HEADGREEN merging: failing tolerated IF at least one entry passes; unverifiable NEVER tolerated
-    case $_firstbad in
-      *entry-unverifiable*|*entry-pending*) printf 'BLOCKED_INELIGIBLE:%s\n' "$_firstbad"; rm -f "$_mem"; return 0 ;;
-    esac
+  else  # HEADGREEN merging: definite failures tolerated IF at least one entry passes
     if [ "$_npass" -eq 0 ]; then
       echo "BLOCKED_NO_PASSING_ENTRY"; rm -f "$_mem"; return 0
     fi
   fi
   _evaluated=$(printf '%s' "$_evaluated" | tr ' ' ',' | sed 's/^,//')
   rm -f "$_mem"
-  printf 'PASS:strategy-check:grouping=%s:merging=%s:shas-evaluated=%s:eligibility=pass:entries=%s:entries-passing=%s\n' "$_g" "$_m" "$_evaluated" "$_nent" "$_npass"
+  printf 'PASS:strategy-check:grouping=%s:merging=%s:shas-evaluated=%s:eligibility=pass:entries=%s:entries-passing=%s:entries-failing=%s:entries-unresolved=%s\n' "$_g" "$_m" "$_evaluated" "$_nent" "$_npass" "$_nfail" "$_nunres"
   return 0
 }
 # ---- candidate ref/tree binding (actual git) --------------------------------
@@ -3848,13 +4136,13 @@ for _nm in h-all h-m2fail h-aggfail h-origonly h-noctx h-headok-membersonly h-m2
 done
 REC="$WORK/g-01m.rec"
 H1=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-all.ev" "$REC" "$WORK/h-all.ledger" "$GFIX")
-case $H1 in "PASS:strategy-check:grouping=ALLGREEN:merging=ALLGREEN:shas-evaluated=$M1C,$M2C,$M3C:eligibility=pass:entries=3:entries-passing=3") ok "H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (obligations=replay member commits, eligibility=pass)" ;; *) bad "H1=$H1" ;; esac
+case $H1 in "PASS:strategy-check:grouping=ALLGREEN:merging=ALLGREEN:shas-evaluated=$M1C,$M2C,$M3C:eligibility=pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0") ok "H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (obligations=replay member commits, eligibility=pass)" ;; *) bad "H1=$H1" ;; esac
 H2=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-m2fail.ev" "$REC" "$WORK/h-m2fail.ledger" "$GFIX")
 case $H2 in "BLOCKED_FAILURE:$M2C:check:ci / build:failure") ok "H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)" ;; *) bad "H2=$H2" ;; esac
 H3=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-m2fail.ev" "$REC" "$WORK/h-m2fail.ledger" "$GFIX")
 case $H3 in "BLOCKED_INELIGIBLE:$M2C:entry-failing") ok "H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)" ;; *) bad "H3=$H3" ;; esac
 H4=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h-m2fail.ev" "$REC" "$WORK/h-m2fail.ledger" "$GFIX")
-case $H4 in "PASS:strategy-check:grouping=HEADGREEN:merging=HEADGREEN:shas-evaluated=$AGG:eligibility=pass:entries=3:entries-passing=2") ok "H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)" ;; *) bad "H4=$H4" ;; esac
+case $H4 in "PASS:strategy-check:grouping=HEADGREEN:merging=HEADGREEN:shas-evaluated=$AGG:eligibility=pass:entries=3:entries-passing=2:entries-failing=1:entries-unresolved=0") ok "H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)" ;; *) bad "H4=$H4" ;; esac
 H5=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-origonly.ev" "$REC" "$WORK/h-origonly.ledger" "$GFIX")
 case $H5 in "BLOCKED_WRONG_SHA:$M1C:check:ci / build:present-for-other-sha") ok "H5 original PR heads pass but required member commit $M1C has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)" ;; *) bad "H5=$H5" ;; esac
 H5b=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-noctx.ev" "$REC" "$WORK/h-noctx.ledger" "$GFIX")
@@ -3912,6 +4200,217 @@ case $H14 in "ERROR_INVALID_INPUT:missing-aggregate-record") ok "H14 replay reco
 { awk -F'\t' 'BEGIN{OFS="\t"} $1=="member" && $2==2 {$6=$4} {print}' "$REC" > "$WORK/h-records-badparent"; }
 H20=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h-all.ev" "$WORK/h-records-badparent" "$WORK/h-all.ledger" "$GFIX")
 case $H20 in "ERROR_INVALID_INPUT:identity-ambiguity-prhead-equals-member-commit:pr=2"|"ERROR_INVALID_INPUT:merge-member-not-two-parent:pr=2:parents=1"|"ERROR_INVALID_INPUT:merge-member-head-not-second-parent:pr=2") ok "H20 member record whose 'commit' is actually the PR head => ERROR_INVALID_INPUT (head substituted for the replay commit is detected; substitute rejected)" ;; *) bad "H20=$H20" ;; esac
+# ---- Part H2: entry-classification precedence & member-order permutation matrix ----
+# Within-entry: unresolved takes precedence over definite failure regardless of
+# inventory order. Cross-entry: the eligibility verdict is permutation-invariant;
+# reporting names the FIRST unresolved entry in records order. Grouping (obligations)
+# and merging (eligibility) stay independent in every combination.
+hdr "Part H2 — entry-classification precedence (unresolved > definite failure) and the cross-entry permutation matrix"
+# within-entry inventories: A,B,C order and C,B,A order, plus an app-bound variant
+printf 'policy\tallow-empty\tno\n' > "$WORK/h2-invA"
+printf 'require\tcheck\tctxA\t*\n' >> "$WORK/h2-invA"
+printf 'require\tcheck\tctxB\t*\n' >> "$WORK/h2-invA"
+printf 'require\tcheck\tctxC\t*\n' >> "$WORK/h2-invA"
+printf 'policy\tallow-empty\tno\n' > "$WORK/h2-invB"
+printf 'require\tcheck\tctxC\t*\n' >> "$WORK/h2-invB"
+printf 'require\tcheck\tctxB\t*\n' >> "$WORK/h2-invB"
+printf 'require\tcheck\tctxA\t*\n' >> "$WORK/h2-invB"
+printf 'policy\tallow-empty\tno\n' > "$WORK/h2-invApp"
+printf 'require\tcheck\tctxA\t*\n' >> "$WORK/h2-invApp"
+printf 'require\tcheck\tctxB\t777\n' >> "$WORK/h2-invApp"
+printf 'require\tcheck\tctxC\t*\n' >> "$WORK/h2-invApp"
+h2rec(){ # name r1 r2 ... : raw records file (page-less) for a single-SHA subject scenario
+  _n=$1; shift; : > "$WORK/$_n.raw"
+  for _r in "$@"; do printf '%b\n' "$_r" >> "$WORK/$_n.raw"; done
+  awk '!seen[$0]++' "$WORK/$_n.raw" > "$WORK/$_n.raw.dd" && mv "$WORK/$_n.raw.dd" "$WORK/$_n.raw"
+  mkone "$WORK" "$_n" "$WORK/$_n.raw"
+}
+# W1: ctxA FAIL + ctxB PENDING + ctxC PASS — same verdict in both inventory orders (unresolved wins)
+h2rec h2w1 \
+  "check\t$TEST\tctxA\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxB\tin_progress\t-\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tsuccess\t100\t1000"
+W1a=$(checks_eval "$WORK/h2-invA" "$WORK/h2w1.ev" "$TEST" "$WORK/h2w1.ledger")
+case $W1a in BLOCKED_PENDING:$TEST:check:ctxB:in_progress) ok "W1a failure+pending+pass (A,B,C order) => BLOCKED_PENDING (unresolved takes precedence over the definite failure)" ;; *) bad "W1a=$W1a" ;; esac
+W1b=$(checks_eval "$WORK/h2-invB" "$WORK/h2w1.ev" "$TEST" "$WORK/h2w1.ledger")
+case $W1b in BLOCKED_PENDING:$TEST:check:ctxB:in_progress) ok "W1b failure+pending+pass (C,B,A order) => BLOCKED_PENDING (precedence is inventory-order-independent)" ;; *) bad "W1b=$W1b" ;; esac
+# W2: ctxA PENDING + ctxB FAIL + ctxC PASS — order-independent same pending subject
+h2rec h2w2 \
+  "check\t$TEST\tctxA\tin_progress\t-\t100\t1000" \
+  "check\t$TEST\tctxB\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tsuccess\t100\t1000"
+W2a=$(checks_eval "$WORK/h2-invA" "$WORK/h2w2.ev" "$TEST" "$WORK/h2w2.ledger")
+case $W2a in BLOCKED_PENDING:$TEST:check:ctxA:in_progress) ok "W2a pending-first scenario (A,B,C order) => BLOCKED_PENDING:ctxA" ;; *) bad "W2a=$W2a" ;; esac
+W2b=$(checks_eval "$WORK/h2-invB" "$WORK/h2w2.ev" "$TEST" "$WORK/h2w2.ledger")
+case $W2b in BLOCKED_PENDING:$TEST:check:ctxA:in_progress) ok "W2b pending-first scenario (C,B,A order) => BLOCKED_PENDING:ctxA (only unresolved item, reported regardless of order)" ;; *) bad "W2b=$W2b" ;; esac
+# W4: ctxA PENDING + ctxB ABSENT-EVERYWHERE(missing) + ctxC FAIL — order flips WHICH unresolved is first; the failure never wins either way
+h2rec h2w4 \
+  "check\t$TEST\tctxA\tin_progress\t-\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tfailure\t100\t1000"
+W4a=$(checks_eval "$WORK/h2-invA" "$WORK/h2w4.ev" "$TEST" "$WORK/h2w4.ledger")
+case $W4a in BLOCKED_PENDING:$TEST:check:ctxA:in_progress) ok "W4a pending+missing+failure (A,B,C order) => BLOCKED_PENDING:ctxA (first unresolved in inventory order)" ;; *) bad "W4a=$W4a" ;; esac
+W4b=$(checks_eval "$WORK/h2-invB" "$WORK/h2w4.ev" "$TEST" "$WORK/h2w4.ledger")
+case $W4b in BLOCKED_MISSING:$TEST:check:ctxB) ok "W4b pending+missing+failure (C,B,A order) => BLOCKED_MISSING:ctxB (first unresolved in flipped order — the failure is never reported)" ;; *) bad "W4b=$W4b" ;; esac
+# W-sha: ctxA FAIL + ctxB recorded ONLY for a different SHA => unresolved wins (wrong-SHA)
+h2rec h2wt \
+  "check\t$TEST\tctxA\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tsuccess\t100\t1000" \
+  "check\t$HA\tctxB\tcompleted\tsuccess\t100\t1000"
+WT=$(checks_eval "$WORK/h2-invA" "$WORK/h2wt.ev" "$TEST" "$WORK/h2wt.ledger")
+case $WT in BLOCKED_WRONG_SHA:$TEST:check:ctxB:present-for-other-sha) ok "W-sha failure+wrong-sha (ctxB present only for HA) => BLOCKED_WRONG_SHA:ctxB (unresolved precedence over the definite failure)" ;; *) bad "WT=$WT" ;; esac
+# W-src: ctxA FAIL + ctxB SOURCE-MISMATCH (app 888 vs required 777) => unresolved wins
+h2rec h2ws \
+  "check\t$TEST\tctxA\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxB\tcompleted\tsuccess\t888\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tsuccess\t100\t1000"
+WS=$(checks_eval "$WORK/h2-invApp" "$WORK/h2ws.ev" "$TEST" "$WORK/h2ws.ledger")
+case $WS in BLOCKED_SOURCE_MISMATCH:$TEST:check:ctxB:app=888:want=777) ok "W-src failure+source-mismatch => BLOCKED_SOURCE_MISMATCH:ctxB (unresolved precedence over definite failure)" ;; *) bad "WS=$WS" ;; esac
+# W-amb: ctxA FAIL + ctxB AMBIGUOUS (equal max ts, conflicting conclusion) => unresolved wins
+h2rec h2wa \
+  "check\t$TEST\tctxA\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxB\tcompleted\tsuccess\t100\t1000" \
+  "check\t$TEST\tctxB\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tsuccess\t100\t1000"
+WA=$(checks_eval "$WORK/h2-invA" "$WORK/h2wa.ev" "$TEST" "$WORK/h2wa.ledger")
+case $WA in BLOCKED_AMBIGUOUS:$TEST:check:ctxB:equal-max-ts-conflict) ok "W-amb failure+ambiguous => BLOCKED_AMBIGUOUS:ctxB (equal-max-ts ambiguity is unresolved; never a conclusive failure)" ;; *) bad "WA=$WA" ;; esac
+# W-allpass / W-allfail (no unresolved anywhere: failure reporting is first-in-inventory-order)
+h2rec h2wp \
+  "check\t$TEST\tctxA\tcompleted\tsuccess\t100\t1000" \
+  "check\t$TEST\tctxB\tcompleted\tsuccess\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tneutral\t100\t1000"
+WP=$(checks_eval "$WORK/h2-invA" "$WORK/h2wp.ev" "$TEST" "$WORK/h2wp.ledger")
+case $WP in PASS:$TEST:contexts=3) ok "W-allpass => PASS:contexts=3 (success+neutral are passing conclusions)" ;; *) bad "WP=$WP" ;; esac
+h2rec h2wf \
+  "check\t$TEST\tctxA\tcompleted\tfailure\t100\t1000" \
+  "check\t$TEST\tctxB\tcompleted\ttimed_out\t100\t1000" \
+  "check\t$TEST\tctxC\tcompleted\tcancelled\t100\t1000"
+WF_a=$(checks_eval "$WORK/h2-invA" "$WORK/h2wf.ev" "$TEST" "$WORK/h2wf.ledger")
+case $WF_a in BLOCKED_FAILURE:$TEST:check:ctxA:failure) ok "W-allfail (A,B,C order) => BLOCKED_FAILURE:ctxA (deterministic first-in-inventory failure reporting when nothing is unresolved)" ;; *) bad "WF_a=$WF_a" ;; esac
+WF_b=$(checks_eval "$WORK/h2-invB" "$WORK/h2wf.ev" "$TEST" "$WORK/h2wf.ledger")
+case $WF_b in BLOCKED_FAILURE:$TEST:check:ctxC:cancelled) ok "W-allfail (C,B,A order) => BLOCKED_FAILURE:ctxC (same deterministic rule under flipped order)" ;; *) bad "WF_b=$WF_b" ;; esac
+# strategy-level fixtures: member-level ci/build outcome control + shared deploy-gate
+# NOTE: in this harness's MERGE replay the aggregate IS member 3 (structural), so a
+# distinct-aggregate fixture needs a SYNTHETIC aggregate SHA. HE is recorded with an
+# always-green evidence set in every h2s fixture; member states are independent.
+h2s(){ # name m1 m2 m3 : member ci/build states; deploy-gate success everywhere; HE (synthetic aggregate) green
+  _n=$1; shift
+  _m1=$1; _m2=$2; _m3=$3
+  : > "$WORK/$_n.raw"
+  _n_i=0
+  for _pair in "$M1C:$_m1" "$M2C:$_m2" "$M3C:$_m3"; do
+    _sha=${_pair%%:*}; _st=${_pair##*:}
+    case $_st in
+      pass) printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t1000\n' "$_sha" >> "$WORK/$_n.raw" ;;
+      fail) printf 'check\t%s\tci / build\tcompleted\tfailure\t100\t1000\n' "$_sha" >> "$WORK/$_n.raw" ;;
+      pend) printf 'check\t%s\tci / build\tin_progress\t-\t100\t1000\n' "$_sha" >> "$WORK/$_n.raw" ;;
+    esac
+    printf 'check\t%s\tdeploy-gate\tcompleted\tsuccess\t777\t1000\n' "$_sha" >> "$WORK/$_n.raw"
+  done
+  printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t1000\n' "$HE" >> "$WORK/$_n.raw"
+  printf 'check\t%s\tdeploy-gate\tcompleted\tsuccess\t777\t1000\n' "$HE" >> "$WORK/$_n.raw"
+  awk '!seen[$0]++' "$WORK/$_n.raw" > "$WORK/$_n.raw.dd" && mv "$WORK/$_n.raw.dd" "$WORK/$_n.raw"
+  mkone "$WORK" "$_n" "$WORK/$_n.raw"
+}
+h2s h2s-fu1 fail pass pass
+h2s h2s-fu2 fail pend pass
+h2s h2s-fu9 fail pend pend
+h2s h2s-fu7 fail fail fail
+h2s h2s-fu8 pass fail fail
+# synthetic-aggregate records: real member lines, distinct aggregate HE (tree HF)
+{ awk -F'\t' '$1=="member"{print}' "$REC"; printf 'aggregate\t%s\t%s\tMERGE\tmembers=3\n' "$HE" "$HF"; } > "$WORK/h2syn.rec"
+SYNREC="$WORK/h2syn.rec"
+# S-fu1 failure only: the 4 grouping×merging combinations
+S11=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h2s-fu1.ev" "$SYNREC" "$WORK/h2s-fu1.ledger")
+case $S11 in "BLOCKED_FAILURE:$M1C:check:ci / build:failure") ok "S-fu1 ALLGREEN×ALLGREEN: obligations bind on the failing member => BLOCKED_FAILURE (grouping path independent of merging)" ;; *) bad "S11=$S11" ;; esac
+S12=$(strategy_check ALLGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu1.ev" "$SYNREC" "$WORK/h2s-fu1.ledger")
+case $S12 in "BLOCKED_FAILURE:$M1C:check:ci / build:failure") ok "S-fu1 ALLGREEN×HEADGREEN: obligations still block before eligibility is reached => BLOCKED_FAILURE (merging cannot rescue an obligations failure)" ;; *) bad "S12=$S12" ;; esac
+S13=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-inv" "$WORK/h2s-fu1.ev" "$SYNREC" "$WORK/h2s-fu1.ledger")
+case $S13 in BLOCKED_INELIGIBLE:$M1C:entry-failing) ok "S-fu1 HEADGREEN×ALLGREEN: aggregate passes obligations; ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:entry-failing" ;; *) bad "S13=$S13" ;; esac
+S14=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu1.ev" "$SYNREC" "$WORK/h2s-fu1.ledger")
+case $S14 in "PASS:strategy-check:grouping=HEADGREEN:merging=HEADGREEN:shas-evaluated=$HE:eligibility=pass:entries=3:entries-passing=2:entries-failing=1:entries-unresolved=0") ok "S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0" ;; *) bad "S14=$S14" ;; esac
+# S-fu2 failure + unresolved + pass: 4 combinations (unresolved precedence inside eligibility)
+S21=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h2s-fu2.ev" "$SYNREC" "$WORK/h2s-fu2.ledger")
+case $S21 in "BLOCKED_FAILURE:$M1C:check:ci / build:failure") ok "S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE" ;; *) bad "S21=$S21" ;; esac
+S22=$(strategy_check ALLGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu2.ev" "$SYNREC" "$WORK/h2s-fu2.ledger")
+case $S22 in "BLOCKED_FAILURE:$M1C:check:ci / build:failure") ok "S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE" ;; *) bad "S22=$S22" ;; esac
+S23=$(strategy_check HEADGREEN ALLGREEN "$WORK/h-inv" "$WORK/h2s-fu2.ev" "$SYNREC" "$WORK/h2s-fu2.ledger")
+case $S23 in BLOCKED_INELIGIBLE:$M2C:entry-pending) ok "S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:$M2C:entry-pending" ;; *) bad "S23=$S23" ;; esac
+S24=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu2.ev" "$SYNREC" "$WORK/h2s-fu2.ledger")
+case $S24 in BLOCKED_INELIGIBLE:$M2C:entry-pending) ok "S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:$M2C:entry-pending" ;; *) bad "S24=$S24" ;; esac
+# S-fu9: fail + 2 unresolved, member records permuted 6 ways × 2 merging modes.
+# The eligibility verdict is permutation-invariant; the reported entry is the
+# first UNRESOLVED member in RECORDS order. (Topology verification is skipped:
+# permuted records are an ordering probe, not a replay.)
+permrec(){ # out order(comma): renumber member lines sequentially in the given order; aggregate line preserved
+  _out=$1; _ord=$2
+  : > "$_out"
+  _i=0
+  for _m in $(printf '%s' "$_ord" | tr ',' ' '); do
+    _i=$((_i+1))
+    awk -F'\t' -v i="$_i" -v m="$_m" 'BEGIN{OFS="\t"} $1=="member" && $2==m {$2=i; print}' "$SYNREC" >> "$_out"
+  done
+  awk -F'\t' '$1=="aggregate"{print}' "$SYNREC" >> "$_out"
+}
+for _order in 1,2,3 1,3,2 2,1,3 2,3,1 3,1,2 3,2,1; do
+  case $_order in
+    1,2,*) _exp=$M2C ;;
+    1,3,*) _exp=$M3C ;;
+    2,*)   _exp=$M2C ;;
+    3,*)   _exp=$M3C ;;
+  esac
+  permrec "$WORK/h2perm.rec" "$_order"
+  for _mode in ALLGREEN HEADGREEN; do
+    _r=$(strategy_check HEADGREEN "$_mode" "$WORK/h-inv" "$WORK/h2s-fu9.ev" "$WORK/h2perm.rec" "$WORK/h2s-fu9.ledger")
+    case $_r in "BLOCKED_INELIGIBLE:$_exp:entry-pending") ok "S-fu9 permutation [$_order] merging=$_mode => BLOCKED_INELIGIBLE:$(basename $_exp | cut -c1-8)…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)" ;; *) bad "S-fu9 perm=$_order mode=$_mode r=$_r" ;; esac
+  done
+done
+# S-fu2 single-unresolved permutations (HEADGREEN merging): always the same member
+for _order in 1,2,3 1,3,2 2,1,3 2,3,1 3,1,2 3,2,1; do
+  permrec "$WORK/h2perm.rec" "$_order"
+  _r=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu2.ev" "$WORK/h2perm.rec" "$WORK/h2s-fu2.ledger")
+  case $_r in "BLOCKED_INELIGIBLE:$M2C:entry-pending") ok "S-fu2 permutation [$_order] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)" ;; *) bad "S-fu2 perm=$_order r=$_r" ;; esac
+done
+# S-fu7 all-fail: HEADGREEN cannot invent a passing entry; ALLGREEN reports first definite failure
+S71=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu7.ev" "$SYNREC" "$WORK/h2s-fu7.ledger")
+case $S71 in BLOCKED_NO_PASSING_ENTRY) ok "S-fu7 all-fail entries under HEADGREEN merging => BLOCKED_NO_PASSING_ENTRY (definite failures alone never suffice)" ;; *) bad "S71=$S71" ;; esac
+S72=$(strategy_check ALLGREEN ALLGREEN "$WORK/h-inv" "$WORK/h2s-fu7.ev" "$SYNREC" "$WORK/h2s-fu7.ledger")
+case $S72 in "BLOCKED_FAILURE:$M1C:check:ci / build:failure") ok "S-fu7 all-fail under ALLGREEN grouping+merging => obligations block on the first failing member (BLOCKED_FAILURE) before eligibility is consulted" ;; *) bad "S72=$S72" ;; esac
+# S-fu8 exactly one passing entry suffices to tolerate failures (HEADGREEN)
+S8=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu8.ev" "$SYNREC" "$WORK/h2s-fu8.ledger")
+case $S8 in "PASS:strategy-check:grouping=HEADGREEN:merging=HEADGREEN:shas-evaluated=$HE:eligibility=pass:entries=3:entries-passing=1:entries-failing=2:entries-unresolved=0") ok "S-fu8 single passing entry tolerates two failing entries (HEADGREEN) => PASS:entries-passing=1" ;; *) bad "S8=$S8" ;; esac
+# S-fu4/5/6: wrong-sha / source-mismatch / ambiguous entries are unresolved, never failing
+h2rec h2s-fu4r \
+  "check\t$M1C\tci / build\tcompleted\tfailure\t100\t1000" \
+  "check\t$M3C\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$AGG\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$M1C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$M2C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$M3C\tdeploy-gate\tcompleted\tsuccess\t777\t1000"
+S4=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu4r.ev" "$REC" "$WORK/h2s-fu4r.ledger")
+case $S4 in BLOCKED_INELIGIBLE:$M2C:entry-unverifiable:wrong-sha) ok "S-fu4 entry with evidence only for OTHER SHAs => BLOCKED_INELIGIBLE:entry-unverifiable:wrong-sha (wrong-SHA is never a failure)" ;; *) bad "S4=$S4" ;; esac
+h2rec h2s-fu5r \
+  "check\t$M1C\tci / build\tcompleted\tfailure\t100\t1000" \
+  "check\t$M2C\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$M3C\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$AGG\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$M1C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$M2C\tdeploy-gate\tcompleted\tsuccess\t888\t1000" \
+  "check\t$M3C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$AGG\tdeploy-gate\tcompleted\tsuccess\t777\t1000"
+S5=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu5r.ev" "$REC" "$WORK/h2s-fu5r.ledger")
+case $S5 in BLOCKED_INELIGIBLE:$M2C:entry-unverifiable:source-mismatch) ok "S-fu5 entry whose required App id is 888 vs required 777 => BLOCKED_INELIGIBLE:entry-unverifiable:source-mismatch (source-mismatch is never a failure)" ;; *) bad "S5=$S5" ;; esac
+h2rec h2s-fu6r \
+  "check\t$M1C\tci / build\tcompleted\tfailure\t100\t1000" \
+  "check\t$M2C\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$M2C\tci / build\tcompleted\tfailure\t100\t1000" \
+  "check\t$M3C\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$AGG\tci / build\tcompleted\tsuccess\t100\t1000" \
+  "check\t$M1C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$M2C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$M3C\tdeploy-gate\tcompleted\tsuccess\t777\t1000" \
+  "check\t$AGG\tdeploy-gate\tcompleted\tsuccess\t777\t1000"
+S6=$(strategy_check HEADGREEN HEADGREEN "$WORK/h-inv" "$WORK/h2s-fu6r.ev" "$REC" "$WORK/h2s-fu6r.ledger")
+case $S6 in BLOCKED_INELIGIBLE:$M2C:entry-unverifiable:ambiguous) ok "S-fu6 entry with equal-max-ts conflicting records => BLOCKED_INELIGIBLE:entry-unverifiable:ambiguous (ambiguity is never a conclusive failure)" ;; *) bad "S6=$S6" ;; esac
 cd "$WORK" 2>/dev/null || cd /
 # ---- Part I: enum validation (fail closed, before any replay) ----------------
 hdr "Part I — merge-method and strategy input validation (fail closed before any replay)"
@@ -4180,7 +4679,7 @@ K02b=$(checks_eval "$K/inv-k02" "$K/k02.ev" "$KT1" "$K/k02.ledger")
 kt_mk k03 graphql
 printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k03/page-1.rec"
 printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k03/page-2.rec"
-printf 'source graphql\npage 1 req - end cur1 next true\npage 2 req WRONGCURSOR end - next false\n' > "$K/mock-k03/manifest"
+printf 'source graphql\npage 1 req - end cur1 next true\npage 2 req d3Jvbmc= end - next false\n' > "$K/mock-k03/manifest"
 collect_ledger "$K/mock-k03" graphql "$K/k03.ev" "$K/k03.ledger" >/dev/null
 K03=$(ledger_verify "$K/k03.ev" "$K/k03.ledger")
 case $K03 in BLOCKED_PAGINATION:ledger-structure:cursor-continuity-broken:page-2) ok "K03 page 2 req-cursor != page 1 endCursor => BLOCKED_PAGINATION (cursor continuity is mandatory)" ;; *) bad "K03=$K03" ;; esac
@@ -4235,29 +4734,30 @@ sed 's/^pages\t3$/pages\t2/' "$K/k02.ledger" > "$K/k12.ledger"
 K12=$(ledger_verify "$K/k02.ev" "$K/k12.ledger")
 case $K12 in BLOCKED_PAGINATION:ledger-structure:pages-count-mismatch:*) ok "K12 pages trailer disagrees with the page records => BLOCKED_PAGINATION" ;; *) bad "K12=$K12" ;; esac
 # K13 page order swapped in the ledger
-awk -F'\t' '$1!="page"{print; next} {pg[$2]=$0} END{print pg[2]; print pg[1]; print pg[3]}' "$K/k02.ledger" > "$K/k13.ledger"
+awk -F'\t' '$1=="page"{pg[$2]=$0; next} {np[++m]=$0} END{print np[1]; print np[2]; print pg[2]; print pg[1]; print pg[3]; print np[3]; print np[4]; print np[5]}' "$K/k02.ledger" > "$K/k13.ledger"
 K13=$(ledger_verify "$K/k02.ev" "$K/k13.ledger")
 case $K13 in BLOCKED_PAGINATION:ledger-structure:page-order:*) ok "K13 ledger pages reordered => BLOCKED_PAGINATION (ordered page identity enforced)" ;; *) bad "K13=$K13" ;; esac
 # K14 REST next-link chain (opaque link tokens in the documented grammar) => OK
 kt_mk k14 rest
 printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k14/page-1.rec"
 printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2" > "$K/mock-k14/page-2.rec"
-printf 'source rest\npage 1 req - end tok-abc next true\npage 2 req tok-abc end - next false\n' > "$K/mock-k14/manifest"
+printf 'source rest\npage 1 req - end dG9rYWJj next true\npage 2 req dG9rYWJj end - next false\n' > "$K/mock-k14/manifest"
 collect_ledger "$K/mock-k14" rest "$K/k14.ev" "$K/k14.ledger" >/dev/null
 K14=$(ledger_verify "$K/k14.ev" "$K/k14.ledger")
 case $K14 in OK) ok "K14 REST next-link chain (opaque link tokens, termination by ABSENT next link) => OK" ;; *) bad "K14=$K14" ;; esac
-# K14b raw-URL next links are outside the documented cursor grammar and are rejected, never parsed
+# K14b full rel="next" URLs (query strings incl. '&' and '=') round-trip byte-exactly (never parsed, never normalized)
 kt_mk k14b rest
 printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k14b/page-1.rec"
-printf 'source rest\npage 1 req - end https://api.example/x?page=2 next true\n' > "$K/mock-k14b/manifest"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2" > "$K/mock-k14b/page-2.rec"
+printf 'source rest\npage 1 req - end https://api.example/x?page=2&per_page=100&cursor=abc+def%%2Fghi%%3D%%3D next true\npage 2 req https://api.example/x?page=2&per_page=100&cursor=abc+def%%2Fghi%%3D%%3D end - next false\n' > "$K/mock-k14b/manifest"
 collect_ledger "$K/mock-k14b" rest "$K/k14b.ev" "$K/k14b.ledger" >/dev/null
 K14b=$(ledger_verify "$K/k14b.ev" "$K/k14b.ledger")
-case $K14b in BLOCKED_PAGINATION:ledger-structure:page-end-cursor:1) ok "K14b raw-URL next link is not a valid cursor token => BLOCKED_PAGINATION (mock fixtures use opaque tokens; URLs are never parsed as commands or paths)" ;; *) bad "K14b=$K14b" ;; esac
+case $K14b in OK) ok "K14b full rel=next URL with & = + % / round-trips byte-exactly => OK (never parsed, never normalized; recorded as supplied by the collector)" ;; *) bad "K14b=$K14b" ;; esac
 # K15 REST broken chain
 kt_mk k15 rest
 printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k15/page-1.rec"
 printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT2" > "$K/mock-k15/page-2.rec"
-printf 'source rest\npage 1 req - end tok-abc next true\npage 2 req tok-OTHER end - next false\n' > "$K/mock-k15/manifest"
+printf 'source rest\npage 1 req - end dG9rYWJj next true\npage 2 req dG9rWFla end - next false\n' > "$K/mock-k15/manifest"
 collect_ledger "$K/mock-k15" rest "$K/k15.ev" "$K/k15.ledger" >/dev/null
 K15=$(ledger_verify "$K/k15.ev" "$K/k15.ledger")
 case $K15 in BLOCKED_PAGINATION:ledger-structure:cursor-continuity-broken:page-2) ok "K15 REST next-link chain broken (page 2 req != page 1 next link) => BLOCKED_PAGINATION" ;; *) bad "K15=$K15" ;; esac
@@ -4266,10 +4766,11 @@ cp "$K/k01.ev" "$K/k16.ev"
 printf 'check\t1\t%s\tci / build\tcompleted\tsuccess\t999\t10\n' "$KT2" >> "$K/k16.ev"
 K16=$(ledger_verify "$K/k16.ev" "$K/k01.ledger")
 case $K16 in BLOCKED_PAGINATION:page-record-count-mismatch:page-1:*) ok "K16 extra record in evidence not covered by the ledger => BLOCKED_PAGINATION (records must be in the ledger)" ;; *) bad "K16=$K16" ;; esac
-# K17 coherent envelope tamper (both sides of continuity edited) — page digests unchanged, set-digest must catch it
-sed -e 's/cur1/curX/g' -e 's/end1/curX/' "$K/k02.ledger" > "$K/k17.ledger"
+# K17 coherent envelope tamper (both sides of continuity edited consistently at the base64 layer) — page digests unchanged, set-digest MUST catch it
+_b_cur1=$(b64enc cur1); _b_curX=$(b64enc curX)
+sed -e "s|$_b_cur1|$_b_curX|g" "$K/k02.ledger" > "$K/k17.ledger"
 K17=$(ledger_verify "$K/k02.ev" "$K/k17.ledger")
-case $K17 in BLOCKED_PAGINATION:set-digest-mismatch|BLOCKED_PAGINATION:ledger-structure:cursor-continuity-broken:*) ok "K17 coherent envelope tamper breaks the set digest (or continuity) => BLOCKED_PAGINATION (no digest drift is undetectable)" ;; *) bad "K17=$K17" ;; esac
+case $K17 in BLOCKED_PAGINATION:set-digest-mismatch) ok "K17 coherent envelope tamper (both sides of continuity, page digests intact) => BLOCKED_PAGINATION:set-digest-mismatch (no digest drift is undetectable)" ;; *) bad "K17=$K17" ;; esac
 # K18 duplicate evidence record (identical line twice)
 cp "$K/k01.ev" "$K/k18.ev"; cat "$K/k01.ev" >> "$K/k18.ev"
 K18=$(ledger_verify "$K/k18.ev" "$K/k01.ledger")
@@ -4307,6 +4808,104 @@ K24=$(collect_ledger "$K/mock-k24" rest "$K/k24.ev" "$K/k24.ledger")
 { awk -F'\t' '$2==2' "$K/k02.ev"; awk -F'\t' '$2==1' "$K/k02.ev"; } > "$K/k25.ev"
 K25=$(ledger_verify "$K/k25.ev" "$K/k02.ledger")
 case $K25 in BLOCKED_PAGINATION:evidence-structure:evidence-first-page-not-1:*) ok "K25 evidence pages out of order => BLOCKED_PAGINATION (page identity is ordered)" ;; *) bad "K25=$K25" ;; esac
+# K26 GraphQL FINAL page may carry a non-null endCursor (hasNextPage=false is what ends the chain) => OK
+kt_mk k26 graphql
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k26/page-1.rec"
+printf 'source graphql\npage 1 req - end ZmluYWwtY3Vyc29y next false\n' > "$K/mock-k26/manifest"
+collect_ledger "$K/mock-k26" graphql "$K/k26.ev" "$K/k26.ledger" >/dev/null
+K26=$(ledger_verify "$K/k26.ev" "$K/k26.ledger")
+case $K26 in OK) ok "K26 final page with NON-null endCursor + hasNextPage=false => OK (final endCursor is legal; only hasNextPage=false terminates)" ;; *) bad "K26=$K26" ;; esac
+# K27 immediate repeat: a page whose endCursor equals its own request token (followed twice) => BLOCKED
+kt_mk k27 graphql
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k27/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k27/page-2.rec"
+printf 'source graphql\npage 1 req - end aW1tZWRpYXRlLXJlcGVhdA== next true\npage 2 req aW1tZWRpYXRlLXJlcGVhdA== end aW1tZWRpYXRlLXJlcGVhdA== next true\n' > "$K/mock-k27/manifest"
+collect_ledger "$K/mock-k27" graphql "$K/k27.ev" "$K/k27.ledger" >/dev/null
+K27=$(ledger_verify "$K/k27.ev" "$K/k27.ledger")
+case $K27 in BLOCKED_PAGINATION:ledger-structure:token-cycle:page-2:immediate-repeat) ok "K27 non-terminal page returns its OWN request token (immediate repeat) => BLOCKED_PAGINATION:token-cycle (a followed token may not be followed immediately again)" ;; *) bad "K27=$K27" ;; esac
+# K28 A->B->A cycle: a non-final page returns a token already seen, continuity otherwise intact => BLOCKED
+kt_mk k28 graphql
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k28/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k28/page-2.rec"
+printf 'check\t%s\tc3\tcompleted\tsuccess\t100\t12\n' "$KT1" > "$K/mock-k28/page-3.rec"
+printf 'source graphql\npage 1 req - end VG9rZW4tQQ== next true\npage 2 req VG9rZW4tQQ== end VG9rZW4tQg== next true\npage 3 req VG9rZW4tQg== end VG9rZW4tQQ== next true\n' > "$K/mock-k28/manifest"
+collect_ledger "$K/mock-k28" graphql "$K/k28.ev" "$K/k28.ledger" >/dev/null
+K28=$(ledger_verify "$K/k28.ev" "$K/k28.ledger")
+case $K28 in BLOCKED_PAGINATION:ledger-structure:token-cycle:page-3:next-token-already-seen) ok "K28 A->B->A token cycle (non-final page returns an already-seen token) => BLOCKED_PAGINATION:token-cycle (case-sensitive exact equality)" ;; *) bad "K28=$K28" ;; esac
+# K29 REST: rel="next" URL cycle (the client would loop forever) => BLOCKED
+kt_mk k29 rest
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k29/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k29/page-2.rec"
+printf 'check\t%s\tc3\tcompleted\tsuccess\t100\t12\n' "$KT1" > "$K/mock-k29/page-3.rec"
+printf 'source rest\npage 1 req - end https://api.example/items?page=2&per_page=100 next true\npage 2 req https://api.example/items?page=2&per_page=100 end https://api.example/items?page=3&per_page=100 next true\npage 3 req https://api.example/items?page=3&per_page=100 end https://api.example/items?page=2&per_page=100 next true\n' > "$K/mock-k29/manifest"
+collect_ledger "$K/mock-k29" rest "$K/k29.ev" "$K/k29.ledger" >/dev/null
+K29=$(ledger_verify "$K/k29.ev" "$K/k29.ledger")
+case $K29 in BLOCKED_PAGINATION:ledger-structure:token-cycle:page-3:next-token-already-seen) ok "K29 REST rel=next URL cycle (page 3 points back at page 2's URL) => BLOCKED_PAGINATION:token-cycle (exact full-URL equality, no normalization)" ;; *) bad "K29=$K29" ;; esac
+# K30 trailer records out of canonical order (pages before total) => BLOCKED
+{ awk -F'\t' '$1=="total"{t=$0; next} $1=="pages"{print $0; print t; next} {print}' "$K/k02.ledger"; } > "$K/k30.ledger"
+K30=$(ledger_verify "$K/k02.ev" "$K/k30.ledger")
+case $K30 in BLOCKED_PAGINATION:ledger-structure:trailer-order:*) ok "K30 pages trailer before total (fixed-order trailer grammar violated) => BLOCKED_PAGINATION:trailer-order" ;; *) bad "K30=$K30" ;; esac
+# K31 byte-identical duplicate total trailer (no last-wins) => BLOCKED
+sed '/^total\t/{p}' "$K/k02.ledger" > "$K/k31.ledger"
+K31=$(ledger_verify "$K/k02.ev" "$K/k31.ledger")
+case $K31 in BLOCKED_PAGINATION:ledger-structure:duplicate-or-misordered-trailer:total) ok "K31 duplicate byte-identical total trailer => BLOCKED_PAGINATION (no last-wins)" ;; *) bad "K31=$K31" ;; esac
+# K22b duplicate byte-identical set-digest trailer (nothing may follow/repeat the terminal trailer) => BLOCKED
+sed '/^set-digest\t/{p}' "$K/k02.ledger" > "$K/k22b.ledger"
+K22b=$(ledger_verify "$K/k02.ev" "$K/k22b.ledger")
+case $K22b in BLOCKED_PAGINATION:ledger-structure:trailer-order:*) ok "K22b duplicate set-digest trailer after the terminal trailer => BLOCKED_PAGINATION (exactly one trailer, fixed order)" ;; *) bad "K22b=$K22b" ;; esac
+# K32 REST terminal page records a rel="next" URI (terminal must carry NO next URI) => BLOCKED
+kt_mk k32 rest
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k32/page-1.rec"
+printf 'source rest\npage 1 req - end https://api.example/items?page=2 next false\n' > "$K/mock-k32/manifest"
+collect_ledger "$K/mock-k32" rest "$K/k32.ev" "$K/k32.ledger" >/dev/null
+K32=$(ledger_verify "$K/k32.ev" "$K/k32.ledger")
+case $K32 in BLOCKED_PAGINATION:ledger-structure:rest-terminal-with-next-uri:page-1) ok "K32 REST next=false WITH a recorded rel=next URI => BLOCKED_PAGINATION (a terminal REST page must record NO next link)" ;; *) bad "K32=$K32" ;; esac
+# K33 REST next=true WITHOUT a rel="next" URI => BLOCKED
+kt_mk k33 rest
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k33/page-1.rec"
+printf 'source rest\npage 1 req - end - next true\n' > "$K/mock-k33/manifest"
+collect_ledger "$K/mock-k33" rest "$K/k33.ev" "$K/k33.ledger" >/dev/null
+K33=$(ledger_verify "$K/k33.ev" "$K/k33.ledger")
+case $K33 in BLOCKED_PAGINATION:ledger-structure:has-next-without-end-cursor:page-1) ok "K33 REST hasNextPage-equivalent (next=true) with NO recorded rel=next URI => BLOCKED_PAGINATION" ;; *) bad "K33=$K33" ;; esac
+# K34 documented GitHub GraphQL endCursor round-trips BYTE-EXACT (incl. '+' '/' '=' padding) => OK
+kt_mk k34 graphql
+GCUR='Y3Vyc29yOnYyOpHOUH8B7g=='
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k34/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k34/page-2.rec"
+printf 'source graphql\npage 1 req - end %s next true\npage 2 req %s end - next false\n' "$GCUR" "$GCUR" > "$K/mock-k34/manifest"
+collect_ledger "$K/mock-k34" graphql "$K/k34.ev" "$K/k34.ledger" >/dev/null
+K34=$(ledger_verify "$K/k34.ev" "$K/k34.ledger")
+_k34rt=$(b64dec "$(awk -F'\t' '$1=="page" && $2==1 {print $4}' "$K/k34.ledger")")
+{ [ "$K34" = "OK" ] && [ "$_k34rt" = "$GCUR" ]; } && ok "K34 documented opaque endCursor ($GCUR) round-trips byte-exact through the ledger => OK (never decoded/normalized by the chain)" || bad "K34 verify=$K34 roundtrip=[$_k34rt]"
+# K34b opaque cursor containing '+' and '/' round-trips byte-exact => OK
+kt_mk k34b graphql
+GCUR2='ab+c/d=='
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k34b/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k34b/page-2.rec"
+printf 'source graphql\npage 1 req - end %s next true\npage 2 req %s end - next false\n' "$GCUR2" "$GCUR2" > "$K/mock-k34b/manifest"
+collect_ledger "$K/mock-k34b" graphql "$K/k34b.ev" "$K/k34b.ledger" >/dev/null
+K34b=$(ledger_verify "$K/k34b.ev" "$K/k34b.ledger")
+_k34brt=$(b64dec "$(awk -F'\t' '$1=="page" && $2==1 {print $4}' "$K/k34b.ledger")")
+{ [ "$K34b" = "OK" ] && [ "$_k34brt" = "$GCUR2" ]; } && ok "K34b opaque cursor with '+' and '/' (ab+c/d==) round-trips byte-exact => OK (no alphabet restriction)" || bad "K34b verify=$K34b roundtrip=[$_k34brt]"
+# K35 single-byte tamper inside the opaque '+'-bearing cursor (flip one base64 char in page 1's end field) => BLOCKED
+awk -F'\t' 'BEGIN{OFS="\t"} $1=="page" && $2==1 {$4 = substr($4,1,1) ((substr($4,2,1)=="A") ? "B" : "A") substr($4,3)} {print}' "$K/k34b.ledger" > "$K/k35.ledger"
+K35=$(ledger_verify "$K/k34b.ev" "$K/k35.ledger")
+case $K35 in BLOCKED_PAGINATION:ledger-structure:cursor-continuity-broken:*|BLOCKED_PAGINATION:ledger-structure:page-req-cursor:*|BLOCKED_PAGINATION:set-digest-mismatch) ok "K35 one-byte tamper in an opaque '+'-bearing cursor => BLOCKED_PAGINATION (tampered token is never accepted)" ;; *) bad "K35=$K35" ;; esac
+# K36 FINAL page may carry a token equal to an earlier followed token (followed-tokens-only rule) => OK
+kt_mk k36 graphql
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$K/mock-k36/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$K/mock-k36/page-2.rec"
+printf 'source graphql\npage 1 req - end Zm9sbG93ZWQtYWxyZWFkeQ== next true\npage 2 req Zm9sbG93ZWQtYWxyZWFkeQ== end Zm9sbG93ZWQtYWxyZWFkeQ== next false\n' > "$K/mock-k36/manifest"
+collect_ledger "$K/mock-k36" graphql "$K/k36.ev" "$K/k36.ledger" >/dev/null
+K36=$(ledger_verify "$K/k36.ev" "$K/k36.ledger")
+case $K36 in OK) ok "K36 final page echoes an earlier token (never followed: hasNextPage=false) => OK (token-cycle rules apply to FOLLOWED tokens only)" ;; *) bad "K36=$K36" ;; esac
+# K37 record after the terminal trailer => BLOCKED; nothing may follow set-digest
+{ cat "$K/k02.ledger"; printf 'bogus-record\tx\n'; } > "$K/k37.ledger"
+K37=$(ledger_verify "$K/k02.ev" "$K/k37.ledger")
+case $K37 in BLOCKED_PAGINATION:ledger-structure:trailer-content-after-set-digest:*) ok "K37 content after the terminal trailer => BLOCKED_PAGINATION (nothing may follow set-digest)" ;; *) bad "K37=$K37" ;; esac
+{ cat "$K/k02.ledger"; printf 'pagination\tnever\n'; } > "$K/k37b.ledger"
+K37b=$(ledger_verify "$K/k02.ev" "$K/k37b.ledger")
+case $K37b in BLOCKED_PAGINATION:ledger-structure:trailer-content-after-set-digest:*) ok "K37b 'pagination' record after the terminal trailer => BLOCKED_PAGINATION (trailer grammar is closed)" ;; *) bad "K37b=$K37b" ;; esac
 cd "$WORK" 2>/dev/null || cd /
 # ---- Part L: hostile-path end-to-end matrix through the serializer ----------
 hdr "Part L — hostile-path matrix (repo roots, TMPDIR, tracked filenames) through canon_fp; injection markers must never appear"
@@ -4498,10 +5097,10 @@ cd "$WORK" 2>/dev/null || cd /
 echo "================================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
 if [ "$FAIL" -eq 0 ]; then
-  echo "ALL PHASE 1.3.5 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.5 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
+  echo "ALL PHASE 1.3.6 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.6 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
   exit 0
 else
-  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.5)"
+  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.6)"
   exit 1
 fi
 ```
@@ -4509,7 +5108,7 @@ fi
 Raw output — `git version 2.39.5` (exit code **0**):
 
 ```text
-harness=re01-harness v1.3.5 invocation=re01-harness-v1.3.5.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-27T14:42:16Z
+harness=re01-harness v1.3.6 invocation=re01-harness-v1.3.6.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-27T15:18:00Z
 scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
 ================================================================
 Part A — REST/GraphQL merge identity agreement recheck
@@ -4692,7 +5291,7 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)
   PASS: H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)
   PASS: H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)
-  PASS: H5 original PR heads pass but required member commit 5fc88b76c2f045f7cb172631c128a02203209779 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
+  PASS: H5 original PR heads pass but required member commit 889d76b49e394b8ab7c031e00b86a5bffca99397 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
   PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (completeness never inferred)
   PASS: H6 context present for member SHAs but not the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence never inferred from member evidence)
   PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
@@ -4702,8 +5301,8 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
   PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
   PASS: H12 missing replay records file => ERROR_INVALID_INPUT (obligations are never derived from anything but the replay)
-  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [5fc88b76c2f045f7cb172631c128a02203209779,56ab17c926de206d55ab181ffe1252a62b19091f,169a2e9ff6f7cf50c7295a86cfd4366806760225] to aggregate [169a2e9ff6f7cf50c7295a86cfd4366806760225]; eligibility identical [pass:entries=3:entries-passing=3]
-  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [169a2e9ff6f7cf50c7295a86cfd4366806760225]; eligibility flips to BLOCKED_INELIGIBLE:56ab17c926de206d55ab181ffe1252a62b19091f:entry-failing
+  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [889d76b49e394b8ab7c031e00b86a5bffca99397,16b07fde7456946e555b7c4c424c7b0faf872b99,3ced1bdd06512ea9918662c081e90e6288025a5d] to aggregate [3ced1bdd06512ea9918662c081e90e6288025a5d]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
+  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [3ced1bdd06512ea9918662c081e90e6288025a5d]; eligibility flips to BLOCKED_INELIGIBLE:16b07fde7456946e555b7c4c424c7b0faf872b99:entry-failing
   PASS: H16 ALLGREEN grouping obligation blocks on the failing member even with HEADGREEN merging
   PASS: H18 entry evidence ABSENT for its own SHA (context exists elsewhere) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:wrong-sha (unverifiable is not failing; fail closed)
   PASS: H18b entry whose REQUIRED App id is unverifiable (888 vs required 777) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:source-mismatch (fail closed)
@@ -4711,6 +5310,53 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H22 pending entry under HEADGREEN merging => BLOCKED_INELIGIBLE (pending is not failing; fail closed)
   PASS: H14 replay records missing the aggregate record => ERROR_INVALID_INPUT (obligations never derived from partial data)
   PASS: H20 member record whose 'commit' is actually the PR head => ERROR_INVALID_INPUT (head substituted for the replay commit is detected; substitute rejected)
+================================================================
+Part H2 — entry-classification precedence (unresolved > definite failure) and the cross-entry permutation matrix
+================================================================
+  PASS: W1a failure+pending+pass (A,B,C order) => BLOCKED_PENDING (unresolved takes precedence over the definite failure)
+  PASS: W1b failure+pending+pass (C,B,A order) => BLOCKED_PENDING (precedence is inventory-order-independent)
+  PASS: W2a pending-first scenario (A,B,C order) => BLOCKED_PENDING:ctxA
+  PASS: W2b pending-first scenario (C,B,A order) => BLOCKED_PENDING:ctxA (only unresolved item, reported regardless of order)
+  PASS: W4a pending+missing+failure (A,B,C order) => BLOCKED_PENDING:ctxA (first unresolved in inventory order)
+  PASS: W4b pending+missing+failure (C,B,A order) => BLOCKED_MISSING:ctxB (first unresolved in flipped order — the failure is never reported)
+  PASS: W-sha failure+wrong-sha (ctxB present only for HA) => BLOCKED_WRONG_SHA:ctxB (unresolved precedence over the definite failure)
+  PASS: W-src failure+source-mismatch => BLOCKED_SOURCE_MISMATCH:ctxB (unresolved precedence over definite failure)
+  PASS: W-amb failure+ambiguous => BLOCKED_AMBIGUOUS:ctxB (equal-max-ts ambiguity is unresolved; never a conclusive failure)
+  PASS: W-allpass => PASS:contexts=3 (success+neutral are passing conclusions)
+  PASS: W-allfail (A,B,C order) => BLOCKED_FAILURE:ctxA (deterministic first-in-inventory failure reporting when nothing is unresolved)
+  PASS: W-allfail (C,B,A order) => BLOCKED_FAILURE:ctxC (same deterministic rule under flipped order)
+  PASS: S-fu1 ALLGREEN×ALLGREEN: obligations bind on the failing member => BLOCKED_FAILURE (grouping path independent of merging)
+  PASS: S-fu1 ALLGREEN×HEADGREEN: obligations still block before eligibility is reached => BLOCKED_FAILURE (merging cannot rescue an obligations failure)
+  PASS: S-fu1 HEADGREEN×ALLGREEN: aggregate passes obligations; ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:entry-failing
+  PASS: S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0
+  PASS: S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE
+  PASS: S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE
+  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:16b07fde7456946e555b7c4c424c7b0faf872b99:entry-pending
+  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:16b07fde7456946e555b7c4c424c7b0faf872b99:entry-pending
+  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:16b07fde…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:3ced1bdd…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu2 permutation [1,2,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [1,3,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,1,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,3,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,1,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,2,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu7 all-fail entries under HEADGREEN merging => BLOCKED_NO_PASSING_ENTRY (definite failures alone never suffice)
+  PASS: S-fu7 all-fail under ALLGREEN grouping+merging => obligations block on the first failing member (BLOCKED_FAILURE) before eligibility is consulted
+  PASS: S-fu8 single passing entry tolerates two failing entries (HEADGREEN) => PASS:entries-passing=1
+  PASS: S-fu4 entry with evidence only for OTHER SHAs => BLOCKED_INELIGIBLE:entry-unverifiable:wrong-sha (wrong-SHA is never a failure)
+  PASS: S-fu5 entry whose required App id is 888 vs required 777 => BLOCKED_INELIGIBLE:entry-unverifiable:source-mismatch (source-mismatch is never a failure)
+  PASS: S-fu6 entry with equal-max-ts conflicting records => BLOCKED_INELIGIBLE:entry-unverifiable:ambiguous (ambiguity is never a conclusive failure)
 ================================================================
 Part I — merge-method and strategy input validation (fail closed before any replay)
 ================================================================
@@ -4798,10 +5444,10 @@ Part K — pagination ledger: structure, protocol continuity, digests, evidence 
   PASS: K12 pages trailer disagrees with the page records => BLOCKED_PAGINATION
   PASS: K13 ledger pages reordered => BLOCKED_PAGINATION (ordered page identity enforced)
   PASS: K14 REST next-link chain (opaque link tokens, termination by ABSENT next link) => OK
-  PASS: K14b raw-URL next link is not a valid cursor token => BLOCKED_PAGINATION (mock fixtures use opaque tokens; URLs are never parsed as commands or paths)
+  PASS: K14b full rel=next URL with & = + % / round-trips byte-exactly => OK (never parsed, never normalized; recorded as supplied by the collector)
   PASS: K15 REST next-link chain broken (page 2 req != page 1 next link) => BLOCKED_PAGINATION
   PASS: K16 extra record in evidence not covered by the ledger => BLOCKED_PAGINATION (records must be in the ledger)
-  PASS: K17 coherent envelope tamper breaks the set digest (or continuity) => BLOCKED_PAGINATION (no digest drift is undetectable)
+  PASS: K17 coherent envelope tamper (both sides of continuity, page digests intact) => BLOCKED_PAGINATION:set-digest-mismatch (no digest drift is undetectable)
   PASS: K18 duplicated record line => BLOCKED_PAGINATION (uniqueness enforced)
   PASS: K19 tampered ledger surfaces through checks_eval as BLOCKED_PAGINATION (never PASS)
   PASS: K20 pages trailer exceeds stored page records => BLOCKED_PAGINATION
@@ -4810,6 +5456,21 @@ Part K — pagination ledger: structure, protocol continuity, digests, evidence 
   PASS: K23 empty collection: single zero-record page + allow-empty policy => PASS (contexts=0, policy recorded)
   PASS: K24 manifest/source protocol mismatch => collector refuses (never auto-normalizes)
   PASS: K25 evidence pages out of order => BLOCKED_PAGINATION (page identity is ordered)
+  PASS: K26 final page with NON-null endCursor + hasNextPage=false => OK (final endCursor is legal; only hasNextPage=false terminates)
+  PASS: K27 non-terminal page returns its OWN request token (immediate repeat) => BLOCKED_PAGINATION:token-cycle (a followed token may not be followed immediately again)
+  PASS: K28 A->B->A token cycle (non-final page returns an already-seen token) => BLOCKED_PAGINATION:token-cycle (case-sensitive exact equality)
+  PASS: K29 REST rel=next URL cycle (page 3 points back at page 2's URL) => BLOCKED_PAGINATION:token-cycle (exact full-URL equality, no normalization)
+  PASS: K30 pages trailer before total (fixed-order trailer grammar violated) => BLOCKED_PAGINATION:trailer-order
+  PASS: K31 duplicate byte-identical total trailer => BLOCKED_PAGINATION (no last-wins)
+  PASS: K22b duplicate set-digest trailer after the terminal trailer => BLOCKED_PAGINATION (exactly one trailer, fixed order)
+  PASS: K32 REST next=false WITH a recorded rel=next URI => BLOCKED_PAGINATION (a terminal REST page must record NO next link)
+  PASS: K33 REST hasNextPage-equivalent (next=true) with NO recorded rel=next URI => BLOCKED_PAGINATION
+  PASS: K34 documented opaque endCursor (Y3Vyc29yOnYyOpHOUH8B7g==) round-trips byte-exact through the ledger => OK (never decoded/normalized by the chain)
+  PASS: K34b opaque cursor with '+' and '/' (ab+c/d==) round-trips byte-exact => OK (no alphabet restriction)
+  PASS: K35 one-byte tamper in an opaque '+'-bearing cursor => BLOCKED_PAGINATION (tampered token is never accepted)
+  PASS: K36 final page echoes an earlier token (never followed: hasNextPage=false) => OK (token-cycle rules apply to FOLLOWED tokens only)
+  PASS: K37 content after the terminal trailer => BLOCKED_PAGINATION (nothing may follow set-digest)
+  PASS: K37b 'pagination' record after the terminal trailer => BLOCKED_PAGINATION (trailer grammar is closed)
 ================================================================
 Part L — hostile-path matrix (repo roots, TMPDIR, tracked filenames) through canon_fp; injection markers must never appear
 ================================================================
@@ -4861,14 +5522,14 @@ Part M — strict queue base-map contract (queue_accept/queue_replay/base_map_va
   PASS: M23 abbreviated head SHA in the map => ERROR_INVALID_INPUT:invalid-head-sha
   PASS: M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS
 ================================================================
-RESULT: 310 passed, 0 failed
-ALL PHASE 1.3.5 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.5 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+RESULT: 369 passed, 0 failed
+ALL PHASE 1.3.6 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.6 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
 
 Raw output — `git version 2.38.5` (exit code **0**):
 
 ```text
-harness=re01-harness v1.3.5 invocation=re01-harness-v1.3.5.sh git=git version 2.38.5 shell=posix-sh utc=2026-12-27T14:42:28Z
+harness=re01-harness v1.3.6 invocation=re01-harness-v1.3.6.sh git=git version 2.38.5 shell=posix-sh utc=2026-12-27T15:18:16Z
 scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
 warning: templates not found in /home/user/share/git-core/templates
 ================================================================
@@ -5056,7 +5717,7 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)
   PASS: H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)
   PASS: H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)
-  PASS: H5 original PR heads pass but required member commit cd52886489f06fae87111118afb6e9ec291c8c94 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
+  PASS: H5 original PR heads pass but required member commit 72c0a1b8e4a9f763ff0b321440def9122916a591 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
   PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (completeness never inferred)
   PASS: H6 context present for member SHAs but not the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence never inferred from member evidence)
   PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
@@ -5066,8 +5727,8 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
   PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
   PASS: H12 missing replay records file => ERROR_INVALID_INPUT (obligations are never derived from anything but the replay)
-  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [cd52886489f06fae87111118afb6e9ec291c8c94,73941287fe5045032323f0320ef26727ea8c0562,08ec5f8d4ef8e665c6dfc57d4d280d641a7e9175] to aggregate [08ec5f8d4ef8e665c6dfc57d4d280d641a7e9175]; eligibility identical [pass:entries=3:entries-passing=3]
-  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [08ec5f8d4ef8e665c6dfc57d4d280d641a7e9175]; eligibility flips to BLOCKED_INELIGIBLE:73941287fe5045032323f0320ef26727ea8c0562:entry-failing
+  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [72c0a1b8e4a9f763ff0b321440def9122916a591,3bac4e14bffbae06e2c57a1565ec9f9cf1bee088,61df78eb00b242e74e624ae7e41c6c64f4b59396] to aggregate [61df78eb00b242e74e624ae7e41c6c64f4b59396]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
+  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [61df78eb00b242e74e624ae7e41c6c64f4b59396]; eligibility flips to BLOCKED_INELIGIBLE:3bac4e14bffbae06e2c57a1565ec9f9cf1bee088:entry-failing
   PASS: H16 ALLGREEN grouping obligation blocks on the failing member even with HEADGREEN merging
   PASS: H18 entry evidence ABSENT for its own SHA (context exists elsewhere) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:wrong-sha (unverifiable is not failing; fail closed)
   PASS: H18b entry whose REQUIRED App id is unverifiable (888 vs required 777) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:source-mismatch (fail closed)
@@ -5075,6 +5736,53 @@ Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on
   PASS: H22 pending entry under HEADGREEN merging => BLOCKED_INELIGIBLE (pending is not failing; fail closed)
   PASS: H14 replay records missing the aggregate record => ERROR_INVALID_INPUT (obligations never derived from partial data)
   PASS: H20 member record whose 'commit' is actually the PR head => ERROR_INVALID_INPUT (head substituted for the replay commit is detected; substitute rejected)
+================================================================
+Part H2 — entry-classification precedence (unresolved > definite failure) and the cross-entry permutation matrix
+================================================================
+  PASS: W1a failure+pending+pass (A,B,C order) => BLOCKED_PENDING (unresolved takes precedence over the definite failure)
+  PASS: W1b failure+pending+pass (C,B,A order) => BLOCKED_PENDING (precedence is inventory-order-independent)
+  PASS: W2a pending-first scenario (A,B,C order) => BLOCKED_PENDING:ctxA
+  PASS: W2b pending-first scenario (C,B,A order) => BLOCKED_PENDING:ctxA (only unresolved item, reported regardless of order)
+  PASS: W4a pending+missing+failure (A,B,C order) => BLOCKED_PENDING:ctxA (first unresolved in inventory order)
+  PASS: W4b pending+missing+failure (C,B,A order) => BLOCKED_MISSING:ctxB (first unresolved in flipped order — the failure is never reported)
+  PASS: W-sha failure+wrong-sha (ctxB present only for HA) => BLOCKED_WRONG_SHA:ctxB (unresolved precedence over the definite failure)
+  PASS: W-src failure+source-mismatch => BLOCKED_SOURCE_MISMATCH:ctxB (unresolved precedence over definite failure)
+  PASS: W-amb failure+ambiguous => BLOCKED_AMBIGUOUS:ctxB (equal-max-ts ambiguity is unresolved; never a conclusive failure)
+  PASS: W-allpass => PASS:contexts=3 (success+neutral are passing conclusions)
+  PASS: W-allfail (A,B,C order) => BLOCKED_FAILURE:ctxA (deterministic first-in-inventory failure reporting when nothing is unresolved)
+  PASS: W-allfail (C,B,A order) => BLOCKED_FAILURE:ctxC (same deterministic rule under flipped order)
+  PASS: S-fu1 ALLGREEN×ALLGREEN: obligations bind on the failing member => BLOCKED_FAILURE (grouping path independent of merging)
+  PASS: S-fu1 ALLGREEN×HEADGREEN: obligations still block before eligibility is reached => BLOCKED_FAILURE (merging cannot rescue an obligations failure)
+  PASS: S-fu1 HEADGREEN×ALLGREEN: aggregate passes obligations; ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:entry-failing
+  PASS: S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0
+  PASS: S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE
+  PASS: S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE
+  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:3bac4e14bffbae06e2c57a1565ec9f9cf1bee088:entry-pending
+  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:3bac4e14bffbae06e2c57a1565ec9f9cf1bee088:entry-pending
+  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:3bac4e14…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:61df78eb…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu2 permutation [1,2,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [1,3,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,1,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,3,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,1,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,2,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu7 all-fail entries under HEADGREEN merging => BLOCKED_NO_PASSING_ENTRY (definite failures alone never suffice)
+  PASS: S-fu7 all-fail under ALLGREEN grouping+merging => obligations block on the first failing member (BLOCKED_FAILURE) before eligibility is consulted
+  PASS: S-fu8 single passing entry tolerates two failing entries (HEADGREEN) => PASS:entries-passing=1
+  PASS: S-fu4 entry with evidence only for OTHER SHAs => BLOCKED_INELIGIBLE:entry-unverifiable:wrong-sha (wrong-SHA is never a failure)
+  PASS: S-fu5 entry whose required App id is 888 vs required 777 => BLOCKED_INELIGIBLE:entry-unverifiable:source-mismatch (source-mismatch is never a failure)
+  PASS: S-fu6 entry with equal-max-ts conflicting records => BLOCKED_INELIGIBLE:entry-unverifiable:ambiguous (ambiguity is never a conclusive failure)
 ================================================================
 Part I — merge-method and strategy input validation (fail closed before any replay)
 ================================================================
@@ -5162,10 +5870,10 @@ Part K — pagination ledger: structure, protocol continuity, digests, evidence 
   PASS: K12 pages trailer disagrees with the page records => BLOCKED_PAGINATION
   PASS: K13 ledger pages reordered => BLOCKED_PAGINATION (ordered page identity enforced)
   PASS: K14 REST next-link chain (opaque link tokens, termination by ABSENT next link) => OK
-  PASS: K14b raw-URL next link is not a valid cursor token => BLOCKED_PAGINATION (mock fixtures use opaque tokens; URLs are never parsed as commands or paths)
+  PASS: K14b full rel=next URL with & = + % / round-trips byte-exactly => OK (never parsed, never normalized; recorded as supplied by the collector)
   PASS: K15 REST next-link chain broken (page 2 req != page 1 next link) => BLOCKED_PAGINATION
   PASS: K16 extra record in evidence not covered by the ledger => BLOCKED_PAGINATION (records must be in the ledger)
-  PASS: K17 coherent envelope tamper breaks the set digest (or continuity) => BLOCKED_PAGINATION (no digest drift is undetectable)
+  PASS: K17 coherent envelope tamper (both sides of continuity, page digests intact) => BLOCKED_PAGINATION:set-digest-mismatch (no digest drift is undetectable)
   PASS: K18 duplicated record line => BLOCKED_PAGINATION (uniqueness enforced)
   PASS: K19 tampered ledger surfaces through checks_eval as BLOCKED_PAGINATION (never PASS)
   PASS: K20 pages trailer exceeds stored page records => BLOCKED_PAGINATION
@@ -5174,6 +5882,21 @@ Part K — pagination ledger: structure, protocol continuity, digests, evidence 
   PASS: K23 empty collection: single zero-record page + allow-empty policy => PASS (contexts=0, policy recorded)
   PASS: K24 manifest/source protocol mismatch => collector refuses (never auto-normalizes)
   PASS: K25 evidence pages out of order => BLOCKED_PAGINATION (page identity is ordered)
+  PASS: K26 final page with NON-null endCursor + hasNextPage=false => OK (final endCursor is legal; only hasNextPage=false terminates)
+  PASS: K27 non-terminal page returns its OWN request token (immediate repeat) => BLOCKED_PAGINATION:token-cycle (a followed token may not be followed immediately again)
+  PASS: K28 A->B->A token cycle (non-final page returns an already-seen token) => BLOCKED_PAGINATION:token-cycle (case-sensitive exact equality)
+  PASS: K29 REST rel=next URL cycle (page 3 points back at page 2's URL) => BLOCKED_PAGINATION:token-cycle (exact full-URL equality, no normalization)
+  PASS: K30 pages trailer before total (fixed-order trailer grammar violated) => BLOCKED_PAGINATION:trailer-order
+  PASS: K31 duplicate byte-identical total trailer => BLOCKED_PAGINATION (no last-wins)
+  PASS: K22b duplicate set-digest trailer after the terminal trailer => BLOCKED_PAGINATION (exactly one trailer, fixed order)
+  PASS: K32 REST next=false WITH a recorded rel=next URI => BLOCKED_PAGINATION (a terminal REST page must record NO next link)
+  PASS: K33 REST hasNextPage-equivalent (next=true) with NO recorded rel=next URI => BLOCKED_PAGINATION
+  PASS: K34 documented opaque endCursor (Y3Vyc29yOnYyOpHOUH8B7g==) round-trips byte-exact through the ledger => OK (never decoded/normalized by the chain)
+  PASS: K34b opaque cursor with '+' and '/' (ab+c/d==) round-trips byte-exact => OK (no alphabet restriction)
+  PASS: K35 one-byte tamper in an opaque '+'-bearing cursor => BLOCKED_PAGINATION (tampered token is never accepted)
+  PASS: K36 final page echoes an earlier token (never followed: hasNextPage=false) => OK (token-cycle rules apply to FOLLOWED tokens only)
+  PASS: K37 content after the terminal trailer => BLOCKED_PAGINATION (nothing may follow set-digest)
+  PASS: K37b 'pagination' record after the terminal trailer => BLOCKED_PAGINATION (trailer grammar is closed)
 ================================================================
 Part L — hostile-path matrix (repo roots, TMPDIR, tracked filenames) through canon_fp; injection markers must never appear
 ================================================================
@@ -5233,8 +5956,8 @@ Part M — strict queue base-map contract (queue_accept/queue_replay/base_map_va
   PASS: M23 abbreviated head SHA in the map => ERROR_INVALID_INPUT:invalid-head-sha
   PASS: M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS
 ================================================================
-RESULT: 310 passed, 0 failed
-ALL PHASE 1.3.5 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.5 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+RESULT: 369 passed, 0 failed
+ALL PHASE 1.3.6 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.6 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
 
 ---
