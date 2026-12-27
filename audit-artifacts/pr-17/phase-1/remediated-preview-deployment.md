@@ -1348,7 +1348,7 @@ below interpret results produced by the authorized Decision 4 merge.
        legacy `pagination` marker record, or a missing final page ⇒
        `BLOCKED_PAGINATION:*` (the marker alone is never accepted); per
        (kind, name, SHA) the greatest-integer-UTC record governs
-       and file order is inelev; an equal-max-timestamp tie with
+       and file order is irrelevant; an equal-max-timestamp tie with
        differing outcome or App/integration id ⇒ `BLOCKED_AMBIGUOUS`;
        the context present for other SHAs but not the target ⇒
        `BLOCKED_WRONG_SHA`; the context absent entirely ⇒
@@ -1643,7 +1643,7 @@ case-sensitive equality); per-page count/SHA-256 digest, set digest,
 protocol `hasNextPage`/`rel="next"` continuity, terminal page); an
 unverifiable or tampered ledger ⇒ `BLOCKED_PAGINATION:*`, and legacy
 `pagination` marker records fail closed; per-(kind, name, SHA)
-greatest-timestamp record governs and file order is inelev;
+greatest-timestamp record governs and file order is irrelevant;
 equal-max-timestamp conflicting records ⇒ `BLOCKED_AMBIGUOUS`;
 context present for other SHAs but not the target ⇒
 `BLOCKED_WRONG_SHA`; context absent entirely ⇒ `BLOCKED_MISSING`;
