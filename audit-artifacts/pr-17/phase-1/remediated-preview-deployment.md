@@ -312,7 +312,14 @@ back unexpected deployments.
 > Phase 1.3.8 assertions preserved with unchanged expected outputs;
 > the 391 v1.3.7 assertions preserved through both revisions) — and
 > the republished harness
-> `re01-harness v1.3.8`: Sections 4.6.6, 4.6.7, Template E, and 5.1).
+> `re01-harness v1.3.8`: Sections 4.6.6, 4.6.7, Template E, and 5.1), plus
+> the **Phase 1.3.8 portability remediation** (AUD-06 Base64 capability
+> probing and `BB64_TOOL` allowlist; AUD-07 POSIX literal-TAB collector
+> `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight) — 32
+> assertion sites in the new Part N35 (33 executed when both `gawk` and
+> `mawk` are installed); the complete harness executed **536 passed,
+> 0 failed** under `dash` and `bash` in Ubuntu 26.04.1 LTS (WSL2) with
+> both AWK implementations (see Section 4.8).
 > Live merge-queue and required-check configuration remains
 > **unverified** from the authoring environment (branch-protection API:
 > HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
@@ -2329,7 +2336,7 @@ if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
 elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
 else SHELL_REC="posix-sh"; fi
 echo "harness=re01-harness v1.3.8 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
+echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); Part N35 portability remediation (AUD-06 Base64 capability probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed prefixing, AUD-08 canon3.awk NUL/dynamic-RS preflight); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
 # ---- canonical form v3 serializer (two-phase: parse, then hash; no system()) -
 # Written to $WORK at setup; used by canon_fp. The serializer parses
 # `git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id`
@@ -2417,6 +2424,79 @@ function need(oid, mode){
 }
 END{ if (rec==0 && mode=="emit"){ printf "records 0\n" > out } }
 CANON3AWK
+# AUD-08: explicit runtime capability preflight for the exact awk executable
+# used by canon3.awk. Verifies NUL-delimited record parsing (including embedded
+# newlines and literal '0' bytes), exact record contents and boundaries, and
+# dynamic RS switching (RS="\n" to read an ENVIRON-supplied map file, then
+# restoring RS="\0" for getline on the NUL-delimited stream) under the exact
+# locale used by the serializer (default: C). Fails closed with a stable
+# ERROR_INFRASTRUCTURE:* diagnostic on stderr before canon3.awk processes real
+# input or produces evidence.
+canon3_awk_preflight(){ # [awk_bin] [locale] -> 0 on pass; 1 + stderr ERROR_INFRASTRUCTURE:* on fail
+  _aw=${1:-}
+  if [ -z "$_aw" ]; then
+    _aw=$(command -v awk 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:awk-unavailable" >&2; return 1; }
+  fi
+  case $_aw in
+    /*) [ -x "$_aw" ] || { echo "ERROR_INFRASTRUCTURE:awk-unavailable" >&2; return 1; } ;;
+    *)  command -v "$_aw" >/dev/null 2>&1 || { echo "ERROR_INFRASTRUCTURE:awk-unavailable" >&2; return 1; } ;;
+  esac
+  _loc=${2:-C}
+  _pdir=${WORK:-${TMPDIR:-/tmp}}
+  _pmap=$(mktemp "$_pdir/awk-probe.XXXXXX" 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:awk-preflight-mktemp-failed" >&2; return 1; }
+  _pout=$(mktemp "$_pdir/awk-probe-out.XXXXXX" 2>/dev/null) || { rm -f "$_pmap"; echo "ERROR_INFRASTRUCTURE:awk-preflight-mktemp-failed" >&2; return 1; }
+  _pexp=$(mktemp "$_pdir/awk-probe-exp.XXXXXX" 2>/dev/null) || { rm -f "$_pmap" "$_pout"; echo "ERROR_INFRASTRUCTURE:awk-preflight-mktemp-failed" >&2; return 1; }
+  if ! printf 'k1 v1\012k2 v2\012' > "$_pmap" 2>/dev/null || ! printf 'OK:canon3-awk-nul-rs' > "$_pexp" 2>/dev/null; then
+    rm -f "$_pmap" "$_pout" "$_pexp"
+    echo "ERROR_INFRASTRUCTURE:awk-preflight-mktemp-failed" >&2
+    return 1
+  fi
+  # Capture probe stdout to a file (never a shell variable): untrusted or
+  # non-conforming awk output may contain NUL bytes, which command
+  # substitution would warn about or silently discard before comparison.
+  printf ':hdr 10\000path0 with space/and\012newline\000:hdr 20\000plain0\000' | \
+    LC_ALL="$_loc" map="$_pmap" "$_aw" '
+      BEGIN {
+        RS="\0"
+        RS="\n"
+        m = ENVIRON["map"]
+        nm = 0
+        while ((getline line < m) > 0) {
+          if (split(line, a, " ") == 2) { hm[a[1]] = a[2]; nm++ }
+        }
+        close(m)
+        RS="\0"
+        n = 0; bad = 0
+      }
+      {
+        if (n == 0) {
+          if ($0 != ":hdr 10") bad = 1
+          if ((getline p) <= 0 || p != "path0 with space/and\nnewline") bad = 2
+          n++
+        } else if (n == 1) {
+          if ($0 != ":hdr 20") bad = 3
+          if ((getline p) <= 0 || p != "plain0") bad = 4
+          n++
+        } else {
+          bad = 5
+        }
+      }
+      END {
+        if (bad == 0 && n == 2 && nm == 2 && hm["k1"] == "v1" && hm["k2"] == "v2")
+          printf "OK:canon3-awk-nul-rs"
+        else
+          exit 7
+      }
+    ' > "$_pout" 2>/dev/null
+  _prc=$?
+  if [ "$_prc" -ne 0 ] || ! LC_ALL=C cmp -s "$_pout" "$_pexp"; then
+    rm -f "$_pmap" "$_pout" "$_pexp"
+    echo "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" >&2
+    return 1
+  fi
+  rm -f "$_pmap" "$_pout" "$_pexp"
+  return 0
+}
 # ---- decision functions ----------------------------------------------------
 agree(){ # merged merged_at rest gql -> M | BLOCKED:<reason>
   [ "$1" = "true" ] || { echo "BLOCKED:not-merged"; return; }
@@ -2721,29 +2801,92 @@ sha256_file(){ # file -> exactly-64-hex digest; nonzero rc if no/failed tool
 # equality of the decoded token. Canonical form is enforced (re-encode must match);
 # non-canonical payloads are rejected fail-closed. Tokens are never used as shell
 # code, filenames, or unquoted arguments; every comparison is string equality.
-b64enc(){ # raw token (single line, non-space) -> canonical base64 on stdout; nonzero rc on tool failure
-  [ -n "${BB64_TOOL+x}" ] || {
-    if command -v base64 >/dev/null 2>&1; then BB64_TOOL=base64-gnu
-    elif command -v openssl >/dev/null 2>&1; then BB64_TOOL=openssl
-    else echo ERROR_INFRASTRUCTURE:base64-unavailable >&2; return 1; fi
-  }
-  case $BB64_TOOL in
-    base64-gnu) printf '%s' "$1" | base64 -w0 ;;
-    openssl)    printf '%s' "$1" | openssl base64 -A ;;
-    *) echo ERROR_INFRASTRUCTURE:base64-tool >&2; return 1 ;;
+# AUD-06: strict allowlist for BB64_TOOL plus mandatory encode+decode capability
+# probing before selecting or trusting any Base64 implementation.
+# Allowed explicit BB64_TOOL values: base64-gnu, base64-bsd, openssl.
+# Unset BB64_TOOL auto-probes in order: GNU base64 (-w0 / -d), BSD/macOS-style
+# base64 (no-wrap or -b 0, with -D or -d decode), then openssl (base64 -A / -d -A).
+# Any non-allowlisted override (including empty string) fails closed with
+# ERROR_INFRASTRUCTURE:base64-tool; an allowlisted override whose executable is
+# absent or fails the encode+decode probe fails closed with
+# ERROR_INFRASTRUCTURE:base64-tool-unavailable. No eval is used.
+_b64_enc_impl(){ # impl raw_token -> stdout (single line, no trailing newline)
+  case $1 in
+    base64-gnu)
+      printf '%s' "$2" | base64 -w0 ;;
+    base64-bsd-D|base64-bsd-d)
+      _b64o=$(printf '%s' "$2" | base64; _r=$?; printf '.'; exit "$_r") || return 1
+      _b64o=${_b64o%.}
+      _b64nl=$(printf '\n.'); _b64nl=${_b64nl%.}
+      case $_b64o in *"$_b64nl") _b64o=${_b64o%"$_b64nl"} ;; esac
+      printf '%s' "$_b64o" ;;
+    base64-bsd-b0-D|base64-bsd-b0-d)
+      _b64o=$(printf '%s' "$2" | base64 -b 0; _r=$?; printf '.'; exit "$_r") || return 1
+      _b64o=${_b64o%.}
+      _b64nl=$(printf '\n.'); _b64nl=${_b64nl%.}
+      case $_b64o in *"$_b64nl") _b64o=${_b64o%"$_b64nl"} ;; esac
+      printf '%s' "$_b64o" ;;
+    openssl)
+      printf '%s' "$2" | openssl base64 -A ;;
+    *) return 1 ;;
   esac
 }
-b64dec(){ # canonical base64 -> raw bytes (no trailing newline); nonzero rc on tool/format failure
-  [ -n "${BB64_TOOL+x}" ] || {
-    if command -v base64 >/dev/null 2>&1; then BB64_TOOL=base64-gnu
-    elif command -v openssl >/dev/null 2>&1; then BB64_TOOL=openssl
-    else echo ERROR_INFRASTRUCTURE:base64-unavailable >&2; return 1; fi
-  }
-  case $BB64_TOOL in
-    base64-gnu) printf '%s' "$1" | base64 -d 2>/dev/null ;;
-    openssl)    printf '%s' "$1" | openssl base64 -d -A 2>/dev/null ;;
-    *) echo ERROR_INFRASTRUCTURE:base64-tool >&2; return 1 ;;
+_b64_dec_impl(){ # impl canonical_base64 -> raw bytes on stdout
+  case $1 in
+    base64-gnu|base64-bsd-d|base64-bsd-b0-d)
+      printf '%s' "$2" | base64 -d 2>/dev/null ;;
+    base64-bsd-D|base64-bsd-b0-D)
+      printf '%s' "$2" | base64 -D 2>/dev/null ;;
+    openssl)
+      printf '%s' "$2" | openssl base64 -d -A 2>/dev/null ;;
+    *) return 1 ;;
   esac
+}
+_b64_probe_impl(){ # candidate -> 0 iff encode AND decode pass exact 73-byte unwrapped round-trip
+  _p_raw='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_sentinel'
+  _p_exp='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL19zZW50aW5lbA=='
+  case $1 in
+    base64-*) command -v base64 >/dev/null 2>&1 || return 1 ;;
+    openssl)  command -v openssl >/dev/null 2>&1 || return 1 ;;
+    *)        return 1 ;;
+  esac
+  _pe=$(_b64_enc_impl "$1" "$_p_raw" 2>/dev/null; _r=$?; printf '.'; exit "$_r") || return 1
+  [ "${_pe%.}" = "$_p_exp" ] || return 1
+  _pd=$(_b64_dec_impl "$1" "$_p_exp" 2>/dev/null; _r=$?; printf '.'; exit "$_r") || return 1
+  [ "${_pd%.}" = "$_p_raw" ] || return 1
+  return 0
+}
+_b64_select_impl(){ # sets _B64_IMPL to a verified candidate; fails closed on invalid/unavailable BB64_TOOL
+  _B64_IMPL=""
+  if [ -n "${BB64_TOOL+x}" ]; then
+    case $BB64_TOOL in
+      base64-gnu)
+        if _b64_probe_impl base64-gnu; then _B64_IMPL=base64-gnu; return 0; fi
+        echo ERROR_INFRASTRUCTURE:base64-tool-unavailable >&2; return 1 ;;
+      base64-bsd)
+        for _cand in base64-bsd-D base64-bsd-d base64-bsd-b0-D base64-bsd-b0-d; do
+          if _b64_probe_impl "$_cand"; then _B64_IMPL=$_cand; return 0; fi
+        done
+        echo ERROR_INFRASTRUCTURE:base64-tool-unavailable >&2; return 1 ;;
+      openssl)
+        if _b64_probe_impl openssl; then _B64_IMPL=openssl; return 0; fi
+        echo ERROR_INFRASTRUCTURE:base64-tool-unavailable >&2; return 1 ;;
+      *)
+        echo ERROR_INFRASTRUCTURE:base64-tool >&2; return 1 ;;
+    esac
+  fi
+  for _cand in base64-gnu base64-bsd-D base64-bsd-d base64-bsd-b0-D base64-bsd-b0-d openssl; do
+    if _b64_probe_impl "$_cand"; then _B64_IMPL=$_cand; return 0; fi
+  done
+  echo ERROR_INFRASTRUCTURE:base64-unavailable >&2; return 1
+}
+b64enc(){ # raw token (single line, non-space) -> canonical base64 on stdout; nonzero rc on tool failure
+  _b64_select_impl || return 1
+  _b64_enc_impl "$_B64_IMPL" "$1"
+}
+b64dec(){ # canonical base64 -> raw bytes (no trailing newline); nonzero rc on tool/format failure
+  _b64_select_impl || return 1
+  _b64_dec_impl "$_B64_IMPL" "$1"
 }
 # Single source of truth for STRICT canonical-base64 validation, injected into BOTH the
 # mock collector's b64canon() and the ledger verifier's phase-1 awk program (as
@@ -2824,6 +2967,18 @@ canon_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
   [ ${#_s} -eq 40 ] || { echo "BLOCKED:malformed-commit-id"; return 0; }
   git -C "$_gr" cat-file -e "${_s}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-commit"; return 0; }
   git -C "$_gr" rev-parse --verify -q "${_s}^1" >/dev/null 2>&1 || { echo "BLOCKED:root-commit"; return 0; }
+  # AUD-08: verify the exact awk executable supports NUL RS and dynamic RS switch/restore
+  # under LC_ALL=C before creating temp files, reading raw diff output, or emitting evidence.
+  _awk_bin=$(command -v awk 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:awk-unavailable" >&2; echo "BLOCKED:awk-unavailable"; return 0; }
+  _ap_err=$(canon3_awk_preflight "$_awk_bin" C 2>&1) || {
+    printf '%s\n' "$_ap_err" >&2
+    case $_ap_err in
+      ERROR_INFRASTRUCTURE:awk-unavailable) echo "BLOCKED:awk-unavailable" ;;
+      ERROR_INFRASTRUCTURE:awk-preflight-mktemp-failed) echo "BLOCKED:mktemp-failed" ;;
+      *) echo "BLOCKED:awk-nul-rs-unsupported" ;;
+    esac
+    return 0
+  }
   _raw=$(mktemp "$WORK/raw.XXXXXX") || { echo "BLOCKED:mktemp-failed"; return 0; }
   _ser=$(mktemp "$WORK/ser.XXXXXX") || { rm -f "$_raw"; echo "BLOCKED:mktemp-failed"; return 0; }
   _mf=$(mktemp "$WORK/mfst.XXXXXX") || { rm -f "$_raw" "$_ser"; echo "BLOCKED:mktemp-failed"; return 0; }
@@ -2833,7 +2988,7 @@ canon_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
   _rc=$?
   if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_mf" "$_hm"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
   LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-    out="$_mf" awk -v mode=collect -f "$WORK/canon3.awk" "$_raw"
+    out="$_mf" "$_awk_bin" -v mode=collect -f "$WORK/canon3.awk" "$_raw"
   _arc=$?
   if [ "$_arc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_mf" "$_hm"; echo "BLOCKED:serializer-failed:$_arc"; return 0; fi
   # shell-driven hashing: oids arrive from the validated manifest (40-hex only);
@@ -2859,7 +3014,7 @@ canon_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
   done < "$_mf.u"
   rm -f "$_mf" "$_mf.u"
   LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-    out="$_ser" map="$_hm" awk -v mode=emit -f "$WORK/canon3.awk" "$_raw"
+    out="$_ser" map="$_hm" "$_awk_bin" -v mode=emit -f "$WORK/canon3.awk" "$_raw"
   _arc=$?
   if [ "$_arc" -ne 0 ]; then rm -f "$_raw" "$_ser" "$_hm"; echo "BLOCKED:serializer-failed:$_arc"; return 0; fi
   _h=$(sha256_file "$_ser") || { rm -f "$_raw" "$_ser" "$_hm"; echo "BLOCKED:invalid-or-missing-sha256"; return 0; }
@@ -3465,10 +3620,11 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
   } >> "$_ld"
   _tot=0
   _i=1
+  _tab=$(printf '\t.'); _tab=${_tab%.}   # AUD-07: literal TAB (0x09), never a GNU backslash-t escape
   while [ "$_i" -le "$_npages" ]; do
     _pf="$_d/page-$_i.rec"
     [ -f "$_pf" ] || { echo "ERROR_INVALID_INPUT:mock-page-file-missing:page-$_i.rec"; return 0; }
-    sed -e "s/^check\t/check\t$_i\t/" -e "s/^status\t/status\t$_i\t/" "$_pf" > "$_pf.emit" || { rm -f "$_pf.emit"; echo "ERROR_INFRASTRUCTURE:emit-failed:page-$_i"; return 0; }
+    sed -e "s/^check${_tab}/check${_tab}${_i}${_tab}/" -e "s/^status${_tab}/status${_tab}${_i}${_tab}/" "$_pf" > "$_pf.emit" || { rm -f "$_pf.emit"; echo "ERROR_INFRASTRUCTURE:emit-failed:page-$_i"; return 0; }
     cat "$_pf.emit" >> "$_ev"
     _cnt=$(wc -l < "$_pf.emit"); _cnt=$((_cnt+0))
     _dg=$(sha256_file "$_pf.emit") || { rm -f "$_pf.emit"; echo "ERROR_INFRASTRUCTURE:sha256-failed:page-$_i"; return 0; }
@@ -6390,7 +6546,9 @@ printf 'a\nb\n' > "$HF/f"; git -C "$HF" add f; git -C "$HF" commit -qm j >/dev/n
 _h=$(git -C "$HF" rev-parse HEAD)
 LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
   git -C "$HF" diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id "${_h}^1" "$_h" > "$BH/raw" || { echo "SETUP FAIL: N32 raw"; exit 2; }
-out="$BH/mf-out" LC_ALL=C awk -v mode=collect -f "$WORK/canon3.awk" "$BH/raw"; _rc1=$?
+_n32_awk=$(command -v awk 2>/dev/null) || { echo "SETUP FAIL: N32 awk missing"; exit 2; }
+canon3_awk_preflight "$_n32_awk" C || { echo "SETUP FAIL: N32 awk preflight"; exit 2; }
+out="$BH/mf-out" LC_ALL=C "$_n32_awk" -v mode=collect -f "$WORK/canon3.awk" "$BH/raw"; _rc1=$?
 if [ "$_rc1" -eq 0 ] && [ -f "$BH/mf-out" ] && [ "$(grep -cv -E '^[0-9a-f]{40}$' "$BH/mf-out")" -eq 0 ] && [ -s "$BH/mf-out" ]; then
   ok "N32 canon3.awk collect phase receives 'out' via ENVIRON byte-exactly (hostile dir with literal backslash-t; manifest holds byte-exact 40-hex object ids)"
 else
@@ -6406,7 +6564,7 @@ while IFS= read -r _oid || [ -n "$_oid" ]; do
     printf '%s BLOCKED\n' "$_oid" >> "$BH/hm"
   fi
 done < "$BH/mf-out"
-out="$BH/ser-out" map="$BH/hm" LC_ALL=C awk -v mode=emit -f "$WORK/canon3.awk" "$BH/raw"; _rc2=$?
+out="$BH/ser-out" map="$BH/hm" LC_ALL=C "$_n32_awk" -v mode=emit -f "$WORK/canon3.awk" "$BH/raw"; _rc2=$?
 if [ "$_rc2" -eq 0 ] && grep -q '^status M$' "$BH/ser-out" 2>/dev/null; then
   ok "N32 canon3.awk emit phase reconstructs the serialization through the same ENVIRON seam (hostile paths; status M record present)"
 else
@@ -6617,7 +6775,11 @@ ex_func(){ # $1 source-file, $2 function name -> prints the verbatim function bl
 [ -f "$HARNESS_SELF" ] || { echo "SETUP FAIL: cannot re-read harness source at $HARNESS_SELF"; exit 2; }
 ex_func "$HARNESS_SELF" collect_ledger > "$N34F/funcs-collect.sh"
 ex_func "$HARNESS_SELF" sha256_file  >> "$N34F/funcs-collect.sh"
-ex_func "$HARNESS_SELF" b64enc       >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" _b64_enc_impl    >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" _b64_dec_impl    >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" _b64_probe_impl  >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" _b64_select_impl >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" b64enc           >> "$N34F/funcs-collect.sh"
 ex_func "$HARNESS_SELF" member_tuples_validate > "$N34F/funcs-bmv.sh"
 ex_func "$HARNESS_SELF" base_map_validate     >> "$N34F/funcs-bmv.sh"
 grep -q '^collect_ledger(){' "$N34F/funcs-collect.sh" || { echo "SETUP FAIL: collect_ledger extraction"; exit 2; }
@@ -6713,6 +6875,383 @@ N34S=$(member_tuples_validate "15:$P15 16:$P16")
 N34T=$(base_map_validate "$GFIX" "15:$P15" "$M/definitely-absent-n34t.bases" MERGE "$N34F/t.pairs")
 N34T_LINE=$(cat "$N34F/t.pairs" 2>/dev/null)
 [ "$N34T" = "OK" ] && [ "$N34T_LINE" = "15 $P15 -" ] && ok "N34-t base_map_validate MERGE missing-bases: single accepted pair emitted verbatim with the '-' sentinel (AUD-04 ordering preserved)" || bad "N34-t=$N34T line=$N34T_LINE"
+
+# ---- Part N35 — Portability remediation: AUD-06, AUD-07, AUD-08 ----
+hdr "Part N35 — AUD-06 Base64 probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed, AUD-08 canon3.awk NUL/dynamic-RS preflight"
+N35="$WORK/n35"; mkdir -p "$N35" || exit 2
+A06_RAW='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_sentinel'
+A06_EXP='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL19zZW50aW5lbA=='
+REAL_BASE64=$(command -v base64 2>/dev/null || true)
+REAL_OPENSSL=$(command -v openssl 2>/dev/null || true)
+REAL_SED=$(command -v sed 2>/dev/null || true)
+REAL_AWK=$(command -v awk 2>/dev/null || true)
+REAL_SH=$(command -v sh 2>/dev/null || true)
+REAL_PRINTF=$(command -v printf 2>/dev/null || true)
+# PATH-safe OpenSSL fixture: a wrapper script invokes the real binary by
+# absolute path, so stripped-PATH tests can hide base64 without breaking
+# Windows DLL loading for openssl.
+mk_openssl_wrapper(){ # dir -> creates dir/openssl
+  mkdir -p "$1"
+  cat > "$1/openssl" <<EOF
+#!$REAL_SH
+exec "$REAL_OPENSSL" "\$@"
+EOF
+  chmod +x "$1/openssl"
+}
+
+# --- AUD-06: GNU Base64 explicit & round-trip ---
+if [ -n "$REAL_BASE64" ] && BB64_TOOL=base64-gnu b64enc "$A06_RAW" >/dev/null 2>&1; then
+  A06A_E=$(BB64_TOOL=base64-gnu b64enc "$A06_RAW")
+  A06A_D=$(BB64_TOOL=base64-gnu b64dec "$A06A_E")
+  if [ "$A06A_E" = "$A06_EXP" ] && [ "$A06A_D" = "$A06_RAW" ]; then
+    ok "A06-a BB64_TOOL=base64-gnu encode/decode round-trip (73-byte padding vector, unwrapped)"
+  else
+    bad "A06-a round-trip mismatch enc=[$A06A_E] dec=[$A06A_D]"
+  fi
+else
+  bad "A06-a GNU-compatible base64 unavailable or rejected"
+fi
+
+# --- AUD-06: Faithful BSD-style wrapper (rejects -w/-w0 and -d; encodes unwrapped + trailing NL; decodes with -D) ---
+mkdir -p "$N35/bin-bsd-D"
+cat > "$N35/bin-bsd-D/base64" <<EOF
+#!$REAL_SH
+mode=enc
+for arg in "\$@"; do
+  case \$arg in
+    -w|-w*|-d|--decode|--wrap*) echo "base64: illegal option -- \$arg" >&2; exit 2 ;;
+    -D) mode=dec ;;
+    *) echo "base64: unexpected arg -- \$arg" >&2; exit 2 ;;
+  esac
+done
+if [ "\$mode" = "enc" ]; then
+  "$REAL_OPENSSL" base64 -A
+  printf '\n'
+else
+  "$REAL_OPENSSL" base64 -d -A
+fi
+EOF
+chmod +x "$N35/bin-bsd-D/base64"
+A06B_E=$(PATH="$N35/bin-bsd-D" BB64_TOOL=base64-bsd b64enc "$A06_RAW"; _r=$?; printf '.'; exit "$_r"); A06B_ERC=$?
+A06B_E=${A06B_E%.}
+A06B_D=$(PATH="$N35/bin-bsd-D" b64dec "$A06B_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06B_DRC=$?
+A06B_D=${A06B_D%.}
+if [ "$A06B_ERC" -eq 0 ] && [ "$A06B_DRC" -eq 0 ] && [ "$A06B_E" = "$A06_EXP" ] && [ "$A06B_D" = "$A06_RAW" ]; then
+  ok "A06-b faithful BSD wrapper (-w0/-d rejected, -D decode, trailing-NL encode): explicit + auto round-trip (NOT native BSD)"
+else
+  bad "A06-b erc=$A06B_ERC drc=$A06B_DRC enc=[$A06B_E] dec=[$A06B_D]"
+fi
+A06B_SPEC_E=$(PATH="$N35/bin-bsd-D" b64enc 'Y3Vyc29yOnYyOpHOUH8B7g==')
+A06B_SPEC_D=$(PATH="$N35/bin-bsd-D" b64dec "$A06B_SPEC_E")
+[ "$A06B_SPEC_D" = 'Y3Vyc29yOnYyOpHOUH8B7g==' ] && ok "A06-b1 BSD wrapper preserves '+/=' opaque token round-trip (NOT native BSD)" || bad "A06-b1 dec=[$A06B_SPEC_D]"
+
+# --- AUD-06: Faithful BSD-style wrapper requiring -b 0 (wraps without -b 0, rejects -w0, decodes with -d) ---
+mkdir -p "$N35/bin-bsd-b0"
+cat > "$N35/bin-bsd-b0/base64" <<EOF
+#!$REAL_SH
+mode=enc; bzero=0
+while [ "\$#" -gt 0 ]; do
+  case \$1 in
+    -w|-w*|-D|--wrap*) echo "base64: illegal option -- \$1" >&2; exit 2 ;;
+    -b) [ "\$2" = "0" ] || exit 2; bzero=1; shift 2 ;;
+    -d) mode=dec; shift ;;
+    *) exit 2 ;;
+  esac
+done
+if [ "\$mode" = "enc" ]; then
+  if [ "\$bzero" -eq 1 ]; then
+    "$REAL_OPENSSL" base64 -A; printf '\n'
+  else
+    "$REAL_OPENSSL" base64
+  fi
+else
+  "$REAL_OPENSSL" base64 -d -A
+fi
+EOF
+chmod +x "$N35/bin-bsd-b0/base64"
+A06B2_E=$(PATH="$N35/bin-bsd-b0" b64enc "$A06_RAW"); A06B2_ERC=$?
+A06B2_D=$(PATH="$N35/bin-bsd-b0" b64dec "$A06B2_E"); A06B2_DRC=$?
+if [ "$A06B2_ERC" -eq 0 ] && [ "$A06B2_DRC" -eq 0 ] && [ "$A06B2_E" = "$A06_EXP" ] && [ "$A06B2_D" = "$A06_RAW" ]; then
+  ok "A06-b2 faithful BSD wrapper requiring '-b 0' (wraps by default, rejects -w0, -d decode) auto-selected and round-tripped (NOT native BSD)"
+else
+  bad "A06-b2 erc=$A06B2_ERC drc=$A06B2_DRC enc=[$A06B2_E] dec=[$A06B2_D]"
+fi
+
+# --- AUD-06: BB64_TOOL=base64-bsd rejects GNU-wrapping base64 ---
+mkdir -p "$N35/bin-gnu-only"
+ln -s "$REAL_BASE64" "$N35/bin-gnu-only/base64"
+A06B3_ERR=$(PATH="$N35/bin-gnu-only" BB64_TOOL=base64-bsd b64enc "$A06_RAW" 2>&1 >/dev/null); A06B3_RC=$?
+if [ "$A06B3_RC" -ne 0 ] && [ "$A06B3_ERR" = "ERROR_INFRASTRUCTURE:base64-tool-unavailable" ]; then
+  ok "A06-b3 BB64_TOOL=base64-bsd rejects GNU-wrapping base64 (fail-closed: base64-tool-unavailable)"
+else
+  bad "A06-b3 rc=$A06B3_RC err=[$A06B3_ERR]"
+fi
+
+# --- AUD-06: OpenSSL fallback with NO base64 executable on PATH ---
+mk_openssl_wrapper "$N35/bin-openssl-only"
+A06C_E=$(PATH="$N35/bin-openssl-only" b64enc "$A06_RAW"); A06C_ERC=$?
+A06C_D=$(PATH="$N35/bin-openssl-only" b64dec "$A06C_E"); A06C_DRC=$?
+if [ "$A06C_ERC" -eq 0 ] && [ "$A06C_DRC" -eq 0 ] && [ "$A06C_E" = "$A06_EXP" ] && [ "$A06C_D" = "$A06_RAW" ]; then
+  ok "A06-c OpenSSL fallback with NO base64 executable on PATH: encode/decode round-trip succeeded"
+else
+  bad "A06-c erc=$A06C_ERC drc=$A06C_DRC enc=[$A06C_E] dec=[$A06C_D]"
+fi
+A06D_E=$(BB64_TOOL=openssl b64enc "$A06_RAW"); A06D_D=$(BB64_TOOL=openssl b64dec "$A06D_E")
+[ "$A06D_E" = "$A06_EXP" ] && [ "$A06D_D" = "$A06_RAW" ] && ok "A06-d explicit BB64_TOOL=openssl encode/decode round-trip succeeded" || bad "A06-d mismatch"
+
+# --- AUD-06: Unsupported / empty / malformed / unavailable inherited BB64_TOOL values fail closed ---
+A06E1_E=$(BB64_TOOL=bogus-tool b64enc "abc" 2>&1 >/dev/null); A06E1_ERC=$?
+A06E1_D=$(BB64_TOOL=bogus-tool b64dec "YWJj" 2>&1 >/dev/null); A06E1_DRC=$?
+if [ "$A06E1_ERC" -ne 0 ] && [ "$A06E1_DRC" -ne 0 ] && [ "$A06E1_E" = "ERROR_INFRASTRUCTURE:base64-tool" ] && [ "$A06E1_D" = "ERROR_INFRASTRUCTURE:base64-tool" ]; then
+  ok "A06-e1 inherited unsupported BB64_TOOL=bogus-tool fails closed in both b64enc and b64dec"
+else
+  bad "A06-e1 erc=$A06E1_ERC drc=$A06E1_DRC e=[$A06E1_E] d=[$A06E1_D]"
+fi
+A06E2_E=$(BB64_TOOL="" b64enc "abc" 2>&1 >/dev/null); A06E2_ERC=$?
+A06E2_D=$(BB64_TOOL="" b64dec "YWJj" 2>&1 >/dev/null); A06E2_DRC=$?
+if [ "$A06E2_ERC" -ne 0 ] && [ "$A06E2_DRC" -ne 0 ] && [ "$A06E2_E" = "ERROR_INFRASTRUCTURE:base64-tool" ] && [ "$A06E2_D" = "ERROR_INFRASTRUCTURE:base64-tool" ]; then
+  ok "A06-e2 inherited empty BB64_TOOL=\"\" fails closed in both b64enc and b64dec"
+else
+  bad "A06-e2 erc=$A06E2_ERC drc=$A06E2_DRC e=[$A06E2_E] d=[$A06E2_D]"
+fi
+A06_MARK="$N35/bb64-inj-marker"
+A06E3_E=$(BB64_TOOL="openssl; touch $A06_MARK" b64enc "abc" 2>&1 >/dev/null); A06E3_RC=$?
+if [ "$A06E3_RC" -ne 0 ] && [ ! -e "$A06_MARK" ] && [ "$A06E3_E" = "ERROR_INFRASTRUCTURE:base64-tool" ]; then
+  ok "A06-e3 malformed shell-metacharacter BB64_TOOL fails closed without execution"
+else
+  bad "A06-e3 rc=$A06E3_RC marker=$([ -e "$A06_MARK" ] && echo EXISTS || echo absent) err=[$A06E3_E]"
+fi
+A06E4_E=$(PATH="$N35/bin-openssl-only" BB64_TOOL=base64-gnu b64enc "abc" 2>&1 >/dev/null); A06E4_RC=$?
+if [ "$A06E4_RC" -ne 0 ] && [ "$A06E4_E" = "ERROR_INFRASTRUCTURE:base64-tool-unavailable" ]; then
+  ok "A06-e4 allowlisted BB64_TOOL=base64-gnu fails closed when base64 is absent"
+else
+  bad "A06-e4 rc=$A06E4_RC err=[$A06E4_E]"
+fi
+A06E5_E=$(PATH="$N35/bin-bsd-D" BB64_TOOL=base64-gnu b64enc "abc" 2>&1 >/dev/null); A06E5_RC=$?
+if [ "$A06E5_RC" -ne 0 ] && [ "$A06E5_E" = "ERROR_INFRASTRUCTURE:base64-tool-unavailable" ]; then
+  ok "A06-e5 allowlisted BB64_TOOL=base64-gnu fails closed against BSD-style wrapper (rejects -w0)"
+else
+  bad "A06-e5 rc=$A06E5_RC err=[$A06E5_E]"
+fi
+
+# --- AUD-06: Encode-capable but decode-incapable base64 rejected ---
+mkdir -p "$N35/bin-enc-only" "$N35/bin-enc-only-with-ssl"
+cat > "$N35/bin-enc-only/base64" <<EOF
+#!$REAL_SH
+for arg in "\$@"; do
+  case \$arg in -d|-D|--decode) exit 1 ;; esac
+done
+exec "$REAL_OPENSSL" base64 -A
+EOF
+chmod +x "$N35/bin-enc-only/base64"
+cp "$N35/bin-enc-only/base64" "$N35/bin-enc-only-with-ssl/base64"
+mk_openssl_wrapper "$N35/bin-enc-only-with-ssl"
+A06F1_E=$(PATH="$N35/bin-enc-only" BB64_TOOL=base64-gnu b64enc "abc" 2>&1 >/dev/null); A06F1_RC=$?
+A06F2_E=$(PATH="$N35/bin-enc-only" b64enc "abc" 2>&1 >/dev/null); A06F2_RC=$?
+A06F3_E=$(PATH="$N35/bin-enc-only-with-ssl" b64enc "$A06_RAW"); A06F3_ERC=$?
+A06F3_D=$(PATH="$N35/bin-enc-only-with-ssl" b64dec "$A06F3_E"); A06F3_DRC=$?
+if [ "$A06F1_RC" -ne 0 ] && [ "$A06F1_E" = "ERROR_INFRASTRUCTURE:base64-tool-unavailable" ]; then
+  ok "A06-f1 encode-only base64 rejected under BB64_TOOL=base64-gnu (decode probe enforced)"
+else
+  bad "A06-f1 rc=$A06F1_RC err=[$A06F1_E]"
+fi
+if [ "$A06F2_RC" -ne 0 ] && [ "$A06F2_E" = "ERROR_INFRASTRUCTURE:base64-unavailable" ]; then
+  ok "A06-f2 encode-only base64 with no OpenSSL fails closed (base64-unavailable)"
+else
+  bad "A06-f2 rc=$A06F2_RC err=[$A06F2_E]"
+fi
+if [ "$A06F3_ERC" -eq 0 ] && [ "$A06F3_DRC" -eq 0 ] && [ "$A06F3_E" = "$A06_EXP" ] && [ "$A06F3_D" = "$A06_RAW" ]; then
+  ok "A06-f3 encode-only base64 skipped automatically in favor of verified OpenSSL fallback"
+else
+  bad "A06-f3 erc=$A06F3_ERC drc=$A06F3_DRC"
+fi
+
+# --- AUD-06: No Base64 tool at all + internal var spoofing ---
+mkdir -p "$N35/bin-empty"
+A06G_E=$(PATH="$N35/bin-empty" b64enc "abc" 2>&1 >/dev/null); A06G_RC=$?
+if [ "$A06G_RC" -ne 0 ] && [ "$A06G_E" = "ERROR_INFRASTRUCTURE:base64-unavailable" ]; then
+  ok "A06-g no base64/openssl available fails closed (base64-unavailable)"
+else
+  bad "A06-g rc=$A06G_RC err=[$A06G_E]"
+fi
+A06H_E=$(_B64_IMPL=openssl BB64_TOOL=bogus b64enc "abc" 2>&1 >/dev/null); A06H_RC=$?
+if [ "$A06H_RC" -ne 0 ] && [ "$A06H_E" = "ERROR_INFRASTRUCTURE:base64-tool" ]; then
+  ok "A06-h inherited _B64_IMPL cannot bypass BB64_TOOL validation"
+else
+  bad "A06-h rc=$A06H_RC err=[$A06H_E]"
+fi
+mkdir -p "$N35/bin-wrap-only" "$N35/bin-wrap-with-ssl"
+cat > "$N35/bin-wrap-only/base64" <<EOF
+#!$REAL_SH
+# Always wraps encoded output at 64 cols and rejects -w0/-b; decodes fine
+for arg in "\$@"; do
+  case \$arg in
+    -w|-w*|-b|-D) exit 2 ;;
+    -d) exec "$REAL_OPENSSL" base64 -d -A ;;
+  esac
+done
+exec "$REAL_OPENSSL" base64
+EOF
+chmod +x "$N35/bin-wrap-only/base64"
+cp "$N35/bin-wrap-only/base64" "$N35/bin-wrap-with-ssl/base64"
+mk_openssl_wrapper "$N35/bin-wrap-with-ssl"
+A06I1_E=$(PATH="$N35/bin-wrap-only" b64enc "$A06_RAW" 2>&1 >/dev/null); A06I1_RC=$?
+A06I2_E=$(PATH="$N35/bin-wrap-with-ssl" b64enc "$A06_RAW"); A06I2_ERC=$?
+A06I2_D=$(PATH="$N35/bin-wrap-with-ssl" b64dec "$A06I2_E"); A06I2_DRC=$?
+if [ "$A06I1_RC" -ne 0 ] && [ "$A06I1_E" = "ERROR_INFRASTRUCTURE:base64-unavailable" ]; then
+  ok "A06-i1 wrapping-only base64 (73-byte vector wraps at 64 cols) rejected fail-closed without OpenSSL"
+else
+  bad "A06-i1 rc=$A06I1_RC err=[$A06I1_E]"
+fi
+if [ "$A06I2_ERC" -eq 0 ] && [ "$A06I2_DRC" -eq 0 ] && [ "$A06I2_E" = "$A06_EXP" ] && [ "$A06I2_D" = "$A06_RAW" ]; then
+  ok "A06-i2 wrapping-only base64 skipped automatically in favor of verified OpenSSL fallback"
+else
+  bad "A06-i2 erc=$A06I2_ERC drc=$A06I2_DRC"
+fi
+
+# --- AUD-07: Strict POSIX sed wrapper rejecting any GNU \t escape ---
+mkdir -p "$N35/bin-strict-sed" "$N35/mock-a07" "$N35/bin-fail-sed"
+A07_SED_LOG="$N35/strict-sed.log"
+cat > "$N35/bin-strict-sed/sed" <<EOF
+#!$REAL_SH
+echo "called" >> "$A07_SED_LOG"
+for arg in "\$@"; do
+  case \$arg in
+    *'\\t'*) echo "strict-sed: GNU \\\\t escape rejected: \$arg" >&2; exit 99 ;;
+  esac
+done
+exec "$REAL_SED" "\$@"
+EOF
+chmod +x "$N35/bin-strict-sed/sed"
+cat > "$N35/bin-fail-sed/sed" <<EOF
+#!$REAL_SH
+exit 1
+EOF
+chmod +x "$N35/bin-fail-sed/sed"
+printf 'check\t%s\tc1\t\tcompleted\tsuccess\t100\t10\nstatus\t%s\ts1\t\tsuccess\t100\t10\ncheckt\t%s\tx\n' "$T1" "$T1" "$T1" > "$N35/mock-a07/page-1.rec"
+printf 'check\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$T1" > "$N35/mock-a07/page-2.rec"
+printf 'source graphql\npage 1 req - end dG9rMQ== next true\npage 2 req dG9rMQ== end - next false\n' > "$N35/mock-a07/manifest"
+A07_OUT=$(PATH="$N35/bin-strict-sed:$PATH" collect_ledger "$N35/mock-a07" graphql "$N35/a07.ev" "$N35/a07.ledger")
+{
+  printf 'check\t1\t%s\tc1\t\tcompleted\tsuccess\t100\t10\n' "$T1"
+  printf 'status\t1\t%s\ts1\t\tsuccess\t100\t10\n' "$T1"
+  printf 'checkt\t%s\tx\n' "$T1"
+  printf 'check\t2\t%s\tc2\tcompleted\tsuccess\t100\t11\n' "$T1"
+} > "$N35/a07.expected.ev"
+if [ "$A07_OUT" = "OK" ] && [ -s "$A07_SED_LOG" ] && cmp -s "$N35/a07.ev" "$N35/a07.expected.ev"; then
+  ok "A07-a collect_ledger under strict POSIX sed wrapper (rejects GNU backslash-t) emits byte-exact literal-TAB TSV preserving empty fields and non-matching rows (NOT native BSD sed)"
+else
+  bad "A07-a out=[$A07_OUT] log=$([ -s "$A07_SED_LOG" ] && echo yes || echo no) cmp=$(cmp "$N35/a07.ev" "$N35/a07.expected.ev" 2>&1)"
+fi
+A07_V=$(ledger_verify "$N35/a07.ev" "$N35/a07.ledger")
+case $A07_V in
+  BLOCKED_PAGINATION:evidence-structure:evidence-record-fields:*)
+    ok "A07-b emitted evidence preserves exact non-matching 'checkt' row into ledger_verify (field integrity intact)" ;;
+  *) bad "A07-b verify=[$A07_V]" ;;
+esac
+mkdir -p "$N35/mock-a07-ok"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\nstatus\t%s\ts1\tsuccess\t100\t10\n' "$T1" "$T1" > "$N35/mock-a07-ok/page-1.rec"
+printf 'source graphql\npage 1 req - end - next false\n' > "$N35/mock-a07-ok/manifest"
+A07_OK_OUT=$(PATH="$N35/bin-strict-sed:$PATH" collect_ledger "$N35/mock-a07-ok" graphql "$N35/a07-ok.ev" "$N35/a07-ok.ledger")
+A07_OK_V=$(ledger_verify "$N35/a07-ok.ev" "$N35/a07-ok.ledger")
+[ "$A07_OK_OUT" = "OK" ] && [ "$A07_OK_V" = "OK" ] && ok "A07-b2 valid 2-kind collection under strict POSIX sed wrapper passes ledger_verify=OK" || bad "A07-b2 out=[$A07_OK_OUT] v=[$A07_OK_V]"
+if grep -q '^collect_ledger(){' "$N34F/funcs-collect.sh" && grep -v '^[[:space:]]*#' "$N34F/funcs-collect.sh" | grep -q 'sed -e '; then
+  if grep -v '^[[:space:]]*#' "$N34F/funcs-collect.sh" | grep -q 'sed .*\\t'; then
+    bad "A07-c extracted collect_ledger still contains sed backslash-t escape"
+  else
+    ok "A07-c static guard: extracted collect_ledger contains sed call with no backslash-t escape"
+  fi
+else
+  bad "A07-c static guard: could not locate collect_ledger sed call"
+fi
+A07_FAIL_OUT=$(PATH="$N35/bin-fail-sed:$PATH" collect_ledger "$N35/mock-a07-ok" graphql "$N35/a07-f.ev" "$N35/a07-f.ledger")
+[ "$A07_FAIL_OUT" = "ERROR_INFRASTRUCTURE:emit-failed:page-1" ] && ok "A07-d failing sed fails closed with ERROR_INFRASTRUCTURE:emit-failed:page-1" || bad "A07-d out=[$A07_FAIL_OUT]"
+
+# --- AUD-08: canon3.awk NUL RS / dynamic RS runtime capability preflight ---
+A08A_ERR=$(canon3_awk_preflight "$REAL_AWK" C 2>&1); A08A_RC=$?
+if [ "$A08A_RC" -eq 0 ] && [ -z "$A08A_ERR" ]; then
+  ok "A08-a active awk ($REAL_AWK) passes canon3_awk_preflight under LC_ALL=C"
+else
+  bad "A08-a rc=$A08A_RC err=[$A08A_ERR]"
+fi
+mkdir -p "$N35/bin-bad-awk-nl" "$N35/bin-bad-awk-zero" "$N35/empty-tmp"
+# Simulated unsupported AWK that fails to restore RS="\0" (forces LF splitting)
+cat > "$N35/bin-bad-awk-nl/awk" <<EOF
+#!$REAL_SH
+# Drop NUL RS support: rewrite RS="\0" to RS="\n" in stdin script
+printf 'bad-rs-output\n'
+exit 0
+EOF
+chmod +x "$N35/bin-bad-awk-nl/awk"
+cat > "$N35/bin-bad-awk-zero/awk" <<EOF
+#!$REAL_SH
+# Simulate legacy AWK treating RS="\0" as literal '0'
+exec "$REAL_AWK" 'BEGIN{RS="0"} {print \$0}'
+EOF
+chmod +x "$N35/bin-bad-awk-zero/awk"
+A08B_ERR=$(canon3_awk_preflight "$N35/bin-bad-awk-nl/awk" C 2>&1); A08B_RC=$?
+if [ "$A08B_RC" -ne 0 ] && [ "$A08B_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+  ok "A08-b unsupported awk (broken NUL/dynamic RS) rejected with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported"
+else
+  bad "A08-b rc=$A08B_RC err=[$A08B_ERR]"
+fi
+A08C_ERR=$(canon3_awk_preflight "$N35/bin-bad-awk-zero/awk" C 2>&1); A08C_RC=$?
+if [ "$A08C_RC" -ne 0 ] && [ "$A08C_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+  ok "A08-c unsupported awk (splits on literal '0') rejected with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported"
+else
+  bad "A08-c rc=$A08C_RC err=[$A08C_ERR]"
+fi
+A08D_ERR=$(canon3_awk_preflight "$N35/nonexistent-awk" C 2>&1); A08D_RC=$?
+if [ "$A08D_RC" -ne 0 ] && [ "$A08D_ERR" = "ERROR_INFRASTRUCTURE:awk-unavailable" ]; then
+  ok "A08-d missing awk executable rejected with ERROR_INFRASTRUCTURE:awk-unavailable"
+else
+  bad "A08-d rc=$A08D_RC err=[$A08D_ERR]"
+fi
+# End-to-end canon_fp with unsupported awk first on PATH — must fail BEFORE writing temp/serializer/evidence files
+A08E_ERRFILE="$N35/a08e.stderr"
+A08E_OUT=$(PATH="$N35/bin-bad-awk-nl:$PATH" WORK="$N35/empty-tmp" canon_fp "$W1" "$FIX" 2>"$A08E_ERRFILE")
+A08E_ERR=$(cat "$A08E_ERRFILE")
+A08E_LEFT=$(find "$N35/empty-tmp" -mindepth 1 | wc -l)
+if [ "$A08E_OUT" = "BLOCKED:awk-nul-rs-unsupported" ] && [ "$A08E_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] && [ "$A08E_LEFT" -eq 0 ]; then
+  ok "A08-e canon_fp fails closed BEFORE creating temp/manifest/serializer/evidence files when awk fails preflight"
+else
+  bad "A08-e out=[$A08E_OUT] err=[$A08E_ERR] leftovers=$A08E_LEFT"
+fi
+# Supported awk preserves identical canonical serialization output
+A08F_OUT=$(canon_fp "$W1" "$FIX")
+if [ "$A08F_OUT" = "$W1F" ] && case $A08F_OUT in FP:*) true ;; *) false ;; esac; then
+  ok "A08-f canonical serialization output unchanged for valid supported awk ($A08F_OUT)"
+else
+  bad "A08-f out=[$A08F_OUT] expected=[$W1F]"
+fi
+# Probe installed gawk / mawk explicitly where available
+for _aw_name in gawk mawk; do
+  _aw_path=$(command -v "$_aw_name" 2>/dev/null || true)
+  if [ -n "$_aw_path" ]; then
+    _aw_err=$(canon3_awk_preflight "$_aw_path" C 2>&1); _aw_rc=$?
+    if [ "$_aw_rc" -eq 0 ] && [ -z "$_aw_err" ]; then
+      ok "A08-g-$_aw_name installed $_aw_name ($_aw_path) passes canon3_awk_preflight under LC_ALL=C"
+    else
+      bad "A08-g-$_aw_name rc=$_aw_rc err=[$_aw_err]"
+    fi
+  else
+    echo "  SKIPPED: A08-g-$_aw_name ($_aw_name not installed in this environment)"
+  fi
+done
+# Also prove dynamic RS failure via a real awk wrapper that rewrites RS="\0" to RS="\n" using sed
+mkdir -p "$N35/bin-bad-awk-rs"
+cat > "$N35/bin-bad-awk-rs/awk" <<EOF
+#!$REAL_SH
+_script=\$(printf '%s' "\$1" | "$REAL_SED" 's/RS="\\\\0"/RS="\\\\n"/g')
+exec "$REAL_AWK" "\$_script"
+EOF
+chmod +x "$N35/bin-bad-awk-rs/awk"
+A08H_ERR=$(canon3_awk_preflight "$N35/bin-bad-awk-rs/awk" C 2>&1); A08H_RC=$?
+if [ "$A08H_RC" -ne 0 ] && [ "$A08H_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+  ok "A08-h awk rewriting RS=NUL to RS=LF fails preflight (embedded-newline boundary check caught it)"
+else
+  bad "A08-h rc=$A08H_RC err=[$A08H_ERR]"
+fi
 
 cd "$WORK" 2>/dev/null || cd /
 cd "$WORK" 2>/dev/null || cd /
@@ -8419,6 +8958,88 @@ Part N34 — Group A hardening: F-1 byte-counted cursor limit (dash + Bash C.utf
 RESULT: 503 passed, 0 failed
 ALL PHASE 1.3.8 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.8 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
+
+### 4.8 Phase 1.3.8 portability remediation (AUD-06, AUD-07, AUD-08 — 2026-12-29)
+
+Scope is limited to AUD-06, AUD-07 and AUD-08 in the fenced harness above.
+The Group A results in Section 4.7 and all earlier captured runs remain
+historical evidence and are not rewritten. Group A F-1 through F-4, the N33
+and N34 assertions, AUD-01–AUD-05, AUD-10, AUD-11 and OUT-1 are unchanged;
+AUD-12–AUD-15 remain outside this remediation.
+
+- **AUD-06 — Base64 capability probing and `BB64_TOOL` allowlist.** `b64enc`
+  and `b64dec` no longer select GNU Base64 merely because a `base64`
+  executable exists, and no longer trust an arbitrary inherited `BB64_TOOL`.
+  The documented allowlist is exactly `base64-gnu`, `base64-bsd` and
+  `openssl`; an empty or other value fails closed with
+  `ERROR_INFRASTRUCTURE:base64-tool` before any tool runs. Every candidate
+  must pass an encode and a decode probe of a 73-byte vector requiring
+  padding and containing `+` and `/`: the encoded output must equal the exact
+  unwrapped canonical encoding and decoding must restore the exact bytes.
+  Auto-selection probes GNU Base64 (`-w0` / `-d`), BSD/macOS-style variants
+  (plain or `-b 0` encoding, `-D` or `-d` decoding), then OpenSSL
+  (`base64 -A` / `base64 -d -A`). An allowlisted candidate whose executable
+  is absent or fails either probe fails closed with
+  `ERROR_INFRASTRUCTURE:base64-tool-unavailable`; if no candidate passes,
+  the result is `ERROR_INFRASTRUCTURE:base64-unavailable`. No `eval` or
+  environment-controlled command execution is used, and an inherited
+  internal variable cannot bypass validation.
+- **AUD-07 — POSIX literal-TAB collector prefixing.** The collector's `sed`
+  expressions now use a literal TAB (0x09), captured with POSIX
+  `printf '\t'` and dot-protected against trailing-TAB removal, in both the
+  matched prefix and the replacement. GNU `\t` escapes are absent. Emitted
+  TSV row order, field content, empty fields and non-matching rows are
+  unchanged; a failing `sed` still returns
+  `ERROR_INFRASTRUCTURE:emit-failed:page-<n>`.
+- **AUD-08 — AWK runtime requirement and preflight.** `canon3.awk` requires an
+  `awk` that supports NUL-delimited records (`RS="\0"`), embedded newlines
+  and literal `0` bytes inside records, and changing `RS` dynamically to LF
+  for the map file and restoring NUL-delimited parsing for the raw stream.
+  Before reading real input, creating serializer temp files or emitting
+  evidence, `canon_fp` runs `canon3_awk_preflight` on the exact `awk`
+  executable it will use, under `LC_ALL=C` (the serializer's locale). The
+  probe checks record boundaries and contents, map loading and the dynamic
+  `RS` restore, capturing probe output to a file so non-conforming output
+  containing NUL bytes cannot pollute the diagnostic. Missing awk returns
+  `ERROR_INFRASTRUCTURE:awk-unavailable` + `BLOCKED:awk-unavailable`;
+  a failed probe returns `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported` +
+  `BLOCKED:awk-nul-rs-unsupported`. Preflight temp files are removed on all
+  paths.
+- **Regression coverage (Part N35 — 32 assertion sites).** A06-a–A06-i2 cover
+  GNU-compatible Base64, two faithful BSD-style wrappers (one requiring
+  `-b 0`; both reject GNU-only flags; these are wrappers, not native
+  BSD/macOS), OpenSSL fallback with no `base64` executable, explicit and
+  automatic round trips including `+`/`/`/`=` tokens, unsupported, empty,
+  shell-metacharacter and unavailable `BB64_TOOL` values, encode-only and
+  wrapping-only Base64 candidates, and no-tool failure. A07-a–A07-d run the
+  actual committed `collect_ledger` through a strict POSIX `sed` wrapper
+  that rejects any backslash-t argument, compare the emitted TSV byte-for-
+  byte (including empty fields and a non-matching row), verify a valid
+  two-kind collection with `ledger_verify`, apply a static guard to the
+  extracted collector, and force a `sed` failure. A08-a–A08-h cover the
+  active awk, unsupported NUL/`RS` wrappers, missing awk, fail-before-temp/
+  evidence end to end through `canon_fp`, unchanged canonical serialization,
+  explicit `gawk`/`mawk` probes where installed, and an `RS` rewrite failure.
+- **Execution record (UTC 2026-12-28).** The targeted Part N35 driver, using
+  the real embedded functions, passed **32/32 on Windows/MSYS2** under
+  `bash 5.2.37(1)` and `dash` with `gawk 5.0.0` (mawk not installed; mawk
+  assertion skipped). The complete fenced source was executed in Ubuntu
+  26.04.1 LTS (WSL2, Linux 6.18.33.1-microsoft-standard-WSL2 x86_64) with
+  `dash 0.5.12-12ubuntu3`, `bash 5.3.9(1)`, `gawk 5.3.2`, `mawk 1.3.4`,
+  `git 2.53.0`, GNU `sed 4.9`, uutils `base64 0.10.0`, OpenSSL 3.5.5:
+  **536 passed, 0 failed, exit 0** under `dash`, under `sh` (dash), under
+  `bash`, and with `mawk` as the active `awk` under `dash` (503 preserved
+  assertions + 33 Part N35 assertions: 19 A06 + 4 A07 + 10 A08 including
+  both `gawk` and `mawk` probes). The current fenced source is byte-identical
+  to the executed file: SHA-256
+  `0735176c0e41188518ee83240f71a302fe5321d6915d232535f23209333ce3b8`,
+  4,995 lines, 375,139 bytes. On Windows/MSYS2 a full run reached Part L
+  and could not continue the pre-existing hostile-filename fixture: Windows
+  maps a literal TAB in a filename to a private-use character, so Git for
+  Windows cannot match the tab path; that limitation is environmental and
+  unrelated to AUD-06/07/08. `git 2.38.5`, native BSD/macOS utilities and
+  BusyBox were not available and were **NOT EXECUTED**; no native
+  BSD/macOS/BusyBox compatibility is claimed.
 
 ---
 
