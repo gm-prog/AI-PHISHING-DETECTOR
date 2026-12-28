@@ -263,7 +263,9 @@ back unexpected deployments.
 > one shared splitter (`_tsv_split`) built on POSIX parameter
 > expansion — never `IFS=<TAB>` read — preserving consecutive tabs,
 > empty leading/interior/trailing fields and the true field count
-> (capped at 10; `_tsv_over=1` beyond it), with Check Run rows accepted
+> (`_tsv_nf`; only `_tsv_1`–`_tsv_9` exist, so counts above nine cannot
+> be stored — `_tsv_over=1` exactly when the count exceeds nine, i.e. at
+> ten or more fields), with Check Run rows accepted
 > only at exactly 8 fields and Commit Status rows only at exactly 7;
 > the documented empty-status→passing-row exploit (a 9-field Check Run
 > row whose empty `status` shifted `completed`/`success`/`appid`/`ts`
@@ -301,9 +303,10 @@ back unexpected deployments.
 > accepted (the encoded ceiling is NOT lowered — 8,192-byte payloads
 > must stay encodable); padding-position, unused-bit and exact-canonical
 > rules unchanged; the ledger verifier and `b64canon()` share the
-> predicate, and the collector's raw-cursor limit (`${#_tok}`, now
-> byte semantics under the harness-wide `LC_ALL=C` export) matches the
-> same 8,192-byte maximum; — executed on both `git` 2.39.5 and
+> predicate, and the collector's raw-cursor limit (originally
+> `${#_tok}`, now — Group A F-1 — an `LC_ALL=C wc -c` byte count with
+> ASCII-explicit whitespace, independent of the caller's locale)
+> matches the same 8,192-byte maximum; — executed on both `git` 2.39.5 and
 > `git` 2.38.5, **476/476 on each**
 > (47 new Part N33 acceptance-remediation assertions; all 429
 > Phase 1.3.8 assertions preserved with unchanged expected outputs;
@@ -1595,18 +1598,26 @@ PowerShell state machine is **not** covered by this record and remains
 unverified pending execution on Windows with `pwsh`.
 
 - Harness: `re01-harness v1.3.8` — source preserved in the fenced `sh`
-  block below (4,300 lines; SHA-256 `fa1125858e52590d3bc0ac7a56db506c2792958d15ffbb7f80c04e821739c03a`).
+  block below (4,463 lines; SHA-256 `2a19766a2a27724b6aecc4d86585ded0610054876fe5f214678579993bf06dc2`;
+  Group A–hardened revision, re-verified 2026-12-28 — see the addendum
+  after the two captured runs below).
 - Invocation: save that fenced source as `re01-harness-v1.3.8.sh` (exact
   hyphenated filename) and run `sh re01-harness-v1.3.8.sh` (requires
   `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); the
-  identical source was executed twice in this phase — once against
-  system `git version 2.39.5` (recording
+  prior revision of that source was executed on 2026-12-27 — once
+  against system `git version 2.39.5` (recording
   `utc=2026-12-27T20:29:36Z`) and once against a from-source
   `git version 2.38.5` build (the documented floor; recording
   `utc=2026-12-27T20:29:56Z`) — **476 passed, 0 failed, exit 0 on both
-  runs** (execution-environment clocks, as recorded verbatim by the
-  harness in the two output blocks below).
-- Recorded exit code: **0** on both runs; recorded result: **476 passed,
+  historical runs** (see the two preserved output blocks below). The
+  Group A–hardened revision was re-executed on 2026-12-28 against
+  `git version 2.39.5` (`utc=2026-12-28T15:23:20Z`, **503 passed,
+  0 failed, exit 0**); `git version 2.38.5` was **NOT re-executed** in
+  that phase — unavailable in the current sandbox — and the 2026-12-27
+  `2.38.5` capture is historical, not fresh evidence (see the addendum
+  after the captured runs).
+- Recorded exit code (2026-12-27 captures of the prior revision):
+  **0** on both runs; recorded result: **476 passed,
   0 failed** on both runs (18 acceptance-case EVIDENCE assertions plus
   Part A 3 agreement; Part B 5 paths; Part D 46 synthetic decision
   including exact-tuple membership derivation S1–S42 and inventory
@@ -1756,7 +1767,7 @@ to the reference).
 Record totals — harness `re01-harness v1.3.8`, exit code **0** on both runs, run date
 `2026-12-27` (UTC, execution-environment clocks; see the `utc=` lines of the
 verbatim output blocks below): 18/18 acceptance cases PASS; 476/476 harness assertions
-PASS on **both** `git` 2.39.5 and `git` 2.38.5 (Part A 3 agreement; Part B 5
+PASS on **both** `git` 2.39.5 and `git` 2.38.5 — historical 2026-12-27 totals; the Group A–hardened revision re-executed on 2026-12-28 records **503/503 on `git` 2.39.5** (Part N34 added — see the addendum) — (Part A 3 agreement; Part B 5
 paths; Part C 18 acceptance; Part D 46 synthetic decision incl. exact-tuple
 membership derivation S1–S42 and inventory comparison; Part E 38 real-git
 fingerprint/comparator/topology/configuration/attribute/tool tests; Part F 11
@@ -2140,8 +2151,10 @@ no redesign, no evaluator rewrite, no unrelated fixes):**
   exact-split model: `_tsv_split()` splits on literal TABs via POSIX
   parameter expansion (`${var%%"$TAB"*}` / `${var#*"$TAB"}`) — never
   `IFS=<TAB> read` — preserving consecutive tabs, empty leading/
-  interior/trailing fields and the true field count (`_tsv_nf`, capped
-  at 10; `_tsv_over=1` beyond it). Check Run rows are accepted only at
+  interior/trailing fields and the true field count (`_tsv_nf`; only
+  `_tsv_1`–`_tsv_9` exist, so counts above nine cannot be stored —
+  `_tsv_over=1` exactly when the count exceeds nine, i.e. at ten or more
+  fields). Check Run rows are accepted only at
   exactly 8 fields (`check, page, sha, name, status, conclusion, appid,
   timestamp`) and Commit Status rows only at exactly 7 (`status, page,
   sha, name, state, appid, timestamp`); the 9-field count check runs
@@ -2149,8 +2162,10 @@ no redesign, no evaluator rewrite, no unrelated fixes):**
   classify as `extra-field`. The full evidence validation, the
   page-label preflight, the required-inventory parse, the
   latest-record selection loop and the wrong-SHA/any-other-record
-  searches all share the model; caller positional parameters are saved
-  before every split and no dynamic assignment or `eval` is used.
+  searches all share the model; `_tsv_split()` never invokes `set --`,
+  so caller positional parameters are preserved across every split
+  (nothing is shifted, rotated or cleared), and no dynamic assignment
+  or `eval` is used.
   Required-check classification precedence, inventory-first semantics
   and unresolved-over-failure precedence are unchanged; no outcome is
   evaluated before `ledger_verify()` succeeds; per-kind enums stay in
@@ -2199,10 +2214,14 @@ no redesign, no evaluator rewrite, no unrelated fixes):**
   encoded ceiling is deliberately NOT lowered (8,192-byte payloads stay
   encodable). Padding-position, unused-bit and exact-canonical rules are
   unchanged; the ledger verifier and `b64canon()` enforce the same
-  predicate; the collector's raw-cursor limit (`${#_tok}` ≤ 8,192) is
-  byte semantics under the harness-wide `LC_ALL=C` export (dash counts
-  bytes regardless of locale; verified for a 5,000-character é token =
-  10,000 bytes → rejected, N33 B05-k). Demonstrated boundary-exact
+  predicate; the collector's raw-cursor limit (originally `${#_tok}`
+  under the harness-wide `LC_ALL=C` export — dash counts bytes
+  regardless of locale; verified for a 5,000-character é token =
+  10,000 bytes → rejected, N33 B05-k) is now — Group A F-1 — an
+  `LC_ALL=C wc -c` byte count of a redirected scratch file with
+  numeric validation and ASCII-explicit whitespace (space TAB LF VT FF
+  CR), which also closes the Bash `LC_ALL=C.utf8` gap in which
+  `${#_tok}` counted characters (Part N34-a/b/c/e). Demonstrated boundary-exact
   (N33 B05-a..B05-n): 10,920-char unpadded accept; 10,924-char
   unpadded reject; 10,924-char one-pad accept; 10,924-char two-pad
   accept; 10,928-char reject; collector 8,192-accept/8,193-reject;
@@ -2214,14 +2233,18 @@ no redesign, no evaluator rewrite, no unrelated fixes):**
   N33 matrix asserts the post-fix behavior fail-closed (including the
   exact exploit shape from the review). Full post-fix execution of the
   embedded source was performed twice by the exact source preserved in
-  the fenced `sh` block below (git 2.39.5 at
+  the fenced `sh` block of that revision (git 2.39.5 at
   `utc=2026-12-27T20:29:36Z`, git 2.38.5 at `utc=2026-12-27T20:29:56Z`;
-  476/476 and exit 0 on both) — the verbatim outputs are preserved
-  below and were verified byte-identical (`cmp`) to the executed files;
-  the embedded source is byte-identical to the executed files
-  (SHA-256
-  `fa1125858e52590d3bc0ac7a56db506c2792958d15ffbb7f80c04e821739c03a`,
-  4,300 lines).
+  476/476 and exit 0 on both historical runs) — those two verbatim
+  outputs are preserved below. The Group A–hardened revision was
+  executed in full on 2026-12-28
+  (`utc=2026-12-28T15:23:20Z`; **503 passed, 0 failed, exit 0** on
+  `git` 2.39.5 with `dash 0.5.12` and `mawk 1.3.4` under `LC_ALL=C` /
+  `LC_ALL=C.utf8`; `git` 2.38.5 NOT re-executed — unavailable in the
+  current sandbox), and the current fenced source is byte-identical
+  (`cmp`) to the executed file (SHA-256
+  `2a19766a2a27724b6aecc4d86585ded0610054876fe5f214678579993bf06dc2`,
+  4,463 lines) — see the addendum after the two captured runs.
 - **Explicitly unchanged (acceptance-blocker remediation):** AUD-01
   (page-label preflight/validation), AUD-02 (pathname-expansion
   protection at the three `derive_membership()` sites and at the
@@ -2291,6 +2314,13 @@ ev(){
 GIT_VERSION=$(git --version 2>/dev/null) || { echo "SETUP FAIL: git not available"; exit 2; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/re01-h.XXXXXX") || { echo "SETUP FAIL: mktemp -d"; exit 2; }
 [ -d "$WORK" ] || { echo "SETUP FAIL: workdir missing"; exit 2; }
+# absolute path of THIS harness source, captured before any cd — N34 re-extracts the
+# committed functions from it verbatim (no test doubles) under dash and bash
+HARNESS_SELF=$0
+case $HARNESS_SELF in
+  /*) : ;;
+  *)  HARNESS_SELF=$(pwd)/$HARNESS_SELF ;;
+esac
 cleanup(){ _rc=$?; rm -rf -- "$WORK" 2>/dev/null; if [ -d "$WORK" ]; then echo "CLEANUP FAIL: $WORK"; exit 2; fi; exit $_rc; }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -2299,7 +2329,7 @@ if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
 elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
 else SHELL_REC="posix-sh"; fi
 echo "harness=re01-harness v1.3.8 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
+echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
 # ---- canonical form v3 serializer (two-phase: parse, then hash; no system()) -
 # Written to $WORK at setup; used by canon_fp. The serializer parses
 # `git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id`
@@ -2673,8 +2703,8 @@ sha256_file(){ # file -> exactly-64-hex digest; nonzero rc if no/failed tool
   # phase rejected the escaped digest and failed with BLOCKED:blob-hash-map-miss).
   # Hashing stdin keeps hostile path bytes inert data end to end.
   case $SHA_TOOL in
-    sha256sum) _o=$(sha256sum < "$1") || return 1; _h=$(printf '%s\n' "$_o" | awk '{print $1}') ;;
-    shasum)    _o=$(shasum -a 256 < "$1") || return 1; _h=$(printf '%s\n' "$_o" | awk '{print $1}') ;;
+    sha256sum) _o=$(sha256sum < "$1") || return 1; _h=$(printf '%s\n' "$_o" | LC_ALL=C awk '{print $1}') ;;
+    shasum)    _o=$(shasum -a 256 < "$1") || return 1; _h=$(printf '%s\n' "$_o" | LC_ALL=C awk '{print $1}') ;;
     openssl)   _o=$(openssl dgst -sha256 < "$1") || return 1; _h=$(printf '%s\n' "$_o" | sed -n 's/.*= *//p') ;;
     *) return 1 ;;
   esac
@@ -2732,10 +2762,12 @@ b64dec(){ # canonical base64 -> raw bytes (no trailing newline); nonzero rc on t
 # unpadded 10924-character token (8193 decoded bytes) is rejected while a
 # once-padded 10924-character token (exactly 8192 decoded bytes) is accepted —
 # the documented 10924 ceiling for 8192-byte payloads is preserved. The SAME
-# effective byte maximum applies to the collector's raw-token check (line ~1110:
-# `${#_tok}` under the harness-wide LC_ALL=C byte semantics pinned at the top of
-# this file), b64canon(), and the verifier. awk length() is a byte count under
-# LC_ALL=C (exported at the top of this harness and forced at every awk call).
+# effective byte maximum applies to the collector's raw-token check (an
+# LC_ALL=C `wc -c` count of a redirected scratch file — independent of the
+# caller's locale, including Bash `LC_ALL=C.utf8` invocations), b64canon(),
+# and the verifier. awk length() is a byte count under
+# LC_ALL=C (exported at the top of this harness and forced at the AWK calls
+# that validates ASCII tokens).
 _B64_STRICT_AWK='
 function b64val(c,   i){
   i = index("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c)
@@ -3032,7 +3064,7 @@ derive_membership(){ # target_pr target_head snapshot_file
     [ "$_ahead_n" -eq 0 ] || { echo "BLOCKED:solo-with-entries-ahead"; return 0; }
     echo "PASS:members=$_tpr:$_th behind_excluded=$_behind_n"; return 0
   fi
-  _mem=$(printf '%s' "$_ahead" | sort -n | awk -F: '{printf "%s%s:%s", sep, $2, $3; sep=" "}')
+  _mem=$(printf '%s' "$_ahead" | sort -n | LC_ALL=C awk -F: '{printf "%s%s:%s", sep, $2, $3; sep=" "}')
   if [ "$_ahead_n" -eq 0 ]; then
     echo "PASS:members=$_tpr:$_th behind_excluded=$_behind_n"
   else
@@ -3080,18 +3112,30 @@ inventory_check(){ # tuples inventory_file -> OK | BLOCKED:<reason>
 #   ERROR_INVALID_INPUT:malformed-member-tuple:<tuple>  (grammar/length)
 #   ERROR_INVALID_INPUT:duplicate-member-tuple:<tuple>  (replay identity collision)
 member_tuples_validate(){ # tuples-string -> OK | ERROR_INVALID_INPUT:<reason>
+  # F-3: the member list must contain at least one tuple — an empty or
+  # ASCII-whitespace-only input is rejected here (tr under LC_ALL=C strips the
+  # locale-independent ASCII whitespace set: space TAB LF VT FF CR), before any
+  # set -f / loop / output work in the callers.
+  _ms=$(printf '%s' "${1-}" | LC_ALL=C tr -d '[:space:]')
+  case $_ms in '') echo "ERROR_INVALID_INPUT:empty-member-list"; return 0 ;; esac
   case $- in *f*) _mt_hadf=1 ;; *) _mt_hadf= ;; esac
   set -f
   _res=OK
   _mt_seen=" "
+  _mt_seen_pr=" "
   for _t in $1; do
     _mt_pr=${_t%%:*}; _mt_sha=${_t#*:}
     case $_mt_pr in *[!0-9]*|""|0*) _res="ERROR_INVALID_INPUT:malformed-member-tuple:$_t"; break ;; esac
     [ ${#_mt_pr} -le 10 ] || { _res="ERROR_INVALID_INPUT:malformed-member-tuple:$_t"; break; }
     case $_mt_sha in *[!0-9a-f]*|"") _res="ERROR_INVALID_INPUT:malformed-member-tuple:$_t"; break ;; esac
     [ ${#_mt_sha} -eq 40 ] || { _res="ERROR_INVALID_INPUT:malformed-member-tuple:$_t"; break; }
+    # F-2: an identical (pr, sha) tuple keeps the duplicate-member-tuple
+    # classification; a repeated PR under ANY other SHA is duplicate-member-pr.
+    # One tuple per PR identifier, enforced at this boundary.
     case $_mt_seen in *" $_t "*) _res="ERROR_INVALID_INPUT:duplicate-member-tuple:$_t"; break ;; esac
+    case $_mt_seen_pr in *" $_mt_pr "*) _res="ERROR_INVALID_INPUT:duplicate-member-pr:$_mt_pr"; break ;; esac
     _mt_seen="$_mt_seen$_t "
+    _mt_seen_pr="$_mt_seen_pr$_mt_pr "
   done
   [ -n "$_mt_hadf" ] || set +f
   echo "$_res"
@@ -3121,13 +3165,16 @@ member_tuples_validate(){ # tuples-string -> OK | ERROR_INVALID_INPUT:<reason>
 base_map_validate(){ # repo members_tuples bases_file method out_pairs -> OK | ERROR_INVALID_INPUT:<r> | BLOCKED:<r>
   _r=$1; _tups=$2; _bf=$3; _meth=$4; _out=$5
   case $_meth in MERGE|SQUASH|REBASE) : ;; *) echo "ERROR_INVALID_INPUT:unknown-merge-method:$_meth"; return 0 ;; esac
-  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "ERROR_INFRASTRUCTURE:command-failure"; return 0; }
-  # AUD-04: member tuples are validated ONCE, up front, before any bases-file
-  # existence check or output write — the missing-bases-file MERGE path previously
-  # emitted unvalidated tuples verbatim (PR 07, 11-digit PRs, malformed SHAs and
-  # duplicates were replayable). Same boundary for both input modes.
+  # AUD-04 + F-3: member tuples are validated ONCE, up front — before the git
+  # check, before the bases-file existence check, before any mktemp or output
+  # write. The missing-bases-file MERGE path previously emitted unvalidated
+  # tuples verbatim (PR 07, 11-digit PRs, malformed SHAs and duplicates were
+  # replayable) and, with an empty member list, created a zero-byte accepted
+  # pairs file. Same boundary for both input modes; empty membership is
+  # rejected here with ERROR_INVALID_INPUT:empty-member-list.
   _mtv=$(member_tuples_validate "$_tups")
   [ "$_mtv" = "OK" ] || { echo "$_mtv"; return 0; }
+  git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "ERROR_INFRASTRUCTURE:command-failure"; return 0; }
   if [ ! -f "$_bf" ]; then
     case $_meth in MERGE) : ;; *) echo "ERROR_INVALID_INPUT:missing-bases-file:method=$_meth"; return 0 ;; esac
     : > "$_out"
@@ -3144,6 +3191,10 @@ base_map_validate(){ # repo members_tuples bases_file method out_pairs -> OK | E
       _kp=(_c ? substr(k, 1, _c-1) : k); _kh=(_c ? substr(k, _c+1) : "")
       if (_c == 0 || length(_kp) > 10 || _kp !~ /^[1-9][0-9]*$/ || length(_kh) != 40 || _kh !~ /^[0-9a-f]*$/) { printf "ERROR_INVALID_INPUT:malformed-member-tuple:%s\n", k > "/dev/stderr"; exit 3 }
       if (seen_m[k]++) { printf "ERROR_INVALID_INPUT:duplicate-member-tuple:%s\n", k > "/dev/stderr"; exit 3 }
+      # F-2: one tuple per PR identifier — a repeated PR under a DIFFERENT SHA is
+      # duplicate-member-pr (distinct from the exact-tuple duplicate); pure string
+      # keys, no numeric coercion; mawk-safe, no interval expressions.
+      if (seen_p[_kp]++) { printf "ERROR_INVALID_INPUT:duplicate-member-pr:%s\n", _kp > "/dev/stderr"; exit 3 }
       order[++n]=k; next
     }
     /^[[:space:]]*$/ { next }
@@ -3166,6 +3217,10 @@ base_map_validate(){ # repo members_tuples bases_file method out_pairs -> OK | E
       used[key]=1
     }
     END {
+      # F-3: zero member tuples can never yield accepted pairs — reject before
+      # the buffer loop writes anything (member_tuples_validate already rejects
+      # empty input upstream; this guard keeps the AWK contract self-contained).
+      if (n == 0 && e == "") { print "ERROR_INVALID_INPUT:empty-member-list"; exit 10 }
       if (e != "") { print e; exit 8 }
       # buffer pairs: never emit a partial set before the whole map validates
       buf=""
@@ -3249,8 +3304,8 @@ queue_accept(){ # repo base target_pr target_head snapshot inventory candidate f
     member*|aggregate*) : ;;
     *) [ "$_cleanup_rec" = 1 ] && rm -f "$_rec"; echo "$_out"; return 0 ;;
   esac
-  _agg=$(awk -F'\t' '$1=="aggregate"{print $2}' "$_rec")
-  _exp=$(awk -F'\t' '$1=="aggregate"{print $3}' "$_rec")
+  _agg=$(LC_ALL=C awk -F'\t' '$1=="aggregate"{print $2}' "$_rec")
+  _exp=$(LC_ALL=C awk -F'\t' '$1=="aggregate"{print $3}' "$_rec")
   _ct=$(git -C "$_r" rev-parse "${_cand}^{tree}" 2>/dev/null) || { rm -f "$_rec"; echo "ERROR_INFRASTRUCTURE:object-unreadable:candidate"; return 0; }
   [ "$_ct" = "$_exp" ] || { rm -f "$_rec"; echo "BLOCKED:candidate-tree-mismatch"; return 0; }
   _ft=$(git -C "$_r" rev-parse "${_fin}^{tree}" 2>/dev/null) || { rm -f "$_rec"; echo "ERROR_INFRASTRUCTURE:object-unreadable:final"; return 0; }
@@ -3358,17 +3413,41 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
         case $_dl_5 in end) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
         case $_dl_7 in next) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-page-syntax:$_ln"; return 0 ;; esac
         case $_dl_8 in true|false) : ;; *) echo "ERROR_INVALID_INPUT:mock-manifest-next-value"; return 0 ;; esac
-        # opaque tokens: any non-whitespace bytes up to 4096 chars, or the '-'
+        # opaque tokens: any non-whitespace bytes up to 8,192 bytes, or the '-'
         # null sentinel. The collector does NOT interpret, normalize, decode,
         # or split the cursor (REST pagination uses full URLs incl. query
         # strings — e.g. '&' '=' — and GraphQL uses arbitrary Base64 cursors,
         # potentially containing '=' '+' '/'). No alphabet is imposed.
+        # F-1: the input contract is deterministic regardless of the caller's
+        # locale — the whitespace set is the explicit ASCII set (space, tab,
+        # LF, VT, FF, CR), never the locale-dependent [[:space:]] class, and the
+        # byte count comes from `LC_ALL=C wc -c` on a redirected scratch file,
+        # never from ${#_tok} (which Bash counts in characters under C.utf8).
+        # Note: $(printf '\n') would capture NOTHING (command substitution
+        # strips trailing newlines), so control characters are captured via a
+        # trailing sentinel byte that is then removed with ${var%.} — dash- and
+        # Bash-safe, no literal control bytes in this source file.
+        _ws_tab=$(printf '\t.'); _ws_tab=${_ws_tab%.}
+        _ws_lf=$(printf '\n.'); _ws_lf=${_ws_lf%.}
+        _ws_cr=$(printf '\r.'); _ws_cr=${_ws_cr%.}
+        _ws_vt=$(printf '\013.'); _ws_vt=${_ws_vt%.}
+        _ws_ff=$(printf '\014.'); _ws_ff=${_ws_ff%.}
         for _tok in "$_dl_4" "$_dl_6"; do
           [ "$_tok" = "-" ] && continue
           case $_tok in
-            *[[:space:]]*) echo "ERROR_INVALID_INPUT:mock-manifest-cursor-whitespace:page-$_npages"; return 0 ;;
+            *" "*|*"$_ws_tab"*|*"$_ws_lf"*|*"$_ws_cr"*|*"$_ws_vt"*|*"$_ws_ff"*) echo "ERROR_INVALID_INPUT:mock-manifest-cursor-whitespace:page-$_npages"; return 0 ;;
           esac
-          [ "${#_tok}" -le 8192 ] || { echo "ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-$_npages"; return 0; }
+          _ctf=$(mktemp "$WORK/cursor-len.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
+          if ! printf '%s' "$_tok" > "$_ctf"; then rm -f "$_ctf"; echo "ERROR_INFRASTRUCTURE:cursor-write-failed:page-$_npages"; return 0; fi
+          _tlen_raw=$(LC_ALL=C wc -c < "$_ctf"); _wcrc=$?
+          rm -f "$_ctf"
+          if [ "$_wcrc" -ne 0 ]; then echo "ERROR_INFRASTRUCTURE:byte-count-failed:page-$_npages"; return 0; fi
+          # normalize any wc padding to bare digits (POSIX does not promise an
+          # exact format); then validate that the count is NUMERIC before
+          # trusting -le. LC_ALL=C tr strips exactly the ASCII whitespace set.
+          _tlen=$(printf '%s' "$_tlen_raw" | LC_ALL=C tr -d '[:space:]')
+          case $_tlen in ''|*[!0-9]*) echo "ERROR_INFRASTRUCTURE:byte-count-failed:page-$_npages"; return 0 ;; esac
+          [ "$_tlen" -le 8192 ] || { echo "ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-$_npages"; return 0; }
         done ;;
 
       "") ;;
@@ -3412,7 +3491,7 @@ collect_ledger(){ # mockdir source out_evidence out_ledger -> OK | ERROR/BLOCKED
     _i=$((_i+1))
   done
   _setf=$(mktemp "$WORK/ledger-set.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
-  awk -F'\t' '$1=="page"{print}' "$_ld" > "$_setf" || { rm -f "$_setf"; echo "ERROR_INFRASTRUCTURE:ledger-write-failed"; return 0; }
+  LC_ALL=C awk -F'\t' '$1=="page"{print}' "$_ld" > "$_setf" || { rm -f "$_setf"; echo "ERROR_INFRASTRUCTURE:ledger-write-failed"; return 0; }
   _setdg=$(sha256_file "$_setf") || { rm -f "$_setf"; echo "ERROR_INFRASTRUCTURE:sha256-failed"; return 0; }
   rm -f "$_setf"
   { printf 'total\t%s\n' "$_tot"
@@ -3597,12 +3676,12 @@ ledger_verify(){ # evidence ledger -> OK | BLOCKED_PAGINATION:<reason> | ERROR_I
     _sum=$((_sum+_lc))
     _i=$((_i+1))
   done
-  _ldtot=$(awk -F'\t' '$1=="total"{print $2}' "$_ld")
+  _ldtot=$(LC_ALL=C awk -F'\t' '$1=="total"{print $2}' "$_ld")
   [ "$_sum" = "$_ldtot" ] || { rm -rf "$_cut"; echo "BLOCKED_PAGINATION:total-mismatch:evidence=$_sum:ledger=$_ldtot"; return 0; }
   _setf=$(mktemp "$WORK/ledger-setv.XXXXXX") || { rm -rf "$_cut"; echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
-  awk -F'\t' '$1=="page"{print}' "$_ld" > "$_setf"
+  LC_ALL=C awk -F'\t' '$1=="page"{print}' "$_ld" > "$_setf"
   _sd=$(sha256_file "$_setf"); rm -f "$_setf"
-  _ldset=$(awk -F'\t' '$1=="set-digest"{print $2}' "$_ld")
+  _ldset=$(LC_ALL=C awk -F'\t' '$1=="set-digest"{print $2}' "$_ld")
   rm -rf "$_cut"
   [ "$_sd" = "$_ldset" ] || { echo "BLOCKED_PAGINATION:set-digest-mismatch"; return 0; }
   echo OK
@@ -3614,10 +3693,11 @@ ledger_verify(){ # evidence ledger -> OK | BLOCKED_PAGINATION:<reason> | ERROR_I
 # empty fields, which created a parser differential against the AWK (-F'\t') ledger
 # verifier. ${var%%\t*} / ${var#*\t} split on the literal TAB without touching
 # IFS, without pathname expansion and without eval; the true field count is kept
-# in _tsv_nf (capped at 10: 10+ => _tsv_over=1) and the exact fields land in
+# in _tsv_nf (never capped; only _tsv_1.._tsv_9 exist, so counts above nine
+# cannot be stored) and the exact fields land in
 # _tsv_1.._tsv_9. Callers enforce their per-record field-count model; nothing is
 # silently shifted or dropped.
-_tsv_split(){ # line -> _tsv_nf (true count, capped), _tsv_1.._tsv_9 (exact fields), _tsv_over (1 if >9)
+_tsv_split(){ # line -> _tsv_nf (true field count), _tsv_1.._tsv_9 (exact fields), _tsv_over (1 if count >9)
   _tsv_r=$1
   _tsv_nf=0; _tsv_over=0
   _tsv_1=; _tsv_2=; _tsv_3=; _tsv_4=; _tsv_5=; _tsv_6=; _tsv_7=; _tsv_8=; _tsv_9=
@@ -3952,7 +4032,7 @@ strategy_check(){ # grouping merging inventory evidence records_file ledger [rep
   [ -n "$_ledger" ] || { echo "ERROR_INVALID_INPUT:missing-ledger-argument"; return 0; }
   [ -f "$_ledger" ] || { echo "ERROR_INVALID_INPUT:missing-ledger"; return 0; }
   _mem=$(mktemp "$WORK/sc-mem.XXXXXX") || { echo "ERROR_INFRASTRUCTURE:mktemp-failed"; return 0; }
-  _agg=$(awk -F'\t' -v mf="$_mem" '
+  _agg=$(LC_ALL=C awk -F'\t' -v mf="$_mem" '
     BEGIN { n=0; agg="" }
     NF==8 && $1=="member" {
       i=$2+0
@@ -6528,6 +6608,112 @@ b64canon "eHk="; A105M=$?
 [ "$A105M" -eq 0 ] && ok "B05-m canonical 'eHk=' accepted (double-check: padding rules intact)" || bad "B05-m rc=$A105M"
 b64canon "eHl="; A105N=$?
 [ "$A105N" -ne 0 ] && ok "B05-n non-canonical 'eHl=' (unused low bits set) still REJECTED (regression preserved)" || bad "B05-n rc=$A105N"
+# ---- Part N34 — Group A consolidated hardening: F-1 (byte-limit, locale-independent), F-2 (one tuple per PR), F-3 (non-empty member list) ----
+hdr "Part N34 — Group A hardening: F-1 byte-counted cursor limit (dash + Bash C.utf8, actual committed collect_ledger), F-2 duplicate-member-pr at both boundaries, F-3 empty-member-list (validate-before-output)"
+N34F="$WORK/n34"; mkdir -p "$N34F" || exit 2
+ex_func(){ # $1 source-file, $2 function name -> prints the verbatim function block (func(){ at col 0 .. lone } at col 0)
+  LC_ALL=C awk -v fn="$2" 'index($0, fn "(){") == 1 { p=1 } p { print } p && /^}$/ { exit }' "$1"
+}
+[ -f "$HARNESS_SELF" ] || { echo "SETUP FAIL: cannot re-read harness source at $HARNESS_SELF"; exit 2; }
+ex_func "$HARNESS_SELF" collect_ledger > "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" sha256_file  >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" b64enc       >> "$N34F/funcs-collect.sh"
+ex_func "$HARNESS_SELF" member_tuples_validate > "$N34F/funcs-bmv.sh"
+ex_func "$HARNESS_SELF" base_map_validate     >> "$N34F/funcs-bmv.sh"
+grep -q '^collect_ledger(){' "$N34F/funcs-collect.sh" || { echo "SETUP FAIL: collect_ledger extraction"; exit 2; }
+grep -q '^member_tuples_validate(){' "$N34F/funcs-bmv.sh" || { echo "SETUP FAIL: member_tuples_validate extraction"; exit 2; }
+grep -q '^base_map_validate(){' "$N34F/funcs-bmv.sh" || { echo "SETUP FAIL: base_map_validate extraction"; exit 2; }
+cat > "$N34F/drv-collect.sh" <<'EOF'
+. "$1"
+WORK=$2; MOCK=$3; SRC=$4; EV=$5; LD=$6
+collect_ledger "$MOCK" "$SRC" "$EV" "$LD"
+EOF
+# --- F-1 fixtures: 5,000 x U+00E9 (= Ã©) = 10,000 UTF-8 bytes, 5,000 characters
+rm -rf "$N34F/mock-a"; mkdir -p "$N34F/mock-a"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-a/page-1.rec"
+{ printf 'source graphql\npage 1 req - end '; LC_ALL=C awk 'BEGIN{for(i=0;i<5000;i++) printf "\303\251"}'; printf ' next false\n'; } > "$N34F/mock-a/manifest"
+N34A=$(dash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-a" graphql "$N34F/a.ev" "$N34F/a.ledger")
+[ "$N34A" = "ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1" ] && ok "N34-a dash: 5,000 x U+00E9 raw cursor (10,000 bytes) => ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1 (byte limit, not chars)" || bad "N34-a=$N34A"
+[ ! -f "$N34F/a.ev" ] && [ ! -f "$N34F/a.ledger" ] && ok "N34-a2 dash: oversize cursor rejected BEFORE any evidence/ledger emit (no files created)" || bad "N34-a2 files created despite rejection"
+# --- F-1 under Bash with LC_ALL=C.utf8, where ${#var} counts CHARACTERS: the committed collector must still count BYTES
+rm -rf "$N34F/mock-b"; mkdir -p "$N34F/mock-b"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-b/page-1.rec"
+{ printf 'source graphql\npage 1 req - end '; LC_ALL=C awk 'BEGIN{for(i=0;i<5000;i++) printf "\303\251"}'; printf ' next false\n'; } > "$N34F/mock-b/manifest"
+N34B=$(LC_ALL=C.utf8 bash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-b" graphql "$N34F/b.ev" "$N34F/b.ledger")
+[ "$N34B" = "ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1" ] && ok "N34-b Bash (LC_ALL=C.utf8): 5,000 x U+00E9 raw cursor (10,000 bytes) => ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1 (locale cannot shrink the byte count)" || bad "N34-b=$N34B"
+[ ! -f "$N34F/b.ev" ] && [ ! -f "$N34F/b.ledger" ] && ok "N34-b2 Bash (LC_ALL=C.utf8): rejection BEFORE any evidence/ledger emit (no files created)" || bad "N34-b2 files created despite rejection"
+# --- F-1: exactly 8,192 bytes stays accepted, in both shells
+N34_8192A=$(LC_ALL=C awk 'BEGIN{for(i=0;i<8192;i++) printf "a"}')
+rm -rf "$N34F/mock-c"; mkdir -p "$N34F/mock-c"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-c/page-1.rec"
+printf 'source graphql\npage 1 req - end %s next false\n' "$N34_8192A" > "$N34F/mock-c/manifest"
+N34C=$(dash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-c" graphql "$N34F/c.ev" "$N34F/c.ledger")
+[ "$N34C" = "OK" ] && ok "N34-c dash: exactly 8,192 ASCII bytes raw cursor => accepted" || bad "N34-c=$N34C"
+rm -rf "$N34F/mock-c2"; mkdir -p "$N34F/mock-c2"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-c2/page-1.rec"
+printf 'source graphql\npage 1 req - end %s next false\n' "$N34_8192A" > "$N34F/mock-c2/manifest"
+N34C2=$(LC_ALL=C.utf8 bash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-c2" graphql "$N34F/c2.ev" "$N34F/c2.ledger")
+[ "$N34C2" = "OK" ] && ok "N34-c2 Bash (LC_ALL=C.utf8): exactly 8,192 ASCII bytes raw cursor => accepted" || bad "N34-c2=$N34C2"
+# --- F-1: 4,096 x U+00E9 = EXACTLY 8,192 bytes (multi-byte characters at the byte boundary) => accepted
+N34_8192E=$(LC_ALL=C awk 'BEGIN{for(i=0;i<4096;i++) printf "\303\251"}')
+rm -rf "$N34F/mock-e"; mkdir -p "$N34F/mock-e"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-e/page-1.rec"
+printf 'source graphql\npage 1 req - end %s next false\n' "$N34_8192E" > "$N34F/mock-e/manifest"
+N34E=$(dash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-e" graphql "$N34F/e.ev" "$N34F/e.ledger")
+[ "$N34E" = "OK" ] && ok "N34-e dash: 4,096 x U+00E9 = exactly 8,192 bytes => accepted (boundary is bytes, not characters)" || bad "N34-e=$N34E"
+# --- F-1: classification stability — a CR byte inside the cursor still yields mock-manifest-cursor-whitespace
+rm -rf "$N34F/mock-d"; mkdir -p "$N34F/mock-d"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-d/page-1.rec"
+printf 'source graphql\npage 1 req - end AA\rBB next false\n' > "$N34F/mock-d/manifest"
+N34D=$(dash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-d" graphql "$N34F/d.ev" "$N34F/d.ledger")
+[ "$N34D" = "ERROR_INVALID_INPUT:mock-manifest-cursor-whitespace:page-1" ] && ok "N34-d dash: CR byte inside the opaque cursor => mock-manifest-cursor-whitespace:page-1 (ASCII whitespace classification, locale-independent)" || bad "N34-d=$N34D"
+# --- F-1: classification stability — a 7-field manifest row still yields mock-manifest-page-fields
+printf 'source graphql\npage 1 req - end tok next\n' > "$N34F/mock-d2.manifest"; rm -rf "$N34F/mock-d2"; mkdir -p "$N34F/mock-d2"; cp "$N34F/mock-d2.manifest" "$N34F/mock-d2/manifest"
+printf 'check\t%s\tc1\tcompleted\tsuccess\t100\t10\n' "$T1" > "$N34F/mock-d2/page-1.rec"
+N34D2=$(dash "$N34F/drv-collect.sh" "$N34F/funcs-collect.sh" "$N34F" "$N34F/mock-d2" graphql "$N34F/d2.ev" "$N34F/d2.ledger")
+case $N34D2 in ERROR_INVALID_INPUT:mock-manifest-page-fields:*) ok "N34-d2 dash: 7-field page row => mock-manifest-page-fields (invalid-input classification unchanged)" ;; *) bad "N34-d2=$N34D2" ;; esac
+# --- F-3: empty / whitespace-only member lists are rejected at the boundary, before anything else
+N34G=$(member_tuples_validate "")
+[ "$N34G" = "ERROR_INVALID_INPUT:empty-member-list" ] && ok "N34-g member_tuples_validate: empty string => ERROR_INVALID_INPUT:empty-member-list" || bad "N34-g=$N34G"
+N34H1=$(member_tuples_validate "   ")
+[ "$N34H1" = "ERROR_INVALID_INPUT:empty-member-list" ] && ok "N34-h1 member_tuples_validate: ASCII spaces only => ERROR_INVALID_INPUT:empty-member-list" || bad "N34-h1=$N34H1"
+N34H2=$(member_tuples_validate "$(printf ' \t \n \r')")
+[ "$N34H2" = "ERROR_INVALID_INPUT:empty-member-list" ] && ok "N34-h2 member_tuples_validate: TAB/LF/CR-only => ERROR_INVALID_INPUT:empty-member-list (tr-based, LC_ALL=C)" || bad "N34-h2=$N34H2"
+N34I=$(base_map_validate "$GFIX" "" "$M/definitely-absent-n34i.bases" MERGE "$N34F/i.pairs")
+[ "$N34I" = "ERROR_INVALID_INPUT:empty-member-list" ] && [ ! -f "$N34F/i.pairs" ] && ok "N34-i base_map_validate MERGE, absent bases file, empty members => empty-member-list; pairs output NOT created" || bad "N34-i=$N34I out_exists=$([ -f "$N34F/i.pairs" ] && echo yes || echo no)"
+printf '15 %s %s\n' "$P15" "$G_BASE" > "$N34F/j.bases"
+N34J=$(base_map_validate "$GFIX" "" "$N34F/j.bases" MERGE "$N34F/j.pairs")
+[ "$N34J" = "ERROR_INVALID_INPUT:empty-member-list" ] && [ ! -f "$N34F/j.pairs" ] && ok "N34-j base_map_validate MERGE, supplied bases file, empty members => empty-member-list; pairs output NOT created (bases never read)" || bad "N34-j=$N34J out_exists=$([ -f "$N34F/j.pairs" ] && echo yes || echo no)"
+N34K=$(base_map_validate "$GFIX" "" "" SQUASH "$N34F/k.pairs")
+[ "$N34K" = "ERROR_INVALID_INPUT:empty-member-list" ] && [ ! -f "$N34F/k.pairs" ] && ok "N34-k base_map_validate SQUASH, no bases file, empty members => empty-member-list (NOT missing-bases-file; membership validated first)" || bad "N34-k=$N34K out_exists=$([ -f "$N34F/k.pairs" ] && echo yes || echo no)"
+N34K2=$(base_map_validate "$GFIX" "" "" BOGUSMETHOD "$N34F/k2.pairs")
+[ "$N34K2" = "ERROR_INVALID_INPUT:unknown-merge-method:BOGUSMETHOD" ] && ok "N34-k2 base_map_validate: unknown method classification preserved and evaluated before membership" || bad "N34-k2=$N34K2"
+# --- F-2: one tuple per PR identifier — same PR under ANY other SHA is duplicate-member-pr
+N34L=$(member_tuples_validate "15:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 15:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+[ "$N34L" = "ERROR_INVALID_INPUT:duplicate-member-pr:15" ] && ok "N34-l member_tuples_validate: same PR, different SHA => ERROR_INVALID_INPUT:duplicate-member-pr:15" || bad "N34-l=$N34L"
+N34M=$(member_tuples_validate "15:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 15:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+[ "$N34M" = "ERROR_INVALID_INPUT:duplicate-member-tuple:15:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ] && ok "N34-m member_tuples_validate: identical tuple keeps ERROR_INVALID_INPUT:duplicate-member-tuple:<tuple>" || bad "N34-m=$N34M"
+N34V=$(member_tuples_validate "1234567890:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1234567890:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+[ "$N34V" = "ERROR_INVALID_INPUT:duplicate-member-pr:1234567890" ] && ok "N34-v member_tuples_validate: ten-digit PR at the maximum width, different SHA => duplicate-member-pr:1234567890" || bad "N34-v=$N34V"
+N340=$(base_map_validate "$GFIX" "15:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 15:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$M/definitely-absent-n34o.bases" MERGE "$N34F/o.pairs")
+[ "$N340" = "ERROR_INVALID_INPUT:duplicate-member-pr:15" ] && [ ! -f "$N34F/o.pairs" ] && ok "N34-o base_map_validate MERGE, absent bases, same PR different SHA => duplicate-member-pr:15; pairs output NOT created" || bad "N34-o=$N340 out_exists=$([ -f "$N34F/o.pairs" ] && echo yes || echo no)"
+N34P=$(base_map_validate "$GFIX" "15:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 15:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$N34F/j.bases" MERGE "$N34F/p.pairs")
+[ "$N34P" = "ERROR_INVALID_INPUT:duplicate-member-pr:15" ] && [ ! -f "$N34F/p.pairs" ] && ok "N34-p base_map_validate MERGE, supplied bases, same PR different SHA => duplicate-member-pr:15; pairs output NOT created (rejected at the boundary, before bases processing)" || bad "N34-p=$N34P out_exists=$([ -f "$N34F/p.pairs" ] && echo yes || echo no)"
+N34Q=$(base_map_validate "$GFIX" "16:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 16:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$N34F/q.bases" SQUASH "$N34F/q.pairs")
+[ "$N34Q" = "ERROR_INVALID_INPUT:duplicate-member-pr:16" ] && [ ! -f "$N34F/q.pairs" ] && ok "N34-q base_map_validate SQUASH, supplied bases, same PR different SHA => duplicate-member-pr:16; pairs output NOT created" || bad "N34-q=$N34Q out_exists=$([ -f "$N34F/q.pairs" ] && echo yes || echo no)"
+# --- F-2/F-3: malformed and ordering semantics preserved
+N34R1=$(member_tuples_validate "15:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+[ "$N34R1" = "ERROR_INVALID_INPUT:malformed-member-tuple:15:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" ] && ok "N34-r1 member_tuples_validate: uppercase SHA still => malformed-member-tuple (class unchanged)" || bad "N34-r1=$N34R1"
+N34R2=$(member_tuples_validate "07:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+[ "$N34R2" = "ERROR_INVALID_INPUT:malformed-member-tuple:07:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ] && ok "N34-r2 member_tuples_validate: leading-zero PR still => malformed-member-tuple (class unchanged)" || bad "N34-r2=$N34R2"
+N34R3=$(member_tuples_validate "12345678901:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+[ "$N34R3" = "ERROR_INVALID_INPUT:malformed-member-tuple:12345678901:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ] && ok "N34-r3 member_tuples_validate: 11-digit PR still => malformed-member-tuple (class unchanged, checked before any duplicate verdict)" || bad "N34-r3=$N34R3"
+N34S=$(member_tuples_validate "15:$P15 16:$P16")
+[ "$N34S" = "OK" ] && ok "N34-s member_tuples_validate: distinct PRs (15,16) with 40-hex heads => OK (no false positive from the per-PR tracker)" || bad "N34-s=$N34S"
+N34T=$(base_map_validate "$GFIX" "15:$P15" "$M/definitely-absent-n34t.bases" MERGE "$N34F/t.pairs")
+N34T_LINE=$(cat "$N34F/t.pairs" 2>/dev/null)
+[ "$N34T" = "OK" ] && [ "$N34T_LINE" = "15 $P15 -" ] && ok "N34-t base_map_validate MERGE missing-bases: single accepted pair emitted verbatim with the '-' sentinel (AUD-04 ordering preserved)" || bad "N34-t=$N34T line=$N34T_LINE"
+
 cd "$WORK" 2>/dev/null || cd /
 cd "$WORK" 2>/dev/null || cd /
 cd "$WORK" 2>/dev/null || cd /
@@ -7613,6 +7799,624 @@ Part N33 — AUD-04 member-tuple boundary, AUD-05 Base64 byte bound, AUD-10 exac
   PASS: B05-n non-canonical 'eHl=' (unused low bits set) still REJECTED (regression preserved)
 ================================================================
 RESULT: 476 passed, 0 failed
+ALL PHASE 1.3.8 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.8 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+```
+
+---
+
+### 4.7 Group A re-verification (2026-12-28)
+
+The fenced `sh` source above was hardened in Phase 1.3.8 Group A:
+
+- **F-1 (Low, defense-in-depth):** the collector's raw-cursor limit is
+  now an `LC_ALL=C wc -c` byte count of a redirected scratch file with
+  explicit ASCII-whitespace normalization and numeric validation —
+  never `${#_tok}`, which Bash counts in characters under
+  `LC_ALL=C.utf8` (5,000 × U+00E9 = 10,000 bytes passed the old check).
+  The whitespace class enforced on cursors is the explicit ASCII set
+  (space, TAB, LF, VT, FF, CR), never the locale-dependent
+  `[[:space:]]`. `LC_ALL=C` is scoped onto the AWK invocations that
+  validate ASCII tokens; no AWK logic changed. New Part N34 executes
+  the actual committed `collect_ledger()` (extracted verbatim from
+  this fenced source — no test doubles) under `dash` and under `bash`
+  with `LC_ALL=C.utf8`, asserts the 10,000-byte é-cursor is rejected
+  as too long, asserts the ≤ 8,192-byte cursor is accepted (including
+  exactly 8,192 bytes of U+00E9), asserts rejection happens before any
+  evidence/ledger file is created, and asserts the
+  whitespace/`mock-manifest-page-fields` classifications are
+  unchanged.
+- **F-2 (Low):** one tuple per PR identifier at both boundaries —
+  `member_tuples_validate()` and the base-map AWK pass. A repeated PR
+  under a **different** SHA is `ERROR_INVALID_INPUT:duplicate-member-pr:<pr>`;
+  an identical tuple keeps `ERROR_INVALID_INPUT:duplicate-member-tuple:<tuple>`.
+  PR grammar (≤ 10 digits, no leading zeros), lowercase hex SHA-40,
+  output ordering and validate-before-output are unchanged; the AWK
+  remains mawk-safe (no interval expressions, no numeric coercion of
+  string keys).
+- **F-3 (Low):** an empty or whitespace-only member list is
+  `ERROR_INVALID_INPUT:empty-member-list` at both boundaries, rejected
+  before any pairs output is created and before method-specific work;
+  the MERGE `-` sentinel, SQUASH/REBASE fail-closed missing-bases,
+  ancestry checks and the malformed-tuple classes are unchanged.
+
+Fresh execution of the current fenced source on `git version 2.39.5`
+with `dash 0.5.12` and `mawk 1.3.4` under `LC_ALL=C` / `LC_ALL=C.utf8`
+(`utc=2026-12-28T15:23:20Z`, exit code **0**): **503 passed, 0 failed**
+(476 preserved assertions + 27 new Part N34 assertions). The identical
+source also passes under `bash 5.2.15` (503/503, exit 0). `git version
+2.38.5` was **NOT re-executed — UNAVAILABLE in the current sandbox**;
+the `2.38.5` block above is a preserved 2026-12-27 capture of the
+prior revision and is historical, not fresh evidence. The two
+2026-12-27 output blocks (`2.39.5` at `utc=2026-12-27T20:29:36Z`,
+`2.38.5` at `utc=2026-12-27T20:29:56Z`; each `476 passed, 0 failed`)
+are likewise historical captures of the prior revision, retained
+verbatim; they do not describe the current embedded source. The
+current fenced source is byte-identical (`cmp`) to the executed file:
+SHA-256 `2a19766a2a27724b6aecc4d86585ded0610054876fe5f214678579993bf06dc2`,
+4,463 lines, 348,985 bytes.
+
+```text
+harness=re01-harness v1.3.8 invocation=re01-harness-v1.3.8.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-28T15:23:20Z
+scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
+================================================================
+Part A — REST/GraphQL merge identity agreement recheck
+================================================================
+  PASS: agreement => M (1111111111111111111111111111111111111111)
+  PASS: mismatch => BLOCKED
+  PASS: missing REST value => BLOCKED
+================================================================
+Part B — direct synchronous, asynchronous, and queue path rechecks
+================================================================
+  PASS: direct sync: response recorded as corroboration; M from PR-object agreement (response.sha+merged recorded)
+  PASS: direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge
+  PASS: queue: all six bindings present and consistent => OK
+  PASS: queue: missing merge-group evidence => BLOCKED
+  PASS: queue: required checks not on GITHUB_SHA => BLOCKED
+================================================================
+Part C — 18 acceptance cases (inputs | expected | observed | clause)
+================================================================
+EVIDENCE|1|live H' = deadbeef... != approved H|Stop; invalidate approval|observed: STOP -> approval invalidated, restart Decision 1|4.6.3 control 1 + control 7|PASS
+EVIDENCE|2|live B' != approved B|Stop; rebuild/review integration candidate|observed: STOP -> rebuild required|4.6.3 control 1 + control 4|PASS
+EVIDENCE|3|approved=merge, offered=rebase|Stop|observed: STOP -> BLOCKED|4.6.3 control 2|PASS
+EVIDENCE|4|candidate M = refs/pull/17/merge observation|Procedure must reject it as proof of M|observed: REJECTED-provenance; M established instead by merged-state read-back (1111111111111111111111111111111111111111)|4.6.1 provenance rule; 5.1 steps 1-4|PASS
+EVIDENCE|5|recomputed T' != approved T|Stop before downstream; containment if effect started|observed: INVALIDATE:fresh-record -> BLOCKED|4.6.3 control 4; 5.1 step 7|PASS
+EVIDENCE|6|merge message now carries [skip render]; approved=no skip|Stop; re-review exact message+consequence|observed: STOP -> BLOCKED pending re-review|4.6.3 control 5; 5.1 step 10|PASS
+EVIDENCE|7|M identity agrees; tree=T; parents per method|Record M; continue only via separately scoped authorization|observed: M=1111111111111111111111111111111111111111 recorded; Decision 5 gate still required|5.1 steps 1-11; 4.5; 4.6.4|PASS
+EVIDENCE|8|staging read-back = 2222222222222222222222222222222222222222 != M|Stop; no branch-name fallback; re-authorization|observed: STOP -> STOP (steps 12-13)|5.1 steps 12-13; 8.4 step 1|PASS
+EVIDENCE|9|provider source SHA = 2222222222222222222222222222222222222222 != M|Reject artifact; hold release; containment|observed: STOP -> FAIL/hold|5.1 step 14; 10.1|PASS
+EVIDENCE|10|provider exposes no source-commit field|BLOCKED; no branch-name inference|observed: BLOCKED:no-source-SHA-field|5.1 step 14|PASS
+EVIDENCE|11|auto deployment possible; no Model A/B in Template E|BLOCKED unless Model A or B proven+recorded|observed: BLOCKED:no-Model-A-B-recorded|4.6.4; Template E; 4.3|PASS
+EVIDENCE|12|M agreed=1111111111111111111111111111111111111111; main tip advanced to 2222222222222222222222222222222222222222; M ancestor of main=yes|M stays PR-specific; tip recorded separately; no reassignment|observed: M=1111111111111111111111111111111111111111; tip 2222222222222222222222222222222222222222 recorded as 'current main tip — not M'; ancestor check PASS|5.1 steps 1-5, 8, 9|PASS
+EVIDENCE|13|3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by SHA-256 canonical form v3 fingerprints (range-diff/patch-id diagnostics only)|Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator|observed: topology=YES; fingerprint-correspondence=PASS:topology-ok-1:1-ordered-trees-equal|5.1 step 7 (direct rebase rules + rebase correspondence)|PASS
+EVIDENCE|14|async result=enqueued; later PR object merged=true + agreement|enqueued is admission only; M only via merged-state read-back|observed: at enqueue: NOT-MERGE:admission-only; after merge: M:via-pr-object (status never becomes merged)|4.6.6 queue semantics; 5.1 steps 2-4|PASS
+EVIDENCE|15|preceding queue entries landed; effective base != approved B; stale T|Invalidate stale T/approval; fresh identity record before comparison|observed: INVALIDATE:fresh-record|4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field|PASS
+EVIDENCE|16|REST merge_commit_sha=1111111111111111111111111111111111111111; GraphQL mergeCommit.oid=2222222222222222222222222222222222222222|BLOCKED; never pick one; no main-tip fallback|observed: BLOCKED:identity-mismatch|5.1 step 4|PASS
+EVIDENCE|17|merged=true, merged_at set, but one identity value missing|BLOCKED; no downstream step|observed: missing REST: BLOCKED:no-rest-sha; missing GraphQL: BLOCKED:no-gql-oid|5.1 steps 1-3|PASS
+EVIDENCE|18|pre-merge test observation with value == read-back value (synthetic)|Observation never accepted as proof; M established only by merged-state read-back|observed: pre-merge observation: REJECTED-provenance; read-back: ACCEPTED => M=1111111111111111111111111111111111111111|4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4|PASS
+================================================================
+Part D — synthetic decision logic: queue bindings, exact tuple membership derivation, inventory comparison, parents
+================================================================
+  PASS: D1 queue bindings all present, checks on GITHUB_SHA => OK
+  PASS: D2 required checks not on the candidate SHA => BLOCKED
+  PASS: D3 M's parents fully accounted for by observed identities => OK
+  PASS: D4 parent not among observed queue identities => BLOCKED (no invented relationship)
+  PASS: S1 target alone at head while another PR queued behind => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}, behind excluded
+  PASS: S2 target plus entries ahead (documented grouping) => exact ordered tuples {(15,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa),(16,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb),(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S3 entries behind the target never included
+  PASS: S4 target solo, no entries ahead => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S5 target solo with entries ahead => BLOCKED
+  PASS: S6 target jump at top (position 1) => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S7 jump flag not at position 1 => BLOCKED inconsistent snapshot
+  PASS: S8 target entry absent from snapshot => BLOCKED
+  PASS: S9 duplicate queue positions => BLOCKED
+  PASS: S10 non-numeric position => BLOCKED
+  PASS: S11 missing pre-merge queue snapshot => BLOCKED
+  PASS: S12 two entries for the target PR with different heads => BLOCKED ambiguous target
+  PASS: S13 exact approved tuple sequence matches the PR/SHA inventory => OK
+  PASS: S14 derived tuple PR16 has no inventory record (out-of-scope PR) => BLOCKED
+  PASS: S15 maximumEntriesToMerge/maximumEntriesToBuild are configuration only — membership stays {(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S16 truncated listing (entries 3 < totalCount 4) => BLOCKED entry-count-mismatch
+  PASS: S17 incorrect totalCount (entries 3 > totalCount 2) => BLOCKED entry-count-mismatch
+  PASS: S18 hasNextPage=true (missing final pagination completion) => BLOCKED pagination-incomplete
+  PASS: S19 final cursor record missing => BLOCKED malformed-snapshot
+  PASS: S20 entry ahead of the target marked solo => BLOCKED (docs do not establish grouping; fail closed)
+  PASS: S21 entry ahead marked jump at position 1 => included per documented jump-to-top example
+  PASS: S22 entry ahead marked jump but not at position 1 => BLOCKED inconsistent
+  PASS: S23 documented state QUEUED => membership derivable
+  PASS: S24 documented state AWAITING_CHECKS => membership derivable
+  PASS: S25 documented state MERGEABLE => membership derivable
+  PASS: S26 documented state UNMERGEABLE => membership derivable (state recorded; readiness separate)
+  PASS: S27 documented state LOCKED => membership derivable
+  PASS: S28 unsupported entry state (BOGUS) => BLOCKED unsupported-state
+  PASS: S29 wrong-case state (queued) => BLOCKED unsupported-state (exact documented values only)
+  PASS: S30 entry line missing head field => BLOCKED malformed-entry
+  PASS: S31 NEXTPAGE value not false/true => BLOCKED malformed-snapshot
+  PASS: S32 TOTAL record missing => BLOCKED malformed-snapshot
+  PASS: S33 solo flag on an entry BEHIND the target has no effect (entry excluded anyway)
+  PASS: S34 unknown snapshot record => BLOCKED malformed-snapshot
+  PASS: S35 abbreviated head SHA in snapshot entry => BLOCKED abbreviated-head-sha
+  PASS: S36 malformed (non-hex) head SHA in snapshot entry => BLOCKED malformed-head-sha
+  PASS: S37 duplicate non-target PR number in snapshot => BLOCKED duplicate-pr
+  PASS: S38 approved PR16 with a different but valid SHA in inventory => BLOCKED head-sha-mismatch
+  PASS: S39 missing inventory file => BLOCKED missing-inventory
+  PASS: S40 duplicate inventory record for one PR => BLOCKED duplicate-inventory-record
+  PASS: S41 malformed inventory record (abbreviated SHA) => BLOCKED malformed-inventory
+  PASS: S42 abbreviated target head supplied to derivation => BLOCKED malformed-target-head
+================================================================
+Part E — actual git: canonical form v3 fingerprints, first-parent topology, configuration and attribute independence, SHA-256 tools
+================================================================
+  PASS: E1a positive: rebase_correspond verifies first-parent topology rooted at replay base, 1:1 ordered form-v3 SHA-256 fingerprints, and exact approved-tree equality
+  PASS: E1b exact final tree equality M == approved integration tree T
+  PASS: E1c diagnostic only: git range-diff pairs 3/3 (diagnostic evidence, never proof)
+  PASS: E2a diagnostic only: standard git patch-id EQUAL for whitespace-differing commits (documented weakness; never proof)
+  PASS: E2b proof: canonical form-v3 SHA-256 fingerprints DIFFER — blocks what patch-id cannot see
+  PASS: E3 duplicate canonical fingerprints (add/re-add) => BLOCKED ambiguous mapping
+  PASS: E4 reordered commits (same set, wrong order) => BLOCKED sequence mismatch
+  PASS: E5 additional commit in replayed chain => BLOCKED count mismatch 3:4 (original:replayed)
+  PASS: E6 missing commit in replayed chain => BLOCKED count mismatch 3:2 (original:replayed)
+  PASS: E7a original merge commit fingerprinted deterministically against first parent (run twice, identical; form v3)
+  PASS: E7b merge commit in replayed chain => BLOCKED
+  PASS: E8a unpinned command config-sensitive: core.abbrev changes the index line (fingerprints differ)
+  PASS: E8b canonical form-v3 fingerprint IDENTICAL under injected core.abbrev=12 (raw -z --no-abbrev, isolated global/system config)
+  PASS: E8c unpinned command config-sensitive: core.quotePath=false changes non-ASCII path rendering (fingerprints differ)
+  PASS: E8d canonical form-v3 fingerprint IDENTICAL under injected core.quotePath=false on a non-ASCII filename commit (raw -z paths are never quoted)
+  PASS: E9a failed git diff-tree detected by exit code (128) before any hashing
+  PASS: E9b empty-input SHA-256 documented as the hazard an unchecked pipe would accept (never used as proof)
+  PASS: E9c canonical procedure returns BLOCKED:missing-commit — no accepted digest of empty input
+  PASS: E10 root commit (no parent) => BLOCKED:root-commit
+  PASS: E11 missing/empty original inventory => BLOCKED
+  PASS: E12a repository-local config (core.quotePath=false etc.) changes the UNPINNED command — local config is a real attack surface
+  PASS: E12b canonical form-v3 fingerprint IDENTICAL with repository-local configs set (cmdline pins + isolated global/system config win)
+  PASS: E13a context supported via -U flag: unpinned -U1 output differs from default (context pinned by -U3)
+  PASS: E13b documented empirical finding: diff.context CONFIG has no effect on git diff-tree output (git 2.39.5) — flag pins context regardless
+  PASS: E14a submodule rendering supported via --submodule flag: unpinned --submodule=log differs from default
+  PASS: E14b documented empirical finding: diff.submodule CONFIG has no effect on git diff-tree output (git 2.39.5) — --submodule=diff pinned
+  PASS: E15a control: file ordering via diff.orderFile IS honored by git diff (test instrument valid)
+  PASS: E15b documented empirical finding: diff.orderFile CONFIG has no effect on git diff-tree output (git 2.39.5) — pinned defensively
+  PASS: E16 identical commit produces identical canonical form-v3 fingerprint under all 13 injected git configurations
+  PASS: sha256sum exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars, matches reference)
+  PASS: shasum exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars, matches reference)
+  PASS: openssl dgst -sha256 exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches reference)
+  PASS: E18a disconnected/incorrect replay base (not an ancestor of the replayed head) => BLOCKED
+  PASS: E18b replay chain not rooted at the approved base (built on the old base) => BLOCKED
+  PASS: E18c incorrect first-parent/replay structure (tip history skips a chain element; sibling commit unreachable) => BLOCKED count mismatch
+  PASS: E18d original base not an ancestor of the original head => BLOCKED
+  PASS: E19a canonical form-v3 fingerprint IDENTICAL with versioned .gitattributes diff driver, core.attributesFile, and info/attributes all active
+  PASS: E19b control instrument: the same .gitattributes diff driver config IS honoured by git diff (porcelain) — attribute config is a live force there (driver invoked); plumbing diff-tree operates on stored blobs and is unaffected
+================================================================
+Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing objects
+================================================================
+  PASS: F1 fetched candidate ref resolves to the event's exact GITHUB_SHA (FETCH_HEAD recorded and equal) => PASS
+  PASS: F2 wrong event SHA (different real commit) => BLOCKED ref-sha-mismatch
+  PASS: F3 wrong ref (does not exist) => BLOCKED
+  PASS: F4 missing object (event SHA not in repository) => BLOCKED
+  PASS: F5 git command failure (not a repository) => BLOCKED command-failure
+  PASS: F6 candidate tree == approved effective-base integration tree => PASS
+  PASS: F7 final merged tree == exact candidate tree => PASS
+  PASS: F8 final tree != candidate tree => BLOCKED
+  PASS: F9 tree comparison command failure => BLOCKED
+  PASS: F10 changed effective base: new effective tree != stale approved tree => stale T rejected
+  PASS: F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch
+================================================================
+Part G — actual git: replay-correct queue construction (MERGE two-parent / SQUASH single-parent / REBASE base-aware cherry-pick), stacked-PR regression, conflict classification
+================================================================
+  PASS: G01 REBASE: replay of three members succeeds (P17's two commits in order)
+  PASS: G01 SQUASH: replay of three members with required bases succeeds
+  PASS: G01 MERGE: 3 members replayed in tuple order
+  PASS: G01 MERGE: aggregate (member 3) has two parents [member2, PR17 head]
+  PASS: G01 MERGE: every member commit has exactly two parents (aggregate + PR head)
+  PASS: G01 REBASE: 4 replayed commits (PR17 contributes two) in single-parent chain
+  PASS: G01 REBASE: no merge commits in replayed chain
+  PASS: G01 MERGE: harness aggregate tree == reference real merge tree (two-parent topology)
+  PASS: G02 MERGE: same-file non-overlapping changes merge cleanly
+  PASS: G02 SQUASH: same-file non-overlapping changes squash cleanly
+  PASS: G03 MERGE: genuine conflict classified CONFLICT at member 18 (never a tree id)
+  PASS: G03 SQUASH: genuine conflict classified CONFLICT (base-aware cherry-pick identifies the conflicting commit)
+  PASS: G03 REBASE: conflicting pick classified CONFLICT (cherry-pick rc 1)
+  PASS: G03 reference: real git merge of conflicting branch fails (rc 1) — harness classification agrees
+  PASS: G04 MERGE: stacked PR (dep head descends from dep-1 head) replays cleanly
+  PASS: G04 MERGE: after member 1, merge-base(aggregate, stk2 head) == stk1 commit (topology captured)
+  PASS: G04 MERGE: aggregate head is the member-2 commit
+  PASS: G04 MERGE: member-2 commit has parents [member-1, stk2 head] (two-parent topology)
+  PASS: G04 REGRESSION: the old one-parent fold reports CONFLICT (rc 1) for this stacked case — corrected topology required and applied
+  PASS: G04 SQUASH: stacked case replays cleanly (tree-identical changes apply in order)
+  PASS: G04 REBASE: base-aware replay of only stk2's own commit (base=stk1) is clean
+  PASS: G04 REBASE: missing authoritative PR base => ERROR_INVALID_INPUT missing-base-commit (never guessed from aggregate; fails before any commit)
+  PASS: G05 replay runs cleanly
+  PASS: G05 stacked same-line sequential: final content is S2 (both edits applied in order, correct merge)
+  PASS: G06: a later entry whose head is already an ancestor of the aggregate => BLOCKED member-already-contained
+  PASS: G07 fast-forwardable: aggregate ancestor of member head -> merge yields the head's tree (no false conflict)
+  PASS: G08 non-fast-forward: diverged base/PR histories merge cleanly under MERGE (non-ff ancestry)
+  PASS: G09 multi-commit PR: fixture PR17 spans exactly 2 commits (replay cardinality verified in G01)
+  PASS: G10 MERGE: a member PR whose history contains a merge commit is replayed (real git handles it)
+  PASS: G10 SQUASH: merge-containing member PR with a required base => BLOCKED:merge-commit-unsupported (strict base-map: merge-containing members must use MERGE)
+  PASS: G10 REBASE: member PR with merge commits => explicit BLOCKED merge-commit-unsupported (never silently dropped or flattened)
+  PASS: G11 stacked (distinct files): dep2 squashes cleanly onto aggregate containing dep1
+================================================================
+Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on harness-synthetic identities (FIXTURE_ONLY)
+================================================================
+  PASS: H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (obligations=replay member commits, eligibility=pass)
+  PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)
+  PASS: H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)
+  PASS: H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)
+  PASS: H5 original PR heads pass but required member commit 79ec186be04f0cd3f43c0d0fd9fca42f0a335865 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
+  PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (completeness never inferred)
+  PASS: H6 context present for member SHAs but not the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence never inferred from member evidence)
+  PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
+  PASS: H7 aggregate check FAILURE => HEADGREEN BLOCKED_FAILURE
+  PASS: H8 identical SHA supplied for original head/member commit/aggregate head => ERROR_INVALID_INPUT:identity-ambiguity (identities are never interchangeable)
+  PASS: H9 distinct identities (original head != member commit != aggregate) => OK
+  PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
+  PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
+  PASS: H12 missing replay records file => ERROR_INVALID_INPUT (obligations are never derived from anything but the replay)
+  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [79ec186be04f0cd3f43c0d0fd9fca42f0a335865,cb0fbe914aed85be42dd657011c0b4114b2599d0,6052e7b8bd6992894e1296fcdc20b59126bb14d4] to aggregate [6052e7b8bd6992894e1296fcdc20b59126bb14d4]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
+  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [6052e7b8bd6992894e1296fcdc20b59126bb14d4]; eligibility flips to BLOCKED_INELIGIBLE:cb0fbe914aed85be42dd657011c0b4114b2599d0:entry-failing
+  PASS: H16 ALLGREEN grouping obligation blocks on the failing member even with HEADGREEN merging
+  PASS: H18 entry evidence ABSENT for its own SHA (context exists elsewhere) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:wrong-sha (unverifiable is not failing; fail closed)
+  PASS: H18b entry whose REQUIRED App id is unverifiable (888 vs required 777) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:source-mismatch (fail closed)
+  PASS: H21 member in_progress (never-yet-completed) => ALLGREEN obligations BLOCKED_PENDING (non-completed status is never success)
+  PASS: H22 pending entry under HEADGREEN merging => BLOCKED_INELIGIBLE (pending is not failing; fail closed)
+  PASS: H14 replay records missing the aggregate record => ERROR_INVALID_INPUT (obligations never derived from partial data)
+  PASS: H20 member record whose 'commit' is actually the PR head => ERROR_INVALID_INPUT (head substituted for the replay commit is detected; substitute rejected)
+================================================================
+Part H2 — entry-classification precedence (unresolved > definite failure) and the cross-entry permutation matrix
+================================================================
+  PASS: W1a failure+pending+pass (A,B,C order) => BLOCKED_PENDING (unresolved takes precedence over the definite failure)
+  PASS: W1b failure+pending+pass (C,B,A order) => BLOCKED_PENDING (precedence is inventory-order-independent)
+  PASS: W2a pending-first scenario (A,B,C order) => BLOCKED_PENDING:ctxA
+  PASS: W2b pending-first scenario (C,B,A order) => BLOCKED_PENDING:ctxA (only unresolved item, reported regardless of order)
+  PASS: W4a pending+missing+failure (A,B,C order) => BLOCKED_PENDING:ctxA (first unresolved in inventory order)
+  PASS: W4b pending+missing+failure (C,B,A order) => BLOCKED_MISSING:ctxB (first unresolved in flipped order — the failure is never reported)
+  PASS: W-sha failure+wrong-sha (ctxB present only for HA) => BLOCKED_WRONG_SHA:ctxB (unresolved precedence over the definite failure)
+  PASS: W-src failure+source-mismatch => BLOCKED_SOURCE_MISMATCH:ctxB (unresolved precedence over definite failure)
+  PASS: W-amb failure+ambiguous => BLOCKED_AMBIGUOUS:ctxB (equal-max-ts ambiguity is unresolved; never a conclusive failure)
+  PASS: W-allpass => PASS:contexts=3 (success+neutral are passing conclusions)
+  PASS: W-allfail (A,B,C order) => BLOCKED_FAILURE:ctxA (deterministic first-in-inventory failure reporting when nothing is unresolved)
+  PASS: W-allfail (C,B,A order) => BLOCKED_FAILURE:ctxC (same deterministic rule under flipped order)
+  PASS: S-fu1 ALLGREEN×ALLGREEN: obligations bind on the failing member => BLOCKED_FAILURE (grouping path independent of merging)
+  PASS: S-fu1 ALLGREEN×HEADGREEN: obligations still block before eligibility is reached => BLOCKED_FAILURE (merging cannot rescue an obligations failure)
+  PASS: S-fu1 HEADGREEN×ALLGREEN: aggregate passes obligations; ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:entry-failing
+  PASS: S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0
+  PASS: S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE
+  PASS: S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE
+  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:cb0fbe914aed85be42dd657011c0b4114b2599d0:entry-pending
+  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:cb0fbe914aed85be42dd657011c0b4114b2599d0:entry-pending
+  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:cb0fbe91…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:cb0fbe91…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:6052e7b8…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:6052e7b8…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:cb0fbe91…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:cb0fbe91…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:cb0fbe91…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:cb0fbe91…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:6052e7b8…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:6052e7b8…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:6052e7b8…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:6052e7b8…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu2 permutation [1,2,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [1,3,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,1,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,3,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,1,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,2,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu7 all-fail entries under HEADGREEN merging => BLOCKED_NO_PASSING_ENTRY (definite failures alone never suffice)
+  PASS: S-fu7 all-fail under ALLGREEN grouping+merging => obligations block on the first failing member (BLOCKED_FAILURE) before eligibility is consulted
+  PASS: S-fu8 single passing entry tolerates two failing entries (HEADGREEN) => PASS:entries-passing=1
+  PASS: S-fu4 entry with evidence only for OTHER SHAs => BLOCKED_INELIGIBLE:entry-unverifiable:wrong-sha (wrong-SHA is never a failure)
+  PASS: S-fu5 entry whose required App id is 888 vs required 777 => BLOCKED_INELIGIBLE:entry-unverifiable:source-mismatch (source-mismatch is never a failure)
+  PASS: S-fu6 entry with equal-max-ts conflicting records => BLOCKED_INELIGIBLE:entry-unverifiable:ambiguous (ambiguity is never a conclusive failure)
+================================================================
+Part I — merge-method and strategy input validation (fail closed before any replay)
+================================================================
+  PASS: I1 MERGE supplied as groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I2 unknown groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I3 MERGE supplied as mergingStrategy => ERROR_INVALID_INPUT
+  PASS: I4 lowercase 'allgreen' rejected (no silent case normalization)
+  PASS: I5 ALLGREEN supplied as mergeMethod => ERROR_INVALID_INPUT
+  PASS: I6 lowercase 'rebase' rejected
+  PASS: I7 empty mergeMethod rejected
+  PASS: I8 valid ALLGREEN/HEADGREEN/MERGE => OK
+  PASS: I9 queue_replay refuses an unsupported method before touching the repository
+  PASS: I9b no records file produced for an invalid method (no synthetic commits created)
+  PASS: I10 strategy_check refuses MERGE as groupingStrategy
+  PASS: I11 empty groupingStrategy rejected
+  PASS: I12 empty mergingStrategy rejected
+  PASS: I13 lowercase mergingStrategy rejected (no silent normalization)
+  PASS: I14 HEADGREEN/ALLGREEN/SQUASH valid combination => OK
+  PASS: I15 SQUASH without an authoritative base => ERROR_INVALID_INPUT BEFORE any commit (no silent '-' default)
+  PASS: I15b no synthetic commits/records created for a SQUASH missing-base input
+  PASS: I16 strategy_check with empty records-file argument => ERROR_INVALID_INPUT (fail closed)
+================================================================
+Part J — required-check evaluator matrix (inventory-first; Check Run status vs conclusion split; Commit Statuses; app identity; ledger; duplicates; wrong SHA)
+================================================================
+  PASS: J01 all configured contexts succeed (incl. app-bound) => PASS:contexts=2
+  PASS: J02 one required context absent => BLOCKED_MISSING
+  PASS: J03 status=queued => BLOCKED_PENDING
+  PASS: J04 status=in_progress => BLOCKED_PENDING
+  PASS: J05 status=requested => BLOCKED_PENDING
+  PASS: J05b status=waiting => BLOCKED_PENDING
+  PASS: J05c status=pending (non-completed) => BLOCKED_PENDING
+  PASS: J06 completed/failure => BLOCKED_FAILURE
+  PASS: J08 timed_out => BLOCKED_FAILURE
+  PASS: J09 cancelled => BLOCKED_FAILURE
+  PASS: J10 action_required => BLOCKED_FAILURE
+  PASS: J11 stale => BLOCKED_FAILURE
+  PASS: J12 one context in_progress + another success => BLOCKED_PENDING
+  PASS: J13 completed/neutral => PASS
+  PASS: J14 completed/skipped => PASS
+  PASS: J15 right name, wrong App id => BLOCKED_SOURCE_MISMATCH
+  PASS: J16 required App id present and matching => PASS
+  PASS: J17 prior-SHA success does not satisfy the current target => BLOCKED_WRONG_SHA
+  PASS: J18 required name present as BOTH a Check Run and a Commit Status, both pass => PASS
+  PASS: J19 Check passes but the paired Commit Status FAILS => BLOCKED_FAILURE (neither kind hides the other)
+  PASS: J20 duplicate ambiguous records (same ts, conflicting outcomes) => BLOCKED_AMBIGUOUS
+  PASS: J21 status=completed with null conclusion => ERROR_INVALID_INPUT:completed-missing-conclusion
+  PASS: J22 status=queued WITH a conclusion => ERROR_INVALID_INPUT:non-completed-with-conclusion
+  PASS: J23 zero records => BLOCKED_MISSING (empty evidence is never success)
+  PASS: J24 empty inventory without an explicit zero-required-check policy => ERROR_INVALID_INPUT
+  PASS: J25 explicit zero-required-check policy over an empty ledger => PASS (contexts=0, policy recorded)
+  PASS: J26 success@10 then failure@20 => latest governs => BLOCKED_FAILURE
+  PASS: J27 failure@10 then success@20 => latest governs => PASS
+  PASS: J28 newest-ts record governs regardless of file order => BLOCKED_PENDING
+  PASS: J29 unrestricted source (*) accepts any recorded App id => PASS
+  PASS: J30 missing evidence file => ERROR_INVALID_INPUT (fail closed)
+  PASS: J31 Commit Status state 'SUCCESS' (model states are lowercase) => ERROR_INVALID_INPUT (fail closed)
+  PASS: J32 Check Run conclusion 'SUCCESS' (must be lowercase) => ERROR_INVALID_INPUT:unknown-check-conclusion (fail closed)
+  PASS: J33 identical duplicate record lines are rejected fail-closed by the pagination verifier (never silently deduplicated, never double-verified)
+  PASS: J34 both contexts failing => first-in-inventory-order reported deterministically (ci / build)
+  PASS: J35 status source App id cannot be verified (0) against a required identity => BLOCKED_SOURCE_MISMATCH
+  PASS: J36 fully paginated 3-page collection verifies (cursor chain, hasNextPage=false at page 3) and evaluates => PASS
+  PASS: J37 missing ledger argument => ERROR_INVALID_INPUT:missing-ledger-argument (completeness never assumed)
+  PASS: J38 evidence carrying a legacy pagination marker record => BLOCKED_PAGINATION by the verifier (ledger is the only completeness source; marker rejected fail-closed)
+  PASS: J39 failure@10 then queued@20 => latest pending governs => BLOCKED_PENDING
+  PASS: J40 duplicate required-context record => ERROR_INVALID_INPUT:dup-required-record (contexts never double-counted)
+  PASS: J41 CheckSuite-only conclusion 'startup_failure' => ERROR_INVALID_INPUT (CheckSuite values never satisfy Check Run requirements)
+  PASS: J42 Check Run record missing the conclusion field => ERROR_INVALID_INPUT:check-record-fields (fail closed)
+  PASS: J43 Commit Status record with an extra conclusion field => ERROR_INVALID_INPUT:status-record-fields (fail closed)
+  PASS: J44 same-ts records with different (status,conclusion) outcomes conflict => BLOCKED_AMBIGUOUS
+================================================================
+Part K — pagination ledger: structure, protocol continuity, digests, evidence binding (MOCK fixtures — never live GitHub)
+================================================================
+  PASS: K01 mock collection produces evidence+ledger; ledger_verify=OK
+  PASS: K02 3-page graphql chain (cur1->cur2, terminal page 3 hasNextPage=false) => OK
+  PASS: K02b checks_eval passes with a verified 3-page ledger => PASS
+  PASS: K03 page 2 req-cursor != page 1 endCursor => BLOCKED_PAGINATION (cursor continuity is mandatory)
+  PASS: K04 first GraphQL page must NOT carry a prior cursor => BLOCKED_PAGINATION
+  PASS: K05 final page declares hasNextPage=true => BLOCKED_PAGINATION (a page declares next=true must be followed by another page)
+  PASS: K06 page 1 declares terminal but page 2 exists (>1 terminal semantics) => BLOCKED_PAGINATION
+  PASS: K07 hasNextPage=true with null endCursor => BLOCKED_PAGINATION (non-terminal pages must carry endCursor)
+  PASS: K08 evidence missing page 3 records the ledger declares => BLOCKED_PAGINATION (missing final page detected)
+  PASS: K09 page-1 digest tampered => BLOCKED_PAGINATION:page-digest-mismatch (ledger drift is detected)
+  PASS: K10 set-digest tampered => BLOCKED_PAGINATION:set-digest-mismatch
+  PASS: K11 total trailer disagrees with the page sum => BLOCKED_PAGINATION
+  PASS: K12 pages trailer disagrees with the page records => BLOCKED_PAGINATION
+  PASS: K13 ledger pages reordered => BLOCKED_PAGINATION (ordered page identity enforced)
+  PASS: K14 REST next-link chain (opaque link tokens, termination by ABSENT next link) => OK
+  PASS: K14b full rel=next URL with & = + % / round-trips byte-exactly => OK (never parsed, never normalized; recorded as supplied by the collector)
+  PASS: K15 REST next-link chain broken (page 2 req != page 1 next link) => BLOCKED_PAGINATION
+  PASS: K16 extra record in evidence not covered by the ledger => BLOCKED_PAGINATION (records must be in the ledger)
+  PASS: K17 coherent envelope tamper (both sides of continuity, page digests intact) => BLOCKED_PAGINATION:set-digest-mismatch (no digest drift is undetectable)
+  PASS: K18 duplicated record line => BLOCKED_PAGINATION (uniqueness enforced)
+  PASS: K19 tampered ledger surfaces through checks_eval as BLOCKED_PAGINATION (never PASS)
+  PASS: K20 pages trailer exceeds stored page records => BLOCKED_PAGINATION
+  PASS: K21 ledger-version != 1 => BLOCKED_PAGINATION (fail closed)
+  PASS: K22 unknown ledger record => BLOCKED_PAGINATION (no open grammar)
+  PASS: K23 empty collection: single zero-record page + allow-empty policy => PASS (contexts=0, policy recorded)
+  PASS: K24 manifest/source protocol mismatch => collector refuses (never auto-normalizes)
+  PASS: K25 evidence pages out of order => BLOCKED_PAGINATION (page identity is ordered)
+  PASS: K26 final page with NON-null endCursor + hasNextPage=false => OK (final endCursor is legal; only hasNextPage=false terminates)
+  PASS: K27 non-terminal page returns its OWN request token (immediate repeat) => BLOCKED_PAGINATION:token-cycle (a followed token may not be followed immediately again)
+  PASS: K28 A->B->A token cycle (non-final page returns an already-seen token) => BLOCKED_PAGINATION:token-cycle (case-sensitive exact equality)
+  PASS: K29 REST rel=next URL cycle (page 3 points back at page 2's URL) => BLOCKED_PAGINATION:token-cycle (exact full-URL equality, no normalization)
+  PASS: K30 pages trailer before total (fixed-order trailer grammar violated) => BLOCKED_PAGINATION:trailer-order
+  PASS: K31 duplicate byte-identical total trailer => BLOCKED_PAGINATION (no last-wins)
+  PASS: K22b duplicate set-digest trailer after the terminal trailer => BLOCKED_PAGINATION (exactly one trailer, fixed order)
+  PASS: K32 REST next=false WITH a recorded rel=next URI => BLOCKED_PAGINATION (a terminal REST page must record NO next link)
+  PASS: K33 REST hasNextPage-equivalent (next=true) with NO recorded rel=next URI => BLOCKED_PAGINATION
+  PASS: K34 documented opaque endCursor (Y3Vyc29yOnYyOpHOUH8B7g==) round-trips byte-exact through the ledger => OK (never decoded/normalized by the chain)
+  PASS: K34b opaque cursor with '+' and '/' (ab+c/d==) round-trips byte-exact => OK (no alphabet restriction)
+  PASS: K35 one-byte tamper in an opaque '+'-bearing cursor => BLOCKED_PAGINATION (tampered token is never accepted)
+  PASS: K36 final page echoes an earlier token (never followed: hasNextPage=false) => OK (token-cycle rules apply to FOLLOWED tokens only)
+  PASS: K37 content after the terminal trailer => BLOCKED_PAGINATION (nothing may follow set-digest)
+  PASS: K37b 'pagination' record after the terminal trailer => BLOCKED_PAGINATION (trailer grammar is closed)
+================================================================
+Part L — hostile-path matrix (repo roots, TMPDIR, tracked filenames) through canon_fp; injection markers must never appear
+================================================================
+  PASS: L01 repo root containing spaces => canon_fp succeeds (FP: received)
+  PASS: L02 repo root containing a single quote => canon_fp succeeds
+  PASS: L03 repo root containing a literal $HOME => canon_fp succeeds (never expanded)
+  PASS: L04 repo root containing $(...) command substitution => canon_fp succeeds
+  PASS: L04b marker file PWNED-MARKER was NOT created (no command substitution executed)
+  PASS: L05 repo root containing backticks => canon_fp succeeds
+  PASS: L05b marker file NOT created (no backtick command executed)
+  PASS: L06 combined spaces+quotes+$+parens+backticks+non-ASCII root => canon_fp succeeds
+  PASS: L07 non-ASCII repo root (é, CJK) => canon_fp succeeds
+  PASS: L08 TMPDIR with spaces/quotes/$ => canon_fp succeeds (mktemp honored it)
+  PASS: L08b hostile TMPDIR contains no leftover harness temp files afterwards
+  PASS: L09 tracked file with TAB in its name; digest stable across runs (determinism)
+  PASS: L10 tracked file with EMBEDDED NEWLINE in its name => fingerprinted (no newline filename assumption)
+  PASS: L11 tracked file with a leading hyphen => fingerprinted (git pathspec treated as data, never an option)
+  PASS: L12 tracked non-ASCII filename (é, CJK) => fingerprinted
+  PASS: L13 tracked filename with spaces and double quotes => fingerprinted
+  PASS: L14 marker file NOT created — the literal $(touch ...) FILENAME was never interpreted as a command
+  PASS: L15 content change flips the canonical digest (sensitivity preserved)
+  PASS: L15d path rename with identical blob bytes flips the digest (path bytes are part of the canonical form)
+  PASS: L16 no stray artifacts beyond the test's own fixtures in the hostile workspace
+================================================================
+Part M — strict queue base-map contract (queue_accept/queue_replay/base_map_validate): duplicates, missing, irrelevant, malformed, sentinel policy
+================================================================
+  PASS: M01 MERGE without bases file => PASS (documented MERGE-only sentinel policy)
+  PASS: M02 SQUASH with valid authoritative bases => PASS:queue-accept
+  PASS: M03 '-' sentinel on a SQUASH row => ERROR_INVALID_INPUT BEFORE replay (no synthetic commit is created)
+  PASS: M04 member PR17 absent from the bases map => ERROR_INVALID_INPUT:missing-bases-record (nothing is replayed)
+  PASS: M05 duplicate (PR, head) row with identical base => ERROR_INVALID_INPUT:duplicate-bases-key (duplicates rejected even when identical)
+  PASS: M06 duplicate (PR, head) row with CONFLICTING base => ERROR_INVALID_INPUT:duplicate-bases-key
+  PASS: M07 extra bases row for PR 99 (not an expected member) => ERROR_INVALID_INPUT:irrelevant-bases-row
+  PASS: M08 bases row with PR 15 but head=P16's head => ERROR_INVALID_INPUT:wrong-head-for-pr (head is validated against the member)
+  PASS: M09 row with an extra field => ERROR_INVALID_INPUT:malformed-bases-row (strict arity)
+  PASS: M10 base that is not exactly 40-hex => ERROR_INVALID_INPUT:invalid-base-sha
+  PASS: M11 base object does not exist => ERROR_INVALID_INPUT:base-object-missing (fail before replay)
+  PASS: M12 base from a peer branch (not an ancestor of the head) => BLOCKED:base-not-ancestor
+  PASS: M13 non-numeric PR id in the map => ERROR_INVALID_INPUT:invalid-pr
+  PASS: M14 '-' sentinel on a REBASE row => ERROR_INVALID_INPUT (sentinel never allowed for REBASE)
+  PASS: M15 blank/whitespace-only lines tolerated; every content row validated => PASS
+  PASS: M16 SQUASH with no bases file => ERROR_INVALID_INPUT:missing-bases-file (no silent '-' defaults)
+  PASS: M17 reversed bases file => validation emits canonical MEMBER order (first pair is PR 15)
+  PASS: M18 MERGE with an explicit bases map => PASS (explicit bases honored, not ignored)
+  PASS: M19 rejected map => records file not created (zero synthetic commits)
+  PASS: M20 nonexistent bases file => ERROR_INVALID_INPUT:missing-bases-file
+  PASS: M21 base that descends from (not ancestor of) the head => BLOCKED:base-not-ancestor
+  PASS: M22 REBASE with a valid authoritative bases map => PASS:queue-accept
+  PASS: M23 abbreviated head SHA in the map => ERROR_INVALID_INPUT:invalid-head-sha
+  PASS: M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS
+================================================================
+Part N — Phase 1.3.7: strictly canonical Base64 cursor enforcement (defect A) and byte-exact manifest parsing (defect B)
+================================================================
+  PASS: N01 page-2 end token is the non-canonical alias of page-2's own request bytes (eHl= vs eHk=) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64 (cycle bypass closed by canonicality; digests consistent; failure fires before cycle detection)
+  PASS: N02 non-canonical alias in the req position (page 2 req eHl= where page 1 emitted eHk=) => BLOCKED_PAGINATION:page-req-cursor:not-canonical-base64 (alias continuity never accepted)
+  PASS: N03 bare non-canonical end token => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N04 canonical three-page chain (eHk= -> eHo=) => OK (valid canonical Base64 still accepted; digests consistent)
+  PASS: N05 AB== (unused padding bits set) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N06 AQ== (valid canonical one-byte encoding) => OK (positive control)
+  PASS: N07 empty end field => BLOCKED_PAGINATION:ledger-structure:page-fields (fail closed: empty is never a valid token)
+  PASS: N08 A=== (over-padded) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N09 AB=C (embedded '=') => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N10 eHi= (non-canonical encoding of 0x78 0x78; unused bits 10) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N11 eHj= (non-canonical encoding of 0x78 0x78; unused bits 11) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N12 eHl= (alias of eHk=; unused bits 01) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N13 eHk= (canonical encoding of 'xy') => OK (positive control)
+  PASS: N14 REST three-page chain (plain URLs) => OK (canonicality gate is protocol-agnostic)
+  PASS: N15 token 'pre*post' with 2 matching files in CWD => collector OK, ledger holds the verbatim token (no pathname expansion)
+  PASS: N16 token 'p?q' (single matching decoy pXq) => ledger holds 'p?q' verbatim
+  PASS: N17 token 'a[12]b' with single matching decoy a1b => ledger holds 'a[12]b' verbatim (no silent substitution with the expanded path)
+  PASS: N18 token 'a[12]b' with two matching decoys => ledger holds 'a[12]b' verbatim (field splitting did not occur)
+  PASS: N19 token 'x[0-9]y' with matching decoys x1y x2y => ledger holds 'x[0-9]y' verbatim
+  PASS: N20 ordinary REST URL with query string => preserved verbatim through the collector and verifier
+  PASS: N21 documented opaque endCursor with '+', '/', '=' => preserved verbatim through the collector and verifier
+  PASS: N22 wildcard '*' inside a REST next-link query => preserved verbatim (no expansion, URL intact)
+================================================================
+Part N2 — Phase 1.3.8: canonical page labels (AUD-01), byte-exact cursor comparisons (AUD-03), derive_membership CWD-independence (AUD-02), canonical identifiers (AUD-04), locale-independent base64 (AUD-05), TSV evidence parsing (AUD-10), AWK path arguments (AUD-11)
+================================================================
+  PASS: N23 one-page fixture, injected higher-ts passing row with alias page label 01 => ledger_verify BLOCKED_PAGINATION:evidence-structure:evidence-page-label:not-canonical:01 (alias cut file page-01.cut never created; digests unchanged)
+  PASS: N23 checks_eval never evaluates outcomes on the aliased evidence => ERROR_INVALID_INPUT:bad-evidence-page:01 (never PASS)
+  PASS: N24 alias page label 02 inside the page-2 evidence section => ledger_verify BLOCKED_PAGINATION:evidence-structure:evidence-page-label:not-canonical:02
+  PASS: N24 direct checks_eval on the aliased evidence => ERROR_INVALID_INPUT:bad-evidence-page:02 (never PASS)
+  PASS: N25 ledger page label '01' => BLOCKED_PAGINATION:ledger-structure:page-label:not-canonical:01 (phase 1; alias rejected before continuity/cycle evaluation)
+  PASS: N25 ledger page label '001' => BLOCKED_PAGINATION:ledger-structure:page-label:not-canonical:001 (phase 1; alias rejected before continuity/cycle evaluation)
+  PASS: N26 checks_eval called directly on evidence page label 0001 => ERROR_INVALID_INPUT:bad-evidence-page:0001 (syntax-only preflight; no outcome evaluated)
+  PASS: N26 ledger_verify on the same evidence => BLOCKED_PAGINATION:evidence-structure:evidence-page-label:not-canonical:0001
+  PASS: N27 canonical labels 1,2,3 with valid digests => ledger_verify OK
+  PASS: N27 canonical labels 1,2,3 => checks_eval PASS:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:contexts=1
+  PASS: N28a page 2 req=+100 vs page 1 end=0100 (byte-distinct, numerically equal) => BLOCKED_PAGINATION:ledger-structure:cursor-continuity-broken:page-2
+  PASS: N28b req=0100 end=+100 (byte-distinct; NOT an immediate repeat) => OK
+  PASS: N28c req=0100 end=0100 (byte-equal) => BLOCKED_PAGINATION:ledger-structure:token-cycle:page-2:immediate-repeat
+  PASS: N28d chain 0100->1e02->+100 (byte-distinct, numerically equal) => OK (no false continuity/cycle error)
+  PASS: N28e genuine reuse of token 0100 as page-3 end (already a request identity) => BLOCKED_PAGINATION:ledger-structure:token-cycle:page-3:next-token-already-seen
+  PASS: N29a+b wildcard CURSOR token with glob-matching decoys (a1b; 40-hex) in CWD => verdict identical to empty directory (PASS:members=7:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1b1b1b1b behind_excluded=0)
+  PASS: N29c+d+e wildcard ENTRY head field never becomes an accepted SHA — identical fail-closed BLOCKED:malformed-head-sha in empty, populated, and single-40-hex-decoy directories (solo decoy is byte-identical to the target head)
+  PASS: N30a ENTRY position 01 => BLOCKED:invalid-position
+  PASS: N30b ENTRY position 001 => BLOCKED:invalid-position
+  PASS: N30c duplicate positions 1 and 01 => BLOCKED:invalid-position (alias rejected before duplicate detection)
+  PASS: N30d duplicate PR identities 7 and 07 => BLOCKED:invalid-pr
+  PASS: N30e ENTRY PR 07 (target 7) => BLOCKED:invalid-pr
+  PASS: N30f target PR 07 => BLOCKED:invalid-target-pr
+  PASS: N30g leading-zero inventory PR => BLOCKED:malformed-inventory
+  PASS: N30h leading-zero base-map PR => ERROR_INVALID_INPUT:invalid-pr:07
+  PASS: N30i derived member tuple with leading-zero PR => BLOCKED:invalid-pr:07
+  PASS: N30j canonical position/PR control => PASS:members=7:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1b1b1b1b behind_excluded=0
+  PASS: N30k canonical base-map row => OK (control)
+  PASS: N30l canonical inventory record => OK (control)
+  PASS: N31a alias token eHl= rejected under LC_ALL=C
+  PASS: N31b alias token eHl= rejected under LC_ALL=C.utf8
+  PASS: N31c canonical token eHk= accepted under LC_ALL=C
+  PASS: N31d canonical token eHk= accepted under LC_ALL=C.utf8
+  PASS: N31e non-ASCII (0xC3 0xA9 bytes) cursor rejected in both locales (rc_C=1 rc_utf8=1)
+  PASS: N31f ledger_verify page-label rejection identical under LC_ALL=C
+  PASS: N31g ledger_verify page-label rejection identical under LC_ALL=C.utf8
+  PASS: N32 canon3.awk collect phase receives 'out' via ENVIRON byte-exactly (hostile dir with literal backslash-t; manifest holds byte-exact 40-hex object ids)
+  PASS: N32 canon3.awk emit phase reconstructs the serialization through the same ENVIRON seam (hostile paths; status M record present)
+================================================================
+Part N33 — AUD-04 member-tuple boundary, AUD-05 Base64 byte bound, AUD-10 exact TSV parsing (remediation regression; all fixtures synthetic)
+================================================================
+  PASS: A10-1 empty-status 9-field Check Run row (completed/success shifted into status/conclusion) => ERROR_INVALID_INPUT:check-record-fields (empty-status->passing-row exploit CLOSED; never PASS)
+  PASS: A10-2 empty required status in 8-field Check Run row => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-3a empty state, values shifted (8-field Commit Status row) => ERROR_INVALID_INPUT:status-record-fields:extra-field (never PASS)
+  PASS: A10-3b empty state in exactly-7-field Commit Status row => ERROR_INVALID_INPUT:status-record-fields:missing-field (fail closed)
+  PASS: A10-4 empty appid in 8-field Check Run row => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-5 empty timestamp (trailing empty field) => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-6 empty conclusion on completed Check Run => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-7 extra trailing field (9 fields) => ERROR_INVALID_INPUT:check-record-fields:extra-field (fail closed)
+  PASS: A10-8 trailing tab (empty 9th field) => ERROR_INVALID_INPUT:check-record-fields:extra-field (fail closed)
+  PASS: A10-9 consecutive tabs in two positions => ERROR_INVALID_INPUT:check-record-fields:extra-field (9 exact fields, no collapsing; never PASS)
+  PASS: A10-9b consecutive tabs in two Commit Status positions => ERROR_INVALID_INPUT:status-record-fields:extra-field (never PASS)
+  PASS: A10-9c empty state AND empty appid (two adjacent empty fields) => ERROR_INVALID_INPUT:status-record-fields:missing-field (never PASS)
+  PASS: A10-10 require record with empty kind (consecutive tab) => ERROR_INVALID_INPUT:bad-required-kind (fail closed)
+  PASS: A10-10b policy record with extra field => ERROR_INVALID_INPUT:bad-policy-record (fail closed)
+  PASS: A10-11 canonical 8-field Check Run row => PASS:contexts=1 (positive control)
+  PASS: A10-11b canonical 7-field Commit Status row => PASS:contexts=1 (positive control)
+  PASS: A10-12 digest-consistent malformed evidence still verifies (ledger layer is structural; per-record semantic validity stays with the evaluator)
+  PASS: A04-a missing bases + MERGE + member PR 07 (leading zero) => ERROR_INVALID_INPUT:malformed-member-tuple; no pairs emitted
+  PASS: A04-b missing bases + MERGE + 11-digit member PR => ERROR_INVALID_INPUT:malformed-member-tuple; no pairs emitted
+  PASS: A04-c missing bases + MERGE + malformed member head SHA => ERROR_INVALID_INPUT:malformed-member-tuple; no pairs emitted
+  PASS: A04-d missing bases + MERGE + duplicate member tuple => ERROR_INVALID_INPUT:duplicate-member-tuple; no pairs emitted
+  PASS: A04-e bases-file row with leading-zero member PR (07) => ERROR_INVALID_INPUT:invalid-pr (never accepted as a replay pair)
+  PASS: A04-f bases-file row with 11-digit member PR => ERROR_INVALID_INPUT:invalid-pr (never accepted as a replay pair)
+  PASS: A04-g canonical ten-digit positive PR (1234567890) => member_tuples_validate OK (boundary accepted)
+  PASS: A04-g2 canonical ten-digit PR through missing-bases MERGE => OK, pairs row '1234567890 <sha> -' (sentinel flow intact)
+  PASS: A04-h canonical valid MERGE with no bases file => OK; pairs re-emitted in member order with '-' sentinel
+  PASS: A04-i SQUASH with no bases file => ERROR_INVALID_INPUT:missing-bases-file:method=SQUASH (no silent '-')
+  PASS: A04-j REBASE with no bases file => ERROR_INVALID_INPUT:missing-bases-file:method=REBASE (no silent '-')
+  PASS: A04-k member head SHA with uppercase hex => ERROR_INVALID_INPUT:malformed-member-tuple (lowercase-only)
+  PASS: A04-l queue_accept MERGE with absent bases => PASS (validated common path; M01-class preserved)
+  PASS: B05-a canonical unpadded 10,920-char token (8,190 decoded bytes) => accepted (under both bounds)
+  PASS: B05-b canonical 10,924-char token with ONE pad (exactly 8,192 decoded bytes) => accepted (documented ceiling preserved)
+  PASS: B05-c canonical 10,924-char token with TWO pads (8,191 decoded bytes) => accepted
+  PASS: B05-d canonical UNPADDED 10,924-char token (8,193 decoded bytes) => REJECTED (decoded-byte bound enforced; encoded-ceiling alone is insufficient)
+  PASS: B05-e raw isb64() predicate on the 10,924/0-pad vector (8,193 decoded bytes) => nonzero (dec=(n/4)*3-npad enforced inside the shared predicate)
+  PASS: B05-f raw isb64() predicate on the 10,924/1-pad vector (exactly 8,192 decoded bytes) => zero
+  PASS: B05-g canonical 10,928-char token (8,196 decoded bytes) => REJECTED (both bounds exceeded)
+  PASS: B05-h decode(T_10924_1PAD) is exactly 8,192 bytes (wc -c, byte count)
+  PASS: B05-h2 decode(T_10924_2PAD) is exactly 8,191 bytes
+  PASS: B05-h3 decode(T_10920) is exactly 8,190 bytes
+  PASS: B05-i collector accepts a raw cursor of exactly 8,192 bytes
+  PASS: B05-j collector rejects a raw cursor of 8,193 bytes (byte limit, not char limit)
+  PASS: B05-k collector measures the raw cursor in BYTES (5,000 chars = 10,000 bytes => rejected)
+  PASS: B05-l LC_ALL=C.utf8: 10,924/1-pad canonical token still accepted (ASCII membership, locale-independent)
+  PASS: B05-l2 LC_ALL=C.utf8: 10,924/0-pad 8,193-byte token still rejected (locale-independent bound)
+  PASS: B05-m canonical 'eHk=' accepted (double-check: padding rules intact)
+  PASS: B05-n non-canonical 'eHl=' (unused low bits set) still REJECTED (regression preserved)
+================================================================
+Part N34 — Group A hardening: F-1 byte-counted cursor limit (dash + Bash C.utf8, actual committed collect_ledger), F-2 duplicate-member-pr at both boundaries, F-3 empty-member-list (validate-before-output)
+================================================================
+  PASS: N34-a dash: 5,000 x U+00E9 raw cursor (10,000 bytes) => ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1 (byte limit, not chars)
+  PASS: N34-a2 dash: oversize cursor rejected BEFORE any evidence/ledger emit (no files created)
+  PASS: N34-b Bash (LC_ALL=C.utf8): 5,000 x U+00E9 raw cursor (10,000 bytes) => ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1 (locale cannot shrink the byte count)
+  PASS: N34-b2 Bash (LC_ALL=C.utf8): rejection BEFORE any evidence/ledger emit (no files created)
+  PASS: N34-c dash: exactly 8,192 ASCII bytes raw cursor => accepted
+  PASS: N34-c2 Bash (LC_ALL=C.utf8): exactly 8,192 ASCII bytes raw cursor => accepted
+  PASS: N34-e dash: 4,096 x U+00E9 = exactly 8,192 bytes => accepted (boundary is bytes, not characters)
+  PASS: N34-d dash: CR byte inside the opaque cursor => mock-manifest-cursor-whitespace:page-1 (ASCII whitespace classification, locale-independent)
+  PASS: N34-d2 dash: 7-field page row => mock-manifest-page-fields (invalid-input classification unchanged)
+  PASS: N34-g member_tuples_validate: empty string => ERROR_INVALID_INPUT:empty-member-list
+  PASS: N34-h1 member_tuples_validate: ASCII spaces only => ERROR_INVALID_INPUT:empty-member-list
+  PASS: N34-h2 member_tuples_validate: TAB/LF/CR-only => ERROR_INVALID_INPUT:empty-member-list (tr-based, LC_ALL=C)
+  PASS: N34-i base_map_validate MERGE, absent bases file, empty members => empty-member-list; pairs output NOT created
+  PASS: N34-j base_map_validate MERGE, supplied bases file, empty members => empty-member-list; pairs output NOT created (bases never read)
+  PASS: N34-k base_map_validate SQUASH, no bases file, empty members => empty-member-list (NOT missing-bases-file; membership validated first)
+  PASS: N34-k2 base_map_validate: unknown method classification preserved and evaluated before membership
+  PASS: N34-l member_tuples_validate: same PR, different SHA => ERROR_INVALID_INPUT:duplicate-member-pr:15
+  PASS: N34-m member_tuples_validate: identical tuple keeps ERROR_INVALID_INPUT:duplicate-member-tuple:<tuple>
+  PASS: N34-v member_tuples_validate: ten-digit PR at the maximum width, different SHA => duplicate-member-pr:1234567890
+  PASS: N34-o base_map_validate MERGE, absent bases, same PR different SHA => duplicate-member-pr:15; pairs output NOT created
+  PASS: N34-p base_map_validate MERGE, supplied bases, same PR different SHA => duplicate-member-pr:15; pairs output NOT created (rejected at the boundary, before bases processing)
+  PASS: N34-q base_map_validate SQUASH, supplied bases, same PR different SHA => duplicate-member-pr:16; pairs output NOT created
+  PASS: N34-r1 member_tuples_validate: uppercase SHA still => malformed-member-tuple (class unchanged)
+  PASS: N34-r2 member_tuples_validate: leading-zero PR still => malformed-member-tuple (class unchanged)
+  PASS: N34-r3 member_tuples_validate: 11-digit PR still => malformed-member-tuple (class unchanged, checked before any duplicate verdict)
+  PASS: N34-s member_tuples_validate: distinct PRs (15,16) with 40-hex heads => OK (no false positive from the per-PR tracker)
+  PASS: N34-t base_map_validate MERGE missing-bases: single accepted pair emitted verbatim with the '-' sentinel (AUD-04 ordering preserved)
+================================================================
+RESULT: 503 passed, 0 failed
 ALL PHASE 1.3.8 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.8 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
 ```
 
