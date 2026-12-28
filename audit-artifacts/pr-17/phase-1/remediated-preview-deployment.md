@@ -316,10 +316,14 @@ back unexpected deployments.
 > the **Phase 1.3.8 portability remediation** (AUD-06 Base64 capability
 > probing and `BB64_TOOL` allowlist; AUD-07 POSIX literal-TAB collector
 > `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight) — 32
-> assertion sites in the new Part N35 (33 executed when both `gawk` and
-> `mawk` are installed); the complete harness executed **536 passed,
-> 0 failed** under `dash` and `bash` in Ubuntu 26.04.1 LTS (WSL2) with
-> both AWK implementations (see Section 4.8).
+> **static assertion sites** in the new Part N35 (19 AUD-06 + 5 AUD-07 +
+> 8 AUD-08; `A08-g` is a loop executed once per installed supported AWK
+> implementation), giving 32 executions on Windows/MSYS2 (`gawk`
+> installed, `mawk` absent) and 33 executions in WSL Ubuntu with both
+> `gawk` and `mawk`; the complete harness executed **536 passed, 0 failed**
+> under `dash` and `bash` in Ubuntu 26.04.1 LTS (WSL2) with both AWK
+> implementations (503 preserved assertions + 33 Part N35 executions; see
+> Section 4.8).
 > Live merge-queue and required-check configuration remains
 > **unverified** from the authoring environment (branch-protection API:
 > HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
@@ -7217,10 +7221,12 @@ if [ "$A08E_OUT" = "BLOCKED:awk-nul-rs-unsupported" ] && [ "$A08E_ERR" = "ERROR_
 else
   bad "A08-e out=[$A08E_OUT] err=[$A08E_ERR] leftovers=$A08E_LEFT"
 fi
-# Supported awk preserves identical canonical serialization output
+# A08-f: same-run repeatability — a second canon_fp on the same fixture (W1/FIX)
+# must equal W1F produced earlier in this same run. This is NOT a frozen
+# pre-remediation serializer baseline comparison.
 A08F_OUT=$(canon_fp "$W1" "$FIX")
 if [ "$A08F_OUT" = "$W1F" ] && case $A08F_OUT in FP:*) true ;; *) false ;; esac; then
-  ok "A08-f canonical serialization output unchanged for valid supported awk ($A08F_OUT)"
+  ok "A08-f canonical fingerprint is repeatable for the same fixture on a valid supported awk (same-run repeatability, not a pre-remediation baseline; $A08F_OUT)"
 else
   bad "A08-f out=[$A08F_OUT] expected=[$W1F]"
 fi
@@ -9005,41 +9011,65 @@ AUD-12–AUD-15 remain outside this remediation.
   a failed probe returns `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported` +
   `BLOCKED:awk-nul-rs-unsupported`. Preflight temp files are removed on all
   paths.
-- **Regression coverage (Part N35 — 32 assertion sites).** A06-a–A06-i2 cover
+- **Regression coverage (Part N35 — 32 static assertion sites: 19 AUD-06
+  + 5 AUD-07 + 8 AUD-08).** A06-a–A06-i2 (19 sites) cover
   GNU-compatible Base64, two faithful BSD-style wrappers (one requiring
   `-b 0`; both reject GNU-only flags; these are wrappers, not native
   BSD/macOS), OpenSSL fallback with no `base64` executable, explicit and
   automatic round trips including `+`/`/`/`=` tokens, unsupported, empty,
   shell-metacharacter and unavailable `BB64_TOOL` values, encode-only and
-  wrapping-only Base64 candidates, and no-tool failure. A07-a–A07-d run the
-  actual committed `collect_ledger` through a strict POSIX `sed` wrapper
-  that rejects any backslash-t argument, compare the emitted TSV byte-for-
-  byte (including empty fields and a non-matching row), verify a valid
-  two-kind collection with `ledger_verify`, apply a static guard to the
-  extracted collector, and force a `sed` failure. A08-a–A08-h cover the
-  active awk, unsupported NUL/`RS` wrappers, missing awk, fail-before-temp/
-  evidence end to end through `canon_fp`, unchanged canonical serialization,
-  explicit `gawk`/`mawk` probes where installed, and an `RS` rewrite failure.
-- **Execution record (UTC 2026-12-28).** The targeted Part N35 driver, using
-  the real embedded functions, passed **32/32 on Windows/MSYS2** under
-  `bash 5.2.37(1)` and `dash` with `gawk 5.0.0` (mawk not installed; mawk
-  assertion skipped). The complete fenced source was executed in Ubuntu
-  26.04.1 LTS (WSL2, Linux 6.18.33.1-microsoft-standard-WSL2 x86_64) with
-  `dash 0.5.12-12ubuntu3`, `bash 5.3.9(1)`, `gawk 5.3.2`, `mawk 1.3.4`,
-  `git 2.53.0`, GNU `sed 4.9`, uutils `base64 0.10.0`, OpenSSL 3.5.5:
-  **536 passed, 0 failed, exit 0** under `dash`, under `sh` (dash), under
-  `bash`, and with `mawk` as the active `awk` under `dash` (503 preserved
-  assertions + 33 Part N35 assertions: 19 A06 + 4 A07 + 10 A08 including
-  both `gawk` and `mawk` probes). The current fenced source is byte-identical
-  to the executed file: SHA-256
-  `0735176c0e41188518ee83240f71a302fe5321d6915d232535f23209333ce3b8`,
-  4,995 lines, 375,139 bytes. On Windows/MSYS2 a full run reached Part L
-  and could not continue the pre-existing hostile-filename fixture: Windows
-  maps a literal TAB in a filename to a private-use character, so Git for
-  Windows cannot match the tab path; that limitation is environmental and
-  unrelated to AUD-06/07/08. `git 2.38.5`, native BSD/macOS utilities and
-  BusyBox were not available and were **NOT EXECUTED**; no native
-  BSD/macOS/BusyBox compatibility is claimed.
+  wrapping-only Base64 candidates, and no-tool failure. A07-a, A07-b,
+  A07-b2, A07-c and A07-d (5 sites) run the actual committed
+  `collect_ledger` through a strict POSIX `sed` wrapper that rejects any
+  backslash-t argument, compare the emitted TSV byte-for-byte (including
+  empty fields and a non-matching row), verify a valid two-kind collection
+  with `ledger_verify=OK` (A07-b2), apply a static guard to the extracted
+  collector, and force a `sed` failure. A08-a–A08-h (8 static sites) cover
+  the active awk, unsupported NUL/`RS` wrappers, missing awk, fail-before-
+  temp/evidence end to end through `canon_fp`, same-run canonical-
+  fingerprint repeatability for the same fixture (A08-f: a second
+  `canon_fp` result equals `W1F` produced earlier in the same run; this is
+  NOT a frozen pre-remediation serializer baseline comparison), explicit
+  `gawk`/`mawk` probes where installed (A08-g is a loop: one execution per
+  installed supported AWK implementation), and an `RS` rewrite failure.
+- **Execution record (UTC 2026-12-28T20:13Z–20:20Z; evidence captured
+  2026-12-29 local).** The targeted Part N35 driver, using the real
+  embedded functions extracted verbatim from the fenced source, passed
+  **32/32 on Windows/MSYS2** under `bash 5.2.37(1)-release`
+  (`/usr/bin/bash`) and `dash` (`/usr/bin/dash`), both with `gawk 5.0.0`
+  (`/usr/bin/gawk`; `/usr/bin/awk` resolves to gawk) and `mawk` **absent**
+  (`SKIPPED: A08-g-mawk`): 19 AUD-06 + 5 AUD-07 + 8 AUD-08 static
+  assertion sites/executions (A08-g runs once for `gawk`; the `mawk` probe
+  is skipped and never counted as passed). Observed Windows/MSYS2 tools:
+  GNU `sed 4.9`, GNU `base64`/`sha256sum` 8.32, OpenSSL 3.2.4,
+  `git 2.49.0.windows.1`. The complete fenced source was executed in
+  Ubuntu 26.04.1 LTS (WSL2, Linux 6.18.33.1-microsoft-standard-WSL2
+  x86_64) with `dash 0.5.12-12ubuntu3`, `bash 5.3.9(1)`, `gawk 5.3.2`,
+  `mawk 1.3.4 20260129`, `git 2.53.0`, GNU `sed 4.9`, uutils
+  `base64 0.10.0`, OpenSSL 3.5.5: **536 passed, 0 failed, exit 0** under
+  `dash`, under `bash`, and with `mawk` as the active `awk` under `dash`
+  (active `awk` resolved to `/usr/bin/mawk`; A08-g passed both installed
+  `gawk` and `mawk` probes). Accounting: 503 preserved assertions + 33
+  Part N35 executions = 536 total; the 33 executions are 19 AUD-06 + 5
+  AUD-07 + 9 AUD-08 (8 static AUD-08 sites, with the A08-g loop executed
+  once for `gawk` and once for `mawk`). Every run has 32 distinct static
+  N35 assertion sites (19 AUD-06 + 5 AUD-07 + 8 AUD-08); Windows executes
+  32 and WSL executes 33 because A08-g's loop runs twice there. A08-f is
+  a same-run repeatability assertion (a second `canon_fp` for the same
+  fixture equals `W1F` produced earlier in the same run); it is **not** a
+  frozen pre-remediation serializer baseline comparison. The current
+  fenced source is byte-identical to the executed file: SHA-256
+  `7f1994a14b584c4d383c7633000510a1f7f23cf10b54cab52cbb9da50ff3b3fa`,
+  4,997 lines, 375,351 bytes. RE-02 (existing script, Section 10.6 POSIX
+  block unchanged) passed **11/11, exit 0** under `dash` and `bash` on
+  both Windows/MSYS2 and WSL Ubuntu. On Windows/MSYS2 a full run reached
+  Part L and could not continue the pre-existing hostile-filename fixture:
+  Windows maps a literal TAB in a filename to a private-use character, so
+  Git for Windows cannot match the tab path; that limitation is
+  environmental and unrelated to AUD-06/07/08. WSL execution is not
+  represented as native Windows execution. `git 2.38.5`, native
+  BSD/macOS utilities and BusyBox were not available and were **NOT
+  EXECUTED**; no native BSD/macOS/BusyBox compatibility is claimed.
 
 ---
 
