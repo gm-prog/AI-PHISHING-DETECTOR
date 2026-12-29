@@ -350,6 +350,36 @@ back unexpected deployments.
 > corrections; corrected RE-02 passed 16/16 under Bash and Dash on
 > Windows/MSYS2 (prior correction) and 16/16 under Bash and Dash on
 > Debian 12 (third and fourth records).
+> **Phase 1.3.9 CodeRabbit remediation** (review of 2026-12-29 on the
+> Phase 1.3.8 portability commit `4c59e0e`; ten findings F1–F10, each
+> independently reproduced before fixing): RE-02 test-strength and
+> isolation corrections in the successor suite
+> `pr17-phase1-re02-tests-v2.sh` (v1 frozen byte-identical; F1 inherited
+> Git environment neutralized before the first fixture Git command with
+> a sentinel-repository isolation self-test; F2 Case 4 plants and
+> verifies the stale cached tracking ref explicitly and asserts zero
+> pushes; F3 Case 8 proves the procedure's own post-push read-back
+> ordering from the wrapper log, and new Cases 10–11 require BLOCKED on
+> forged stale/malformed read-backs; F8 structure regression);
+> harness corrections — `rebase_correspond()` rebuilt on the unique
+> fork point with per-commit change fingerprints and exact tree
+> equality, decoupling approved-base binding from replay correspondence
+> (F4/F5; Part E tests E20–E22 alongside the E17 constant-reference
+> correction, F7); `ledger_verify()` admits an omitted evidence page
+> only when the ledger lists that page with count 0 (F6; Part N36);
+> the Section 5.1/8.3/8.4 prerequisite graph is acyclic — Section 5.1
+> steps 12–13 delegate to the Section 8.4 gate and Section 8.3 consumes
+> only the steps 1–11 identity record (F8); exact decimal-string
+> timestamp comparison with a ≤18-digit bound replaces overflow-prone
+> integer conversion (F9; Part N36); Base64 backend acceptance is
+> capability-probed (GNU-style, BSD-style `-D`, or OpenSSL) under an
+> at-least-one-backend ambient rule plus GNU-only/BSD-only/OpenSSL-only/
+> mixed/none PATH matrices, failing closed only when no backend works
+> (F10; Part N35 A06-l/A06-m1–m5) — harness `re01-harness v1.3.9`
+> records **568 passed, 0 failed** under `dash` and `bash` ×
+> `LC_ALL=C`/`C.utf8` (Debian 12, `git` 2.39.5, 2026-12-29), RE-02 v2
+> records **20/20**, and Section 10.6 is unchanged (byte-identical).
+> See Section 4.9.
 > Live merge-queue and required-check configuration remains
 > **unverified** from the authoring environment (branch-protection API:
 > HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
@@ -1591,7 +1621,7 @@ below interpret results produced by the authorized Decision 4 merge.
   exact effective integration identity or the required checks for the
   queue candidate cannot be established, the outcome is **`BLOCKED`**.
 
-#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.8 acceptance-blocker remediation of the three confirmed audit findings — AUD-10 TSV parser differentials at every `checks_eval()` evidence/inventory parse site, AUD-04 member-tuple validation gap on the missing-bases MERGE path and the `queue_accept()` absent-bases MERGE fallback, AUD-05 Base64 decoded-byte bound — on top of the Phase 1.3.8 consolidated remediation of second-pass audit findings A–G (AUD-01–AUD-05, AUD-10, AUD-11) and of the Phase 1.3.7 strictly canonical Base64 cursor enforcement and byte-exact manifest parsing — harness `re01-harness v1.3.8`; execution clocks `2026-12-27T20:29Z` UTC — git 2.39.5 and git 2.38.5 runs)
+#### 4.6.7 RE-01 acceptance evidence record (Phase 1.3.8 acceptance-blocker remediation of the three confirmed audit findings — AUD-10 TSV parser differentials at every `checks_eval()` evidence/inventory parse site, AUD-04 member-tuple validation gap on the missing-bases MERGE path and the `queue_accept()` absent-bases MERGE fallback, AUD-05 Base64 decoded-byte bound — on top of the Phase 1.3.8 consolidated remediation of second-pass audit findings A–G (AUD-01–AUD-05, AUD-10, AUD-11) and of the Phase 1.3.7 strictly canonical Base64 cursor enforcement and byte-exact manifest parsing — harness `re01-harness v1.3.9` (Phase 1.3.9 CodeRabbit remediation, Section 4.9 — supersedes the v1.3.8 totals below; execution clocks `2026-12-27T20:29Z` UTC — git 2.39.5 and git 2.38.5 historical runs)
 
 Durable, reproducible record of the executed acceptance tabletop for all
 eighteen cases in Section 4.6.5, the exact-`(PR number, full 40-hex
@@ -1634,12 +1664,13 @@ observations fed through the decision logic of Sections 4.6.1, 4.6.4,
 PowerShell state machine is **not** covered by this record and remains
 unverified pending execution on Windows with `pwsh`.
 
-- Harness: `re01-harness v1.3.8` — source preserved in the fenced `sh`
-  block below (4,463 lines; SHA-256 `2a19766a2a27724b6aecc4d86585ded0610054876fe5f214678579993bf06dc2`;
-  Group A–hardened revision, re-verified 2026-12-28 — see the addendum
-  after the two captured runs below).
-- Invocation: save that fenced source as `re01-harness-v1.3.8.sh` (exact
-  hyphenated filename) and run `sh re01-harness-v1.3.8.sh` (requires
+- Harness: `re01-harness v1.3.9` — source preserved in the fenced `sh`
+  block below (6,061 lines; SHA-256 `dc69f4ad5bd08b5353f883d0f4b556c5412817acb8aeb1ee71c2c7662030d820`;
+  Phase 1.3.9 CodeRabbit-remediation revision, executed 2026-12-29 —
+  see Section 4.9; the captured v1.3.8 runs below remain historical
+  evidence for the superseded v1.3.8 source).
+- Invocation: save that fenced source as `re01-harness-v1.3.9.sh` (exact
+  hyphenated filename) and run `sh re01-harness-v1.3.9.sh` (requires
   `git` ≥ 2.38 for `git merge-tree --write-tree` and `mktemp`); the
   prior revision of that source was executed on 2026-12-27 — once
   against system `git version 2.39.5` (recording
@@ -1647,6 +1678,10 @@ unverified pending execution on Windows with `pwsh`.
   `git version 2.38.5` build (the documented floor; recording
   `utc=2026-12-27T20:29:56Z`) — **476 passed, 0 failed, exit 0 on both
   historical runs** (see the two preserved output blocks below). The
+  Phase 1.3.9 revision was executed on 2026-12-29 under `dash` and
+  `bash` × `LC_ALL=C`/`C.utf8` (`git` 2.39.5): **568 passed, 0 failed**
+  on each invocation — see the Phase 1.3.9 recorded run immediately
+  after the fenced source and Section 4.9. The
   Group A–hardened revision was re-executed on 2026-12-28 against
   `git version 2.39.5` (`utc=2026-12-28T15:23:20Z`, **503 passed,
   0 failed, exit 0**); `git version 2.38.5` was **NOT re-executed** in
@@ -1954,6 +1989,14 @@ object, command failure, changed effective base, unaccountable
 parent. RE-02 POSIX harness 11/11 PASS (Section 10.6 block unchanged).
 PowerShell matrix **unverified** — outstanding until executed on
 Windows with `pwsh`.
+
+Phase 1.3.9 supersession (2026-12-29): harness `re01-harness v1.3.9`
+records **568 passed, 0 failed** under `dash` and `bash` ×
+`LC_ALL=C`/`C.utf8` (`git` 2.39.5, Debian 12); RE-02 v2 records
+**20/20** against the unchanged Section 10.6 block (Section 10.6 is
+byte-identical to the Phase 1.3.8 candidate). The omitted-empty-page
+ledger admission rule (F6) and the acyclic Section 5.1/8.3/8.4
+prerequisite graph (F8) are stated normatively in Section 4.9.
 
 **Phase 1.3.7 hardening detail (Defects A and B; narrowly scoped
 correctness remediations from the independent Phase 1.3.6 review):**
@@ -2297,11 +2340,11 @@ no redesign, no evaluator rewrite, no unrelated fixes):**
   untouched; no synthetic commits are created before global validation
   succeeds.
 
-Harness source (`re01-harness v1.3.8`):
+Harness source (`re01-harness v1.3.9`):
 
 ```sh
 #!/bin/sh
-# SENTINEL AI Phase 1.3.8 RE-01 evidence harness re01-harness v1.3.8:
+# SENTINEL AI Phase 1.3.9 RE-01 evidence harness re01-harness v1.3.9:
 # agreement recheck, mechanism paths, all 18 acceptance cases, exact
 # (PR number, full 40-hex head SHA) queue-member tuples, approved PR/SHA
 # inventory comparison, replay-correct queue construction (two-parent
@@ -2326,6 +2369,38 @@ Harness source (`re01-harness v1.3.8`):
 # ledger collector (no pathname expansion on `set --` — wildcard tokens
 # such as *, ? and [...] survive collection verbatim).
 # Phase 1.3.8 hardening: (A) canonical positive-decimal page labels enforced at every ledger/evidence parse site (phase 1 exact string equality with the sequential index; phase 2 before any cut file or counter update; phase 3 byte-exact label lookup — 01/001/0001 aliases rejected before any digest or count check); (B) no pathname expansion at any derive_membership() field-capture site (same save/restore set -f discipline) — an identical snapshot produces an identical verdict regardless of working-directory contents, and a wildcard head can never become an accepted SHA; (C) cursor identity is byte identity — continuity, immediate-repeat, request-token reuse, next-token reuse and reqseen membership all use a fixed nonnumeric prefix so AWK never applies numeric semantics to numeric-looking canonical tokens (0100 vs +100 vs 1e02); (D) PR numbers, queue positions, inventory PRs and base-map PRs/member tuples reject noncanonical leading-zero forms everywhere they are used as identities, duplicates or comparison keys; (E) Base64 validation is ASCII-membership-based (no locale-sensitive ranges) with one documented bound (raw cursor 8192 bytes; encoded 10924 bytes) and LC_ALL=C at the relevant AWK sites; (F) ledger/evidence parsing is TSV-explicit everywhere (phases 1-3 with an explicit TAB separator; exact field counts per LEDGER record kind and empty-field rejection there; the evidence phase-2 program shares the identical byte-explicit model; per-kind arity and conclusion/state enums stay in the evaluator, preserving the fail-closed ERROR_INVALID_INPUT contract); (G) AWK path-valued arguments (canon3.awk out/map, phase-2 cutd) pass through ENVIRON instead of -v escape processing.
+# Phase 1.3.9 CodeRabbit remediation (findings F4-F10 against the v1.3.8 review):
+# (H) rebase correspondence distinguishes the approved target base B from the fork
+# point F = the unique merge-base(B,H) (multiple/no merge base => BLOCKED); the
+# original inventory is F..H, the replay is rooted at the approved replay base,
+# and correspondence is decided by the new deterministic change-correspondence
+# fingerprint sentinel-change-fp-v1 (ordered status/mode/path records plus the
+# normalized zero-context change lines, SHA-256) -- tolerating unrelated upstream
+# edits to the same file while retaining first-parent topology and exact
+# final-tree equality; binary/symlink/gitlink/detected-rename/copy/merge/root
+# changes fail closed; git patch-id and git range-diff remain diagnostics only,
+# never the oracle. Canonical form v3 remains the recorded per-commit inventory
+# fingerprint in Template E (evidence), not the correspondence decision.
+# (I) ledger_verify admits an omitted initial evidence page only when the ledger
+# explicitly lists page 1 with record count 0, and any later gap page only when
+# its ledger count is 0; a nonzero or absent ledger entry => BLOCKED_PAGINATION.
+# (J) E17 uses the constant reference digest
+# 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b for the fixed
+# probe string, independent of sha256sum presence; each present tool must match
+# it exactly, and a genuinely absent tool is SKIP, never a failure caused by a
+# missing reference tool.
+# (K) required-check timestamps are validated digit strings of at most 18 digits
+# and compared with the exact decimal-string comparator _ts_cmp (leading zeros
+# stripped; longer digit string wins; equal length decided digit by digit) --
+# never an unbounded integer test on the full timestamp and never a suppressed
+# comparison error; oversized/malformed/signed/empty timestamps are
+# ERROR_INVALID_INPUT and never reach comparison.
+# (L) Base64 acceptance is separated into backend-specific acceptance (GNU, BSD
+# and OpenSSL each tested when present/probed; present-but-failing => FAIL;
+# genuinely absent => SKIP) and at-least-one-backend acceptance on the ambient
+# PATH, exercised over PATH matrices (GNU-only/BSD-only/OpenSSL-only/mixed/none);
+# a missing GNU base64 never fails a BSD host and a missing OpenSSL never fails
+# a native-base64 host.
 # Parts A-D,H,I,J,K,L,M are synthetic decision/evaluator/collector tests; Part N is the Phase 1.3.7 + Phase 1.3.8 hardening regression matrix (N23+ covers the Phase 1.3.8 findings).
 # case 13 and Parts E-G are actual git experiments in disposable mktemp
 # repositories. Part L additionally exercises hostile repository-root,
@@ -2365,8 +2440,8 @@ trap 'exit 143' TERM
 if [ -n "${BASH_VERSION:-}" ]; then SHELL_REC="bash ${BASH_VERSION}"
 elif [ -n "${KSH_VERSION:-}" ]; then SHELL_REC="ksh ${KSH_VERSION}"
 else SHELL_REC="posix-sh"; fi
-echo "harness=re01-harness v1.3.8 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); Part N35 portability remediation (AUD-06 Base64 capability probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed prefixing, AUD-08 canon3.awk NUL/dynamic-RS preflight); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
+echo "harness=re01-harness v1.3.9 invocation=$0 git=$GIT_VERSION shell=$SHELL_REC utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); Part N35 portability remediation (AUD-06 Base64 capability probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed prefixing, AUD-08 canon3.awk NUL/dynamic-RS preflight); Part N36 CodeRabbit remediation (F6 omitted-initial-page, F9 timestamp comparator; E17 constant reference and E20 change-correspondence are in Part E, F10 Base64 PATH matrices in Part N35); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)"
 # ---- canonical form v3 serializer (two-phase: parse, then hash; no system()) -
 # Written to $WORK at setup; used by canon_fp. The serializer parses
 # `git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id`
@@ -2454,6 +2529,44 @@ function need(oid, mode){
 }
 END{ if (rec==0 && mode=="emit"){ printf "records 0\n" > out } }
 CANON3AWK
+cat > "$WORK/ccf.awk" <<'CCFAWK'
+# sentinel-change-fp-v1 serializer (CodeRabbit F5): raw --no-renames record stream ->
+# ordered records of status/oldmode/newmode/exact path ONLY (no blob object ids and no
+# blob contents -- surrounding upstream content must not change the fingerprint).
+# Unsupported shapes fail closed here: status other than A/D/M, or any mode other than
+# 000000/100644/100755 (symlink 120000 and gitlink 160000 unsupported for change
+# correspondence). Binary content is rejected by ccf_fp from the normalized diff
+# stream; renames/copies are rejected by ccf_fp via a rename-detecting raw pass.
+# On validation failure the first line written to `out` is BLOCKED:<reason>, exit 3.
+# out arrives via ENVIRON (AUD-11 discipline: no -v backslash processing of paths).
+BEGIN{
+  RS="\0"; FS=" "; rec=0; bad=0
+  out = ENVIRON["out"]
+  if (out == "") { print "BLOCKED:missing-out" > "/dev/stderr"; exit 5 }
+  printf "sentinel-change-fp-v1\n" > out
+}
+function is40hex(s){ return (length(s)==40 && s ~ /^[0-9a-f]+$/) }
+{
+  if ($0 ~ /^:/) {
+    rec++
+    split($0, m, " ")
+    oldmode=substr(m[1],2); newmode=m[2]; oldoid=m[3]; newoid=m[4]; status=m[5]
+    if ((getline path) <= 0){ print "BLOCKED:missing-path" > out; bad=1; exit 3 }
+    if (status!="A" && status!="D" && status!="M"){ print "BLOCKED:unsupported-status:" status > out; bad=1; exit 3 }
+    if (oldmode!="000000" && oldmode!="100644" && oldmode!="100755"){ print "BLOCKED:unsupported-mode:" oldmode > out; bad=1; exit 3 }
+    if (newmode!="000000" && newmode!="100644" && newmode!="100755"){ print "BLOCKED:unsupported-mode:" newmode > out; bad=1; exit 3 }
+    if (oldmode!="000000" && !is40hex(oldoid)){ print "BLOCKED:malformed-object-id:" oldoid > out; bad=1; exit 3 }
+    if (newmode!="000000" && !is40hex(newoid)){ print "BLOCKED:malformed-object-id:" newoid > out; bad=1; exit 3 }
+    printf "status %s\n", status > out
+    printf "oldmode %s\nnewmode %s\n", oldmode, newmode > out
+    printf "pathlen %d\n", length(path) > out
+    printf "%s\n", path > out
+  } else {
+    print "BLOCKED:malformed-raw" > out; bad=1; exit 3
+  }
+}
+END{ if (!bad) printf "records %d\n", rec > out }
+CCFAWK
 # AUD-08: explicit runtime capability preflight for the exact awk executable
 # used by canon3.awk. Verifies NUL-delimited record parsing (including embedded
 # newlines and literal '0' bytes), exact record contents and boundaries, and
@@ -3052,6 +3165,101 @@ canon_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
   echo "FP:$_h"
 }
 
+# ---- change-correspondence fingerprint sentinel-change-fp-v1 (CodeRabbit F5) ---
+# Deterministic fingerprint of the CHANGE a commit makes, deliberately independent
+# of surrounding blob content (so an unrelated upstream edit to the same file does
+# not change the fingerprint of an otherwise identical logical edit):
+#   serialization = the ccf.awk record stream (ordered status, old/new modes,
+#   exact path -- NO blob ids, NO blob content hashes)
+#   followed by the normalized zero-context change stream of
+#   `git diff-tree -r -p -U0 --no-renames --no-ext-diff --no-textconv
+#   --no-commit-id <parent> <sha>` with header lines removed (diff --git, index,
+#   ---/+++ and @@ hunk headers; the ---/+++ header lines are dropped only in the
+#   per-file header region so removed/added content lines that merely LOOK like
+#   headers are preserved). Hunk positions are therefore not part of the
+#   fingerprint; hunk content lines (leading '-', '+', '\' only at -U0) are.
+# The combined bytes are SHA-256 hashed (sha256_file, exactly-64-hex validated).
+# Fail closed (BLOCKED:...) on: malformed/missing commit, root commit, merge
+# commit, any mode other than 000000/100644/100755 (symlink/gitlink), any status
+# other than A/D/M, detected rename/copy (separate -M raw pass), binary content
+# ("Binary files ... differ" in the normalized pass), or any git/awk failure.
+# This is NOT git patch-id: it is a separately defined SHA-256 over an ordered,
+# path/mode/status-bearing record stream plus the full normalized change lines;
+# patch-id remains a diagnostic only and is never an input to this decision.
+ccf_fp(){ # sha [repo] -> FP:<64hex> | BLOCKED:<reason>
+  _s=$1; _gr=${2:-.}
+  case $_s in *[!0-9a-f]*|"") echo "BLOCKED:malformed-commit-id"; return 0 ;; esac
+  [ ${#_s} -eq 40 ] || { echo "BLOCKED:malformed-commit-id"; return 0; }
+  git -C "$_gr" cat-file -e "${_s}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-commit"; return 0; }
+  _parents=$(git -C "$_gr" rev-list --parents -n1 "$_s" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  set -- $_parents
+  if [ $# -eq 1 ]; then echo "BLOCKED:root-commit"; return 0; fi
+  if [ $# -ne 2 ]; then echo "BLOCKED:merge-commit-unsupported"; return 0; fi
+  _p=$2
+  _awk_bin=$(command -v awk 2>/dev/null) || { echo "ERROR_INFRASTRUCTURE:awk-unavailable" >&2; echo "BLOCKED:awk-unavailable"; return 0; }
+  _ap_err=$(canon3_awk_preflight "$_awk_bin" C 2>&1) || {
+    printf '%s\n' "$_ap_err" >&2
+    case $_ap_err in
+      ERROR_INFRASTRUCTURE:awk-unavailable) echo "BLOCKED:awk-unavailable" ;;
+      ERROR_INFRASTRUCTURE:awk-preflight-mktemp-failed) echo "BLOCKED:mktemp-failed" ;;
+      *) echo "BLOCKED:awk-nul-rs-unsupported" ;;
+    esac
+    return 0
+  }
+  _raw=$(mktemp "$WORK/ccfraw.XXXXXX") || { echo "BLOCKED:mktemp-failed"; return 0; }
+  _rawm=$(mktemp "$WORK/ccfrawm.XXXXXX") || { rm -f "$_raw"; echo "BLOCKED:mktemp-failed"; return 0; }
+  _ser=$(mktemp "$WORK/ccfser.XXXXXX") || { rm -f "$_raw" "$_rawm"; echo "BLOCKED:mktemp-failed"; return 0; }
+  _diff=$(mktemp "$WORK/ccfdiff.XXXXXX") || { rm -f "$_raw" "$_rawm" "$_ser"; echo "BLOCKED:mktemp-failed"; return 0; }
+  _norm=$(mktemp "$WORK/ccfnorm.XXXXXX") || { rm -f "$_raw" "$_rawm" "$_ser" "$_diff"; echo "BLOCKED:mktemp-failed"; return 0; }
+  # rename/copy detection pass: raw -z WITH -M; any R/C status => BLOCKED.
+  # Record alternation is header,path,..., but a rename record carries TWO paths,
+  # so the rename flag is sticky and path records are consumed by toggling;
+  # a malformed header position is BLOCKED only if no rename was seen.
+  LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    git -C "$_gr" diff-tree -r --raw -z --no-abbrev -M --no-commit-id "$_p" "$_s" > "$_rawm" 2>/dev/null
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
+  LC_ALL=C "$_awk_bin" 'BEGIN{RS="\0"; hdr=1; ren=0; bad=0} { if (hdr) { if ($0 !~ /^:/) bad=1; else { n=split($0,f," "); if (n>=5 && f[5] ~ /^[RC]/) ren=1 } hdr=0 } else hdr=1 } END{ if (ren) exit 1; if (bad) exit 2 }' "$_rawm"
+  _rc=$?
+  if [ "$_rc" -eq 1 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:rename-or-copy-unsupported"; return 0; fi
+  if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:rename-check-failed:$_rc"; return 0; fi
+  # metadata pass (--no-renames raw -z) through ccf.awk into the serialization file
+  LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    git -C "$_gr" diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id "$_p" "$_s" > "$_raw" 2>/dev/null
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
+  LC_ALL=C out="$_ser" "$_awk_bin" -f "$WORK/ccf.awk" "$_raw"
+  _arc=$?
+  if [ "$_arc" -ne 0 ]; then
+    _bl=$(LC_ALL=C awk '/^BLOCKED:/{print; exit}' "$_ser" 2>/dev/null)
+    rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"
+    case $_bl in BLOCKED:*) echo "$_bl" ;; *) echo "BLOCKED:serializer-failed:$_arc" ;; esac
+    return 0
+  fi
+  # normalized zero-context change stream (exit codes checked; binary => BLOCKED)
+  LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    git -C "$_gr" diff-tree -r -p -U0 --no-renames --no-ext-diff --no-textconv --no-commit-id "$_p" "$_s" > "$_diff" 2>/dev/null
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:diff-tree-failed:$_rc"; return 0; fi
+  LC_ALL=C "$_awk_bin" '
+    /^diff --git / { hdr=1; next }
+    hdr && /^index / { next }
+    hdr && /^--- / { next }
+    hdr && /^\+\+\+ / { next }
+    /^@@ / { hdr=0; next }
+    /^Binary files .* differ$/ { bad=1; next }
+    { print }
+    END { if (bad) exit 3 }
+  ' "$_diff" > "$_norm"
+  _nrc=$?
+  if [ "$_nrc" -eq 3 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:binary-unsupported"; return 0; fi
+  if [ "$_nrc" -ne 0 ]; then rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:normalizer-failed:$_nrc"; return 0; fi
+  cat "$_norm" >> "$_ser"
+  _h=$(sha256_file "$_ser") || { rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"; echo "BLOCKED:invalid-or-missing-sha256"; return 0; }
+  rm -f "$_raw" "$_rawm" "$_ser" "$_diff" "$_norm"
+  echo "FP:$_h"
+}
+
 raw_fp_checked(){ # repo sha [extra git args...] -> FP:<64hex> | BLOCKED:<reason>
   # unpinned/legacy comparison command, still exit-code-checked via temp file;
   # used only to demonstrate configuration/flag/attribute sensitivity, never as proof
@@ -3064,37 +3272,64 @@ raw_fp_checked(){ # repo sha [extra git args...] -> FP:<64hex> | BLOCKED:<reason
   rm -f "$_t"
   echo "FP:$_h"
 }
-# ---- rebase correspondence: actual topology + fingerprint sequences ---------
-# Verifies: original base ancestor of original head; replay base ancestor of
-# replayed head; no merge commits in the replayed chain; the first-parent
-# sequence equals the full replayed range and its root's first parent is the
-# replay base; then compares the actual canonical SHA-256 fingerprint
-# sequences (1:1, in order, no duplicates) and exact final tree equality
-# against the approved integration tree (merge of replay base + original
-# head). No caller-supplied proof values are accepted. Diagnostic range-diff
-# and patch-id outputs are never inputs to this decision.
-rebase_correspond(){ # repo obase orig_head rbase replayed_head
+# ---- rebase correspondence: fork point + topology + change fingerprints ------
+# Identities (CodeRabbit F4): _ob is the APPROVED TARGET BASE B recorded in
+# Template E (the base-branch tip approved at the merge decision), _oh the
+# original PR head H, _rb the approved REPLAY BASE (base tip at merge time) and
+# _rh the replayed head M. B and the replay base are normally the same approved
+# value revalidated immediately before merge (Section 4.6.3 control 1), but
+# NEITHER is assumed to be an ancestor of H: the original inventory is rooted at
+# the FORK POINT F, the unique best common ancestor of B and H
+# (`git merge-base --all B H` must yield exactly one commit; zero =>
+# BLOCKED:no-fork-point, more than one => BLOCKED:multiple-fork-points).
+# Verifies: unique fork point; original chain F..H non-empty, merge-free and
+# first-parent-linear; replay base ancestor of replayed head; no merge commits
+# in the replayed chain; replayed first-parent sequence equals the full
+# replayed range rooted exactly at the replay base; equal chain counts; 1:1
+# ordered sentinel-change-fp-v1 sequences (no duplicates); and exact final
+# tree equality against the approved integration tree (merge of replay base +
+# original head). Form-v3 full-blob fingerprints are NOT the correspondence
+# oracle (an unrelated upstream edit to the same file legitimately changes
+# surrounding blobs); they remain Template E inventory evidence. Diagnostic
+# range-diff/patch-id outputs are never inputs to this decision.
+rebase_correspond(){ # repo approved_base orig_head replay_base replayed_head
   _r=$1; _ob=$2; _oh=$3; _rb=$4; _rh=$5
   git -C "$_r" rev-parse --git-dir >/dev/null 2>&1 || { echo "BLOCKED:command-failure"; return 0; }
+  git -C "$_r" cat-file -e "${_ob}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object:approved-base"; return 0; }
   git -C "$_r" cat-file -e "${_oh}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object:original"; return 0; }
+  git -C "$_r" cat-file -e "${_rb}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object:replay-base"; return 0; }
   git -C "$_r" cat-file -e "${_rh}^{commit}" 2>/dev/null || { echo "BLOCKED:missing-object:replayed"; return 0; }
-  git -C "$_r" merge-base --is-ancestor "$_ob" "$_oh" 2>/dev/null || { echo "BLOCKED:original-base-not-ancestor"; return 0; }
+  # F4: unique fork point F = merge-base(B,H); B itself need not be an ancestor of H
+  _mb=$(git -C "$_r" merge-base --all "$_ob" "$_oh" 2>/dev/null)
+  _nmb=$(printf '%s\n' "$_mb" | grep -c . || true)
+  if [ "$_nmb" -eq 0 ]; then echo "BLOCKED:no-fork-point"; return 0; fi
+  if [ "$_nmb" -ne 1 ]; then echo "BLOCKED:multiple-fork-points"; return 0; fi
+  _F=$_mb
+  case $_F in *[!0-9a-f]*|"") echo "BLOCKED:no-fork-point"; return 0 ;; esac
+  [ ${#_F} -eq 40 ] || { echo "BLOCKED:no-fork-point"; return 0; }
+  _ol=$(git -C "$_r" rev-list --reverse "${_F}..${_oh}" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  [ -n "$_ol" ] || { echo "BLOCKED:empty-original-chain"; return 0; }
+  if git -C "$_r" rev-list --merges "${_F}..${_oh}" 2>/dev/null | grep -q .; then
+    echo "BLOCKED:merge-in-original-chain"; return 0
+  fi
+  _ofprl=$(git -C "$_r" rev-list --first-parent --reverse "${_F}..${_oh}" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
+  [ "$_ofprl" = "$_ol" ] || { echo "BLOCKED:broken-original-chain"; return 0; }
   git -C "$_r" merge-base --is-ancestor "$_rb" "$_rh" 2>/dev/null || { echo "BLOCKED:replay-base-not-ancestor"; return 0; }
   if git -C "$_r" rev-list --merges "$_rb..$_rh" 2>/dev/null | grep -q .; then
     echo "BLOCKED:merge-in-replayed-chain"; return 0
   fi
-  _ol=$(git -C "$_r" rev-list --reverse "$_ob..$_oh" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
   _rl=$(git -C "$_r" rev-list --reverse "$_rb..$_rh" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
-  [ -n "$_ol" ] || { echo "BLOCKED:empty-original-chain"; return 0; }
   [ -n "$_rl" ] || { echo "BLOCKED:empty-replayed-chain"; return 0; }
   _fprl=$(git -C "$_r" rev-list --first-parent --reverse "$_rb..$_rh" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
   [ "$_fprl" = "$_rl" ] || { echo "BLOCKED:broken-first-parent-chain"; return 0; }
   _root=$(printf '%s\n' "$_rl" | sed -n 1p)
   _rootp=$(git -C "$_r" rev-parse "${_root}^1" 2>/dev/null) || { echo "BLOCKED:not-rooted-at-replay-base"; return 0; }
   [ "$_rootp" = "$_rb" ] || { echo "BLOCKED:not-rooted-at-replay-base"; return 0; }
+  _no=$(printf '%s\n' $_ol | wc -w); _nr=$(printf '%s\n' $_rl | wc -w)
+  [ "$_no" -eq "$_nr" ] || { echo "BLOCKED:count-mismatch:$_no:$_nr"; return 0; }
   _ofp=""; _oseen=" "
   for _c in $_ol; do
-    _f=$(canon_fp "$_c" "$_r")
+    _f=$(ccf_fp "$_c" "$_r")
     case $_f in BLOCKED:*) echo "$_f"; return 0 ;; FP:*) : ;; *) echo "BLOCKED:internal-fingerprint"; return 0 ;; esac
     case $_oseen in *" $_f "*) echo "BLOCKED:ambiguous-duplicates"; return 0 ;; esac
     _oseen="$_oseen$_f "
@@ -3102,19 +3337,17 @@ rebase_correspond(){ # repo obase orig_head rbase replayed_head
   done
   _rfp=""; _rseen=" "
   for _c in $_rl; do
-    _f=$(canon_fp "$_c" "$_r")
+    _f=$(ccf_fp "$_c" "$_r")
     case $_f in BLOCKED:*) echo "$_f"; return 0 ;; FP:*) : ;; *) echo "BLOCKED:internal-fingerprint"; return 0 ;; esac
     case $_rseen in *" $_f "*) echo "BLOCKED:ambiguous-duplicates"; return 0 ;; esac
     _rseen="$_rseen$_f "
     _rfp="$_rfp$_f "
   done
-  _no=$(printf '%s\n' $_ol | wc -w); _nr=$(printf '%s\n' $_rl | wc -w)
-  [ "$_no" -eq "$_nr" ] || { echo "BLOCKED:count-mismatch:$_no:$_nr"; return 0; }
   [ "$_ofp" = "$_rfp" ] || { echo "BLOCKED:sequence-mismatch"; return 0; }
   _t_app=$(git -C "$_r" merge-tree --write-tree "$_rb" "$_oh" 2>/dev/null) || { echo "BLOCKED:approved-tree-uncomputable"; return 0; }
   _t2=$(git -C "$_r" rev-parse "${_rh}^{tree}" 2>/dev/null) || { echo "BLOCKED:command-failure"; return 0; }
   [ "$_t_app" = "$_t2" ] || { echo "BLOCKED:tree-mismatch"; return 0; }
-  echo "PASS:topology-ok-1:1-ordered-trees-equal"
+  echo "PASS:topology-ok-change-fp-1:1-ordered-trees-equal"
 }
 # ---- candidate membership derivation (snapshot-complete, exact tuples) ------
 # Documented (docs: managing-a-merge-queue): a queued PR's merge_group is
@@ -3810,6 +4043,10 @@ ledger_verify(){ # evidence ledger -> OK | BLOCKED_PAGINATION:<reason> | ERROR_I
   # malformed fields are never given semantic meaning: a record that cannot be split into
   # its TSV fields unambiguously fails below fail-closed, and remaining field-semantics
   # checks belong to the evaluator.
+  # CodeRabbit F6: an omitted initial evidence page is admitted ONLY when the
+  # ledger explicitly lists page 1 (and every other skipped page before the
+  # first evidence record) with record count 0; a nonzero count or an absent
+  # ledger entry BLOCKs. The same explicit-entry rule governs later gap pages.
   _ph2=$(LC_ALL=C cutd="$_cut" awk -F'\t' -v npages="$_npages" '
     BEGIN { cutd=ENVIRON["cutd"]; if (cutd == "") { print "evidence-cutd-missing"; exit 3 } }
     FILENAME==ARGV[1] {
@@ -3827,11 +4064,16 @@ ledger_verify(){ # evidence ledger -> OK | BLOCKED_PAGINATION:<reason> | ERROR_I
       if (pg !~ /^[1-9][0-9]*$/ || length(pg) > 10) fail("evidence-page-label:not-canonical:" pg)
       pgv=pg+0
       if (pgv > npages) fail("evidence-page-beyond-ledger:" pg)
-      if (ln == 1 && pgv != 1) fail("evidence-first-page-not-1:" pg)
+      if (ln == 1 && pgv != 1) {
+        for (p=1; p<pgv; p++) {
+          if (!(p in expected) || expected[p]+0 != 0) fail("evidence-first-page-not-1:" pg)
+        }
+      }
       if (pgv < maxpageseen+0) fail("evidence-pages-reordered")
       if (pgv > maxpageseen+0) {
         for (p=maxpageseen+1; p<pgv; p++) {
-          if (p in expected) { if (expected[p]+0 != 0) fail("evidence-page-gap:" p) }
+          if (!(p in expected)) fail("evidence-page-gap:" p)
+          if (expected[p]+0 != 0) fail("evidence-page-gap:" p)
         }
         maxpageseen=pgv
       }
@@ -3905,6 +4147,31 @@ _tsv_split(){ # line -> _tsv_nf (true field count), _tsv_1.._tsv_9 (exact fields
     [ "$_tsv_last" = 1 ] && break
   done
 }
+# ---- exact decimal-string timestamp comparator (CodeRabbit F9) ----------------
+# checks_eval timestamps are validated as digit strings of at most 18 digits
+# (empty, signed, malformed or longer inputs are ERROR_INVALID_INPUT before any
+# comparison). Comparison never applies the shell integer test to the FULL
+# timestamp (oversized operands make such tests error or overflow, and a
+# suppressed error could silently keep an earlier record as "latest"):
+# strip leading zeros, then the longer digit string is greater; equal-length
+# strings are decided digit by digit with single-digit tests only.
+# _ts_cmp a b -> 0 iff a>b, 1 iff a<b, 2 iff numerically equal.
+_ts_cmp(){
+  _tc_a=$1; _tc_b=$2
+  while :; do case $_tc_a in 0?*) _tc_a=${_tc_a#0} ;; *) break ;; esac; done
+  while :; do case $_tc_b in 0?*) _tc_b=${_tc_b#0} ;; *) break ;; esac; done
+  if [ ${#_tc_a} -gt ${#_tc_b} ]; then return 0; fi
+  if [ ${#_tc_a} -lt ${#_tc_b} ]; then return 1; fi
+  while [ -n "$_tc_a" ]; do
+    _tc_ca=${_tc_a%"${_tc_a#?}"}
+    _tc_cb=${_tc_b%"${_tc_b#?}"}
+    _tc_a=${_tc_a#?}; _tc_b=${_tc_b#?}
+    if [ "$_tc_ca" != "$_tc_cb" ]; then
+      if [ "$_tc_ca" -gt "$_tc_cb" ]; then return 0; else return 1; fi
+    fi
+  done
+  return 2
+}
 # ---- required-check evaluator (inventory-first, both evidence kinds) --------
 # The EXPECTED required-check set is established first (from supplied/fixture
 # configuration, or marked as such when live GitHub configuration is
@@ -3932,7 +4199,9 @@ _tsv_split(){ # line -> _tsv_nf (true field count), _tsv_1.._tsv_9 (exact fields
 #   must pass in BOTH; a Commit Status state is never read as a Check Run
 #   conclusion and vice versa.
 # Files are TSV (context names may contain spaces, never tabs).
-# Latest-record selection: per (kind, name, sha), greatest integer ts wins;
+# Latest-record selection: per (kind, name, sha), greatest ts by exact
+# decimal-string comparison (_ts_cmp on validated digit strings, at most 18
+# digits) wins; oversized/malformed/signed/empty ts is ERROR_INVALID_INPUT:
 # a tie with differing outcomes/apps is BLOCKED_AMBIGUOUS. Completeness of
 # retrieval is established by ledger_verify over the supplied ledger — there
 # is NO pagination marker; a missing/incomplete/inconsistent ledger means the
@@ -4039,6 +4308,7 @@ checks_eval(){ # inventory evidence sha ledger
       esac
       case $_g in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-app-id:$_g"; return 0 ;; esac
       case $_h in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-ts:$_h"; return 0 ;; esac
+      [ ${#_h} -le 18 ] || { echo "ERROR_INVALID_INPUT:bad-evidence-ts:$_h"; return 0; }
     else
       [ "$_tsv_nf" -le 7 ] || { echo "ERROR_INVALID_INPUT:status-record-fields:extra-field:${_h}${_z}"; return 0; }
       _nfmiss=; for _x in "$_a" "$_b" "$_c" "$_d" "$_e" "$_f" "$_g"; do [ -z "$_x" ] && _nfmiss=1; done
@@ -4049,6 +4319,7 @@ checks_eval(){ # inventory evidence sha ledger
       esac
       case $_f in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-app-id:$_f"; return 0 ;; esac
       case $_g in *[!0-9]*|"") echo "ERROR_INVALID_INPUT:bad-evidence-ts:$_g"; return 0 ;; esac
+      [ ${#_g} -le 18 ] || { echo "ERROR_INVALID_INPUT:bad-evidence-ts:$_g"; return 0; }
     fi
   done < "$_ev"
   while IFS= read -r _line || [ -n "$_line" ]; do
@@ -4058,7 +4329,7 @@ checks_eval(){ # inventory evidence sha ledger
     _a=$_tsv_1; _b=$_tsv_2; _c=$_tsv_3; _d=$_tsv_4
     [ "$_a" = "require" ] || continue
     _kind=$_b; _name=$_c; _want_app=$_d
-    _best_ts=-1; _best_out=""; _clash=0
+    _best_ts=""; _best_out=""; _best_app=""; _clash=0
     while IFS= read -r _line2 || [ -n "$_line2" ]; do
       [ -n "$_line2" ] || continue
       _tsv_split "$_line2"
@@ -4068,10 +4339,15 @@ checks_eval(){ # inventory evidence sha ledger
       [ "$_c" = "$_sha" ] || continue
       if [ "$_kind" = "check" ]; then _out="$_e:$_f"; _app=$_g; _ts=$_h
       else _out="$_e"; _app=$_f; _ts=$_g; fi
-      if [ "$_ts" -gt "$_best_ts" ] 2>/dev/null; then
+      if [ -z "$_best_ts" ]; then
         _best_ts=$_ts; _best_out=$_out; _best_app=$_app; _clash=0
-      elif [ "$_ts" -eq "$_best_ts" ] 2>/dev/null; then
-        if [ "$_out" != "$_best_out" ] || [ "$_app" != "$_best_app" ]; then _clash=1; fi
+      else
+        _ts_cmp "$_ts" "$_best_ts"; _tsc=$?
+        if [ "$_tsc" -eq 0 ]; then
+          _best_ts=$_ts; _best_out=$_out; _best_app=$_app; _clash=0
+        elif [ "$_tsc" -eq 2 ]; then
+          if [ "$_out" != "$_best_out" ] || [ "$_app" != "$_best_app" ]; then _clash=1; fi
+        fi
       fi
     done < "$_ev"
     # ---- per-item classification: EVERY required item is classified; no early return.
@@ -4081,7 +4357,7 @@ checks_eval(){ # inventory evidence sha ledger
     # binding and per-kind Check Run vs Commit Status separation are all preserved.
     _item=""     # definite-failure code for this item (empty if not a failure)
     _item_u=""   # unresolved code for this item (empty if item resolved)
-    if [ "$_best_ts" = "-1" ]; then
+    if [ -z "$_best_ts" ]; then
       _any_other=0
       while IFS= read -r _line3 || [ -n "$_line3" ]; do
         [ -n "$_line3" ] || continue
@@ -4454,7 +4730,7 @@ O7=$(agree true "2026-12-16T10:00:00Z" "$M1" "$M1")
 ev 7 "M identity agrees; tree=T; parents per method" "Record M; continue only via separately scoped authorization" "observed: M=$O7 recorded; Decision 5 gate still required" "5.1 steps 1-11; 4.5; 4.6.4" $([ "$O7" = "$M1" ] && echo PASS || echo FAIL)
 # 8 staging points elsewhere
 O8=$(eq "$TIP" "$M1")
-ev 8 "staging read-back = $TIP != M" "Stop; no branch-name fallback; re-authorization" "observed: $O8 -> STOP (steps 12-13)" "5.1 steps 12-13; 8.4 step 1" $([ "$O8" = "STOP" ] && echo PASS || echo FAIL)
+ev 8 "staging read-back = $TIP != M" "Stop; no branch-name fallback; re-authorization" "observed: $O8 -> STOP (8.4 step 1)" "8.4 step 1 (staging push/read-back gate; 5.1 steps 12-13 defer to it)" $([ "$O8" = "STOP" ] && echo PASS || echo FAIL)
 # 9 provider SHA differs
 O9=$(eq "$TIP" "$M1")
 ev 9 "provider source SHA = $TIP != M" "Reject artifact; hold release; containment" "observed: $O9 -> FAIL/hold" "5.1 step 14; 10.1" $([ "$O9" = "STOP" ] && echo PASS || echo FAIL)
@@ -4470,7 +4746,7 @@ ev 12 "M agreed=$M1; main tip advanced to $TIP; M ancestor of main=yes" "M stays
 # 13 multi-commit rebase
 O13=$(actual_linear_chain "$FIX" "$FB2" "$FM")
 O13b=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$FM")
-ev 13 "3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by SHA-256 canonical form v3 fingerprints (range-diff/patch-id diagnostics only)" "Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator" "observed: topology=$O13; fingerprint-correspondence=$O13b" "5.1 step 7 (direct rebase rules + rebase correspondence)" $([ "$O13" = "YES" ] && [ "$O13b" = "PASS:topology-ok-1:1-ordered-trees-equal" ] && echo PASS || echo FAIL)
+ev 13 "3-commit PR rebased onto advanced base; fork point F=unique merge-base(B,H) roots the original inventory; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by ordered sentinel-change-fp-v1 change fingerprints + exact final-tree equality (form-v3 full-blob fingerprints and range-diff/patch-id are inventory/diagnostic evidence only)" "Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified change-fingerprint comparator" "observed: topology=$O13; fingerprint-correspondence=$O13b" "5.1 step 7 (direct rebase rules + rebase correspondence)" $([ "$O13" = "YES" ] && [ "$O13b" = "PASS:topology-ok-change-fp-1:1-ordered-trees-equal" ] && echo PASS || echo FAIL)
 # 14 enqueued then merges later
 O14a=$(queue_status enqueued no no); O14b=$(queue_status enqueued true yes)
 ev 14 "async result=enqueued; later PR object merged=true + agreement" "enqueued is admission only; M only via merged-state read-back" "observed: at enqueue: $O14a; after merge: $O14b (status never becomes merged)" "4.6.6 queue semantics; 5.1 steps 2-4" $([ "$O14a" = "NOT-MERGE:admission-only" ] && [ "$O14b" = "M:via-pr-object" ] && echo PASS || echo FAIL)
@@ -4625,7 +4901,7 @@ S42=$(derive_membership 17 abc123 "$WORK/q1")
 hdr "Part E — actual git: canonical form v3 fingerprints, first-parent topology, configuration and attribute independence, SHA-256 tools"
 cd "$FIX" || { echo "SETUP FAIL: cd FIX"; exit 2; }
 E1a=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$FM")
-[ "$E1a" = "PASS:topology-ok-1:1-ordered-trees-equal" ] && ok "E1a positive: rebase_correspond verifies first-parent topology rooted at replay base, 1:1 ordered form-v3 SHA-256 fingerprints, and exact approved-tree equality" || bad "E1a=$E1a"
+[ "$E1a" = "PASS:topology-ok-change-fp-1:1-ordered-trees-equal" ] && ok "E1a positive: rebase_correspond verifies fork-point-rooted original inventory, first-parent topology rooted at replay base, 1:1 ordered sentinel-change-fp-v1 fingerprints, and exact approved-tree equality" || bad "E1a=$E1a"
 MT=$(git rev-parse "$FM^{tree}")
 [ "$MT" = "$T_FIX" ] && ok "E1b exact final tree equality M == approved integration tree T" || bad "E1b M=$MT T=$T_FIX"
 RD=$(git range-diff "$FB..$FH" "$FB2..$FM" | grep -cE '^[0-9]+:.* = [0-9]+:' || true)
@@ -4648,7 +4924,7 @@ git rm -q dup.txt; git commit -qm "del dup" >/dev/null
 echo q > dup.txt; git add dup.txt; git commit -qm "readd dup" >/dev/null
 DUPH=$(git rev-parse HEAD)
 E3=$(rebase_correspond "$FIX" "$FB" "$DUPH" "$FB" "$DUPH")
-[ "$E3" = "BLOCKED:ambiguous-duplicates" ] && ok "E3 duplicate canonical fingerprints (add/re-add) => BLOCKED ambiguous mapping" || bad "E3=$E3"
+[ "$E3" = "BLOCKED:ambiguous-duplicates" ] && ok "E3 duplicate change-correspondence fingerprints (add/re-add) => BLOCKED ambiguous mapping" || bad "E3=$E3"
 # E4 reordered commits
 OC1=$(git rev-parse "$FH~2"); OC2=$(git rev-parse "$FH~1"); OC3=$(git rev-parse "$FH")
 git checkout -q "$FB2"; git checkout -qb ro1
@@ -4787,31 +5063,35 @@ for kv in "core.quotePath=false" "core.abbrev=12" "diff.context=1" "diff.relativ
   esac
 done
 if [ -z "$unst" ]; then ok "E16 identical commit produces identical canonical form-v3 fingerprint under all $i injected git configurations"; else bad "E16 unstable under:$unst"; fi
-# E17 SHA-256 tools exercised separately (each result recorded)
+# E17 SHA-256 tools exercised separately against a CONSTANT reference (CodeRabbit F7).
+# E17_REF is the SHA-256 of the fixed probe bytes "sentinel-ai-tool-crosscheck-1.3.3\n"
+# and is never derived from sha256sum: on a host without sha256sum (e.g. BSD/macOS with
+# shasum/openssl only) a derived reference would be empty and every correct fallback
+# tool would be failed for the wrong reason. Each PRESENT tool must reproduce the
+# constant exactly (present-but-failing = FAIL); a genuinely ABSENT tool is SKIP.
 TF="$WORK/toolprobe.txt"; printf 'sentinel-ai-tool-crosscheck-1.3.3\n' > "$TF"
-REF=""
-command -v sha256sum >/dev/null 2>&1 && REF=$(sha256sum "$TF" | awk '{print $1}')
-tool_check(){ # toolname expected_ref -> ok/bad (validates exactly-64-hex)
-  _tn=$1; _rf=$2
+E17_REF='567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b'
+tool_check(){ # toolname -> ok/bad (validates exactly-64-hex and equality with E17_REF)
+  _tn=$1
   _sv=$SHA_TOOL; SHA_TOOL=$_tn; _hh=$(sha256_file "$TF"); SHA_TOOL=$_sv
   _hexok=1
   case "$_hh" in *[!0-9a-f]*|"") _hexok=0 ;; esac
-  if [ "$_hexok" -eq 1 ] && [ "${#_hh}" -eq 64 ] && [ -n "$_rf" ] && [ "$_hh" = "$_rf" ]; then
+  if [ "$_hexok" -eq 1 ] && [ "${#_hh}" -eq 64 ] && [ "$_hh" = "$E17_REF" ]; then
     if [ "$_tn" = "openssl" ]; then
-      ok "openssl dgst -sha256 exercised: $_hh (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches reference)"
+      ok "openssl dgst -sha256 exercised: $_hh (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches constant reference)"
     else
-      ok "$_tn exercised: $_hh (exactly 64 hex chars, matches reference)"
+      ok "$_tn exercised: $_hh (exactly 64 hex chars, matches constant reference)"
     fi
   else
-    bad "$_tn result invalid or mismatched: '$_hh' (64hex=$_hexok ref=$_rf)"
+    bad "$_tn result invalid or mismatched: '$_hh' (64hex=$_hexok ref=$E17_REF)"
   fi
 }
-if command -v sha256sum >/dev/null 2>&1; then tool_check sha256sum "$REF"
-else ok "sha256sum not installed here — fallback chain documented (not exercised in this environment)"; fi
-if command -v shasum >/dev/null 2>&1; then tool_check shasum "$REF"
-else ok "shasum not installed here — fallback chain documented (not exercised in this environment)"; fi
-if command -v openssl >/dev/null 2>&1; then tool_check openssl "$REF"
-else ok "openssl not installed here — fallback chain documented (not exercised in this environment)"; fi
+if command -v sha256sum >/dev/null 2>&1; then tool_check sha256sum
+else ok "E17 SKIP sha256sum absent on this host -- constant reference $E17_REF recorded; present fallback tools below still exercised"; fi
+if command -v shasum >/dev/null 2>&1; then tool_check shasum
+else ok "E17 SKIP shasum absent on this host -- constant reference $E17_REF recorded; present tools still exercised"; fi
+if command -v openssl >/dev/null 2>&1; then tool_check openssl
+else ok "E17 SKIP openssl absent on this host -- constant reference $E17_REF recorded; present native tools still exercised"; fi
 # E18 topology negatives (real git)
 E18a=$(rebase_correspond "$FIX" "$FB" "$FH" "$DUPH" "$FM")
 [ "$E18a" = "BLOCKED:replay-base-not-ancestor" ] && ok "E18a disconnected/incorrect replay base (not an ancestor of the replayed head) => BLOCKED" || bad "E18a=$E18a"
@@ -4830,8 +5110,8 @@ git cherry-pick "$OC3" >/dev/null || exit 2
 Y3C=$(git rev-parse HEAD)
 E18c=$(rebase_correspond "$FIX" "$FB" "$FH" "$FB2" "$Y3C")
 case "$E18c" in BLOCKED:count-mismatch:3:2) ok "E18c incorrect first-parent/replay structure (tip history skips a chain element; sibling commit unreachable) => BLOCKED count mismatch" ;; *) bad "E18c=$E18c" ;; esac
-E18d=$(rebase_correspond "$FIX" "$W1" "$FH" "$FB2" "$FM")
-[ "$E18d" = "BLOCKED:original-base-not-ancestor" ] && ok "E18d original base not an ancestor of the original head => BLOCKED" || bad "E18d=$E18d"
+E18d=$(rebase_correspond "$FIX" "$FB2" "$FH" "$FB2" "$FM")
+[ "$E18d" = "PASS:topology-ok-change-fp-1:1-ordered-trees-equal" ] && ok "E18d approved target base B need not be an ancestor of H: with B=advanced main (FB2) the fork point F=merge-base(B,H)=FB roots the original inventory while the replay base/final-tree checks root at FB2" || bad "E18d=$E18d"
 # E19 attribute independence: versioned .gitattributes, info/attributes, core.attributesFile and diff drivers cannot affect form v3
 git checkout -q "$FB2"; git checkout -qb attr
 printf '*.weird -text diff=weirddriver\n' > .gitattributes || exit 2
@@ -4852,6 +5132,86 @@ case "$A1$A2" in FP:*FP:*) : ;; *) bad "E19a fingerprints missing/not FP: $A1 $A
 case "$D_OUT" in *DRIVER-RAN*) ok "E19b control instrument: the same .gitattributes diff driver config IS honoured by git diff (porcelain) — attribute config is a live force there (driver invoked); plumbing diff-tree operates on stored blobs and is unaffected" ;; *) bad "E19b porcelain driver not invoked: $D_OUT" ;; esac
 cd "$WORK" || exit 2
 # ---- Part F: actual git — candidate ref/tree binding ------------------------
+# E20 CodeRabbit F4/F5: fork point + change-correspondence (sentinel-change-fp-v1)
+cd "$FIX" || { echo "SETUP FAIL: cd FIX (E20)"; exit 2; }
+git checkout -q "$FB" || exit 2
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n' > shared20.txt; git add shared20.txt; git commit -qm "shared20 base" >/dev/null || exit 2
+S20B=$(git rev-parse HEAD)
+git checkout -qb pr20 "$S20B" || exit 2
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10-PR\n' > shared20.txt; git add shared20.txt; git commit -qm "PR20 change last line" >/dev/null || exit 2
+H20=$(git rev-parse HEAD)
+git checkout -q "$S20B" || exit 2; git checkout -qb up20 || exit 2
+printf 'L1-UP\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n' > shared20.txt; git add shared20.txt; git commit -qm "upstream20 change first line" >/dev/null || exit 2
+B20=$(git rev-parse HEAD)
+git checkout -q "$B20" || exit 2
+git cherry-pick "$H20" >/dev/null 2>&1 || { echo "SETUP FAIL: E20a cherry-pick"; exit 2; }
+M20=$(git rev-parse HEAD)
+E20a=$(rebase_correspond "$FIX" "$B20" "$H20" "$B20" "$M20")
+[ "$E20a" = "PASS:topology-ok-change-fp-1:1-ordered-trees-equal" ] && ok "E20a F4/F5 positive: approved advanced base B20 (=replay base, NOT an ancestor of H20) resolves fork point F=merge-base(B20,H20); sentinel-change-fp-v1 tolerates the unrelated upstream edit to the SAME file (line 1) because the PR change (line 10) is identical, with topology + exact final-tree equality retained" || bad "E20a=$E20a"
+C20O=$(canon_fp "$H20" "$FIX"); C20R=$(canon_fp "$M20" "$FIX")
+if [ "$C20O" != "$C20R" ]; then case "$C20O$C20R" in FP:*FP:*) ok "E20a2 full-blob form-v3 fingerprints DIFFER for the same logical change (surrounding upstream blob content differs) -- proof that full-blob equality cannot be the correspondence oracle" ;; *) bad "E20a2 non-FP: $C20O $C20R" ;; esac
+else bad "E20a2 form-v3 fingerprints unexpectedly equal"; fi
+# E20b overlapping upstream edit to the same line (different replacement) must BLOCK
+git checkout -q "$S20B" || exit 2; git checkout -qb up20b || exit 2
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10-UP\n' > shared20.txt; git add shared20.txt; git commit -qm "upstream20b same-line edit" >/dev/null || exit 2
+B20B=$(git rev-parse HEAD)
+git checkout -q "$B20B" || exit 2
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10-PR\n' > shared20.txt; git add shared20.txt; git commit -qm "replayed20 overlapping" >/dev/null || exit 2
+M20B=$(git rev-parse HEAD)
+E20b=$(rebase_correspond "$FIX" "$B20B" "$H20" "$B20B" "$M20B")
+[ "$E20b" = "BLOCKED:sequence-mismatch" ] && ok "E20b overlapping upstream edit to the SAME line the PR changed => BLOCKED sequence mismatch (change lines differ; fail closed, re-review required)" || bad "E20b=$E20b"
+# E20c binary change fails closed (change-correspondence unsupported shape)
+git checkout -qb bin20 "$S20B" || exit 2
+printf 'a\000b\n' > bin20.dat; git add bin20.dat; git commit -qm "PR20 binary" >/dev/null || exit 2
+H20BIN=$(git rev-parse HEAD)
+git checkout -qb bin20r "$B20" || exit 2
+printf 'a\000b\n' > bin20.dat; git add bin20.dat; git commit -qm "PR20 binary" >/dev/null || exit 2
+M20BIN=$(git rev-parse HEAD)
+E20c=$(rebase_correspond "$FIX" "$B20" "$H20BIN" "$B20" "$M20BIN")
+[ "$E20c" = "BLOCKED:binary-unsupported" ] && ok "E20c binary-file change => BLOCKED:binary-unsupported (fail closed; form-v3 inventory fingerprint still records the blobs)" || bad "E20c=$E20c"
+# E20d symlink fails closed
+git checkout -qb sym20 "$S20B" || exit 2
+ln -s shared20.txt link20; git add link20; git commit -qm "PR20 symlink" >/dev/null || exit 2
+H20SYM=$(git rev-parse HEAD)
+git checkout -qb sym20r "$B20" || exit 2
+ln -s shared20.txt link20; git add link20; git commit -qm "PR20 symlink" >/dev/null || exit 2
+M20SYM=$(git rev-parse HEAD)
+E20d=$(rebase_correspond "$FIX" "$B20" "$H20SYM" "$B20" "$M20SYM")
+case "$E20d" in BLOCKED:unsupported-mode:120000) ok "E20d symlink change => BLOCKED:unsupported-mode:120000 (fail closed)" ;; *) bad "E20d=$E20d" ;; esac
+# E20e rename fails closed
+git checkout -qb ren20 "$S20B" || exit 2
+git mv shared20.txt renamed20.txt; git commit -qm "PR20 rename" >/dev/null || exit 2
+H20REN=$(git rev-parse HEAD)
+git checkout -qb ren20r "$B20" || exit 2
+git mv shared20.txt renamed20.txt; git commit -qm "PR20 rename" >/dev/null || exit 2
+M20REN=$(git rev-parse HEAD)
+E20e=$(rebase_correspond "$FIX" "$B20" "$H20REN" "$B20" "$M20REN")
+[ "$E20e" = "BLOCKED:rename-or-copy-unsupported" ] && ok "E20e detected rename (git -M raw pass) => BLOCKED:rename-or-copy-unsupported (fail closed)" || bad "E20e=$E20e"
+# E20f gitlink fails closed
+git checkout -qb gl20 "$S20B" || exit 2
+git update-index --add --cacheinfo 160000,$FB,sub20gl; git commit -qm "PR20 gitlink" >/dev/null || exit 2
+H20GL=$(git rev-parse HEAD)
+git checkout -qb gl20r "$B20" || exit 2
+git update-index --add --cacheinfo 160000,$FB,sub20gl; git commit -qm "PR20 gitlink" >/dev/null || exit 2
+M20GL=$(git rev-parse HEAD)
+E20f=$(rebase_correspond "$FIX" "$B20" "$H20GL" "$B20" "$M20GL")
+case "$E20f" in BLOCKED:unsupported-mode:160000) ok "E20f gitlink change => BLOCKED:unsupported-mode:160000 (fail closed)" ;; *) bad "E20f=$E20f" ;; esac
+# E21 multiple fork points (criss-cross) fail closed
+git checkout -q "$FB" || exit 2; git checkout -qb ccx21 || exit 2
+echo x1 > ccx1.txt; git add ccx1.txt; git commit -qm ccx1 >/dev/null || exit 2
+CCX1=$(git rev-parse HEAD)
+git checkout -q "$FB" || exit 2; git checkout -qb ccx22 || exit 2
+echo x2 > ccx2.txt; git add ccx2.txt; git commit -qm ccx2 >/dev/null || exit 2
+CCX2=$(git rev-parse HEAD)
+git checkout -q ccx21 || exit 2; git merge -q --no-ff ccx22 -m "cc merge 1" >/dev/null || { echo "SETUP FAIL: E21 merge1"; exit 2; }
+CCM1=$(git rev-parse HEAD)
+git checkout -q ccx22 || exit 2; git merge -q --no-ff "$CCX1" -m "cc merge 2" >/dev/null || { echo "SETUP FAIL: E21 merge2"; exit 2; }
+CCM2=$(git rev-parse HEAD)
+E21=$(rebase_correspond "$FIX" "$CCM1" "$CCM2" "$FB2" "$FM")
+[ "$E21" = "BLOCKED:multiple-fork-points" ] && ok "E21 criss-cross histories (two merge bases of B and H) => BLOCKED:multiple-fork-points (no unique fork point, fail closed)" || bad "E21=$E21"
+# E22 no fork point (unrelated roots) fails closed
+E22=$(rebase_correspond "$FIX" "$ROOT" "$FH" "$FB2" "$FM")
+[ "$E22" = "BLOCKED:no-fork-point" ] && ok "E22 unrelated histories (no merge base of B and H) => BLOCKED:no-fork-point (fail closed)" || bad "E22=$E22"
 hdr "Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing objects"
 F0="$WORK/f0"
 mkdir -p "$F0" || { echo "SETUP FAIL: f0 mkdir"; exit 2; }
@@ -6917,6 +7277,21 @@ REAL_SED=$(command -v sed 2>/dev/null || true)
 REAL_AWK=$(command -v awk 2>/dev/null || true)
 REAL_SH=$(command -v sh 2>/dev/null || true)
 REAL_PRINTF=$(command -v printf 2>/dev/null || true)
+# CodeRabbit F10: codec engine for the faithful interface wrappers below. The wrappers
+# PRESENT a GNU or BSD base64 command interface while delegating the byte-exact codec
+# work to a verified engine: `openssl base64 -A` / `-d -A` when openssl is present,
+# otherwise a GNU-compatible host base64 (`-w0` / `-d`). When neither exists the
+# wrapper-based backend tests SKIP instead of failing (see A06-a/A06-b/A06-d guards).
+A06_HELPER_ENC=""; A06_HELPER_DEC=""; A06_HELPER_WRAP=""
+if [ -n "$REAL_OPENSSL" ]; then
+  A06_HELPER_ENC="\"$REAL_OPENSSL\" base64 -A"
+  A06_HELPER_DEC="\"$REAL_OPENSSL\" base64 -d -A"
+  A06_HELPER_WRAP="\"$REAL_OPENSSL\" base64"
+elif [ -n "$REAL_BASE64" ] && _b64_probe_impl base64-gnu; then
+  A06_HELPER_ENC="\"$REAL_BASE64\" -w0"
+  A06_HELPER_DEC="\"$REAL_BASE64\" -d"
+  A06_HELPER_WRAP="\"$REAL_BASE64\""
+fi
 # PATH-safe OpenSSL fixture: a wrapper script invokes the real binary by
 # absolute path, so stripped-PATH tests can hide base64 without breaking
 # Windows DLL loading for openssl.
@@ -6928,23 +7303,30 @@ exec "$REAL_OPENSSL" "\$@"
 EOF
   chmod +x "$1/openssl"
 }
-
-# --- AUD-06: GNU Base64 explicit & round-trip ---
-if [ -n "$REAL_BASE64" ] && BB64_TOOL=base64-gnu b64enc "$A06_RAW" >/dev/null 2>&1; then
-  A06A_E=$(BB64_TOOL=base64-gnu b64enc "$A06_RAW")
-  A06A_D=$(BB64_TOOL=base64-gnu b64dec "$A06A_E")
-  if [ "$A06A_E" = "$A06_EXP" ] && [ "$A06A_D" = "$A06_RAW" ]; then
-    ok "A06-a BB64_TOOL=base64-gnu encode/decode round-trip (73-byte padding vector, unwrapped)"
-  else
-    bad "A06-a round-trip mismatch enc=[$A06A_E] dec=[$A06A_D]"
-  fi
+mk_gnu_base64_wrapper(){ # dir -> dir/base64 presenting the GNU interface via A06_HELPER_*
+  mkdir -p "$1"
+  cat > "$1/base64" <<EOF
+#!$REAL_SH
+mode=enc; wrap=1
+for arg in "\$@"; do
+  case \$arg in
+    -w0) wrap=0 ;;
+    -w*) exit 2 ;;
+    -d|--decode) mode=dec ;;
+    *) exit 2 ;;
+  esac
+done
+if [ "\$mode" = enc ]; then
+  if [ "\$wrap" -eq 0 ]; then $A06_HELPER_ENC; else $A06_HELPER_WRAP; printf '\\n'; fi
 else
-  bad "A06-a GNU-compatible base64 unavailable or rejected"
+  $A06_HELPER_DEC
 fi
-
-# --- AUD-06: Faithful BSD-style wrapper (rejects -w/-w0 and -d; encodes unwrapped + trailing NL; decodes with -D) ---
-mkdir -p "$N35/bin-bsd-D"
-cat > "$N35/bin-bsd-D/base64" <<EOF
+EOF
+  chmod +x "$1/base64"
+}
+mk_bsd_base64_wrapper(){ # dir -> dir/base64 presenting the BSD -D interface via A06_HELPER_*
+  mkdir -p "$1"
+  cat > "$1/base64" <<EOF
 #!$REAL_SH
 mode=enc
 for arg in "\$@"; do
@@ -6954,26 +7336,56 @@ for arg in "\$@"; do
     *) echo "base64: unexpected arg -- \$arg" >&2; exit 2 ;;
   esac
 done
-if [ "\$mode" = "enc" ]; then
-  "$REAL_OPENSSL" base64 -A
-  printf '\n'
+if [ "\$mode" = enc ]; then
+  _b64w_o=\$($A06_HELPER_ENC; printf '.'); _b64w_o=\${_b64w_o%.}; printf '%s\n' "\$_b64w_o"
 else
-  "$REAL_OPENSSL" base64 -d -A
+  $A06_HELPER_DEC
 fi
 EOF
-chmod +x "$N35/bin-bsd-D/base64"
+  chmod +x "$1/base64"
+}
+
+# --- AUD-06/F10: GNU backend-specific acceptance (tested only when the host base64
+# --- presents the GNU encode interface; a BSD/macOS host must SKIP, never FAIL) ---
+if [ -z "$REAL_BASE64" ]; then
+  ok "A06-a SKIP GNU backend: no base64 executable on this host (GNU-specific acceptance not exercised; at-least-one + PATH matrices below still apply)"
+else
+  A06A_ENC=$(_b64_enc_impl base64-gnu "$A06_RAW" 2>/dev/null); A06A_ENCRC=$?
+  if [ "$A06A_ENCRC" -eq 0 ] && [ "$A06A_ENC" = "$A06_EXP" ]; then
+    A06A_E=$(BB64_TOOL=base64-gnu b64enc "$A06_RAW")
+    A06A_D=$(BB64_TOOL=base64-gnu b64dec "$A06A_E")
+    if [ "$A06A_E" = "$A06_EXP" ] && [ "$A06A_D" = "$A06_RAW" ]; then
+      ok "A06-a BB64_TOOL=base64-gnu encode/decode round-trip (73-byte padding vector, unwrapped)"
+    else
+      bad "A06-a GNU-shaped base64 present but round-trip mismatch enc=[$A06A_E] dec=[$A06A_D] (present-but-failing)"
+    fi
+  else
+    ok "A06-a SKIP GNU backend: host base64 does not present the GNU interface (rejects -w0 or wraps); GNU-specific acceptance is N/A on this host and must not fail it (BSD/OpenSSL acceptance below applies)"
+  fi
+fi
+
+# --- AUD-06: Faithful BSD-style wrapper (rejects -w/-w0 and -d; encodes unwrapped + trailing NL; decodes with -D) ---
+mk_bsd_base64_wrapper "$N35/bin-bsd-D"
 A06B_E=$(PATH="$N35/bin-bsd-D" BB64_TOOL=base64-bsd b64enc "$A06_RAW"; _r=$?; printf '.'; exit "$_r"); A06B_ERC=$?
 A06B_E=${A06B_E%.}
 A06B_D=$(PATH="$N35/bin-bsd-D" b64dec "$A06B_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06B_DRC=$?
 A06B_D=${A06B_D%.}
-if [ "$A06B_ERC" -eq 0 ] && [ "$A06B_DRC" -eq 0 ] && [ "$A06B_E" = "$A06_EXP" ] && [ "$A06B_D" = "$A06_RAW" ]; then
+if [ -z "$A06_HELPER_ENC" ]; then
+  ok "A06-b SKIP BSD-interface wrapper cannot be constructed on this host (no openssl and no GNU-compatible base64 codec engine)"
+elif [ "$A06B_ERC" -eq 0 ] && [ "$A06B_DRC" -eq 0 ] && [ "$A06B_E" = "$A06_EXP" ] && [ "$A06B_D" = "$A06_RAW" ]; then
   ok "A06-b faithful BSD wrapper (-w0/-d rejected, -D decode, trailing-NL encode): explicit + auto round-trip (NOT native BSD)"
 else
   bad "A06-b erc=$A06B_ERC drc=$A06B_DRC enc=[$A06B_E] dec=[$A06B_D]"
 fi
 A06B_SPEC_E=$(PATH="$N35/bin-bsd-D" b64enc 'Y3Vyc29yOnYyOpHOUH8B7g==')
 A06B_SPEC_D=$(PATH="$N35/bin-bsd-D" b64dec "$A06B_SPEC_E")
-[ "$A06B_SPEC_D" = 'Y3Vyc29yOnYyOpHOUH8B7g==' ] && ok "A06-b1 BSD wrapper preserves '+/=' opaque token round-trip (NOT native BSD)" || bad "A06-b1 dec=[$A06B_SPEC_D]"
+if [ -z "$A06_HELPER_ENC" ]; then
+  ok "A06-b1 SKIP BSD wrapper token test (no codec engine on this host; see A06-b)"
+elif [ "$A06B_SPEC_D" = 'Y3Vyc29yOnYyOpHOUH8B7g==' ]; then
+  ok "A06-b1 BSD wrapper preserves '+/=' opaque token round-trip (NOT native BSD)"
+else
+  bad "A06-b1 dec=[$A06B_SPEC_D]"
+fi
 
 # --- AUD-06: Faithful BSD-style wrapper requiring -b 0 (wraps without -b 0, rejects -w0, decodes with -d) ---
 mkdir -p "$N35/bin-bsd-b0"
@@ -6990,26 +7402,27 @@ while [ "\$#" -gt 0 ]; do
 done
 if [ "\$mode" = "enc" ]; then
   if [ "\$bzero" -eq 1 ]; then
-    "$REAL_OPENSSL" base64 -A; printf '\n'
+    _b64w_o=\$($A06_HELPER_ENC; printf '.'); _b64w_o=\${_b64w_o%.}; printf '%s\n' "\$_b64w_o"
   else
-    "$REAL_OPENSSL" base64
+    $A06_HELPER_WRAP
   fi
 else
-  "$REAL_OPENSSL" base64 -d -A
+  $A06_HELPER_DEC
 fi
 EOF
 chmod +x "$N35/bin-bsd-b0/base64"
 A06B2_E=$(PATH="$N35/bin-bsd-b0" b64enc "$A06_RAW"); A06B2_ERC=$?
 A06B2_D=$(PATH="$N35/bin-bsd-b0" b64dec "$A06B2_E"); A06B2_DRC=$?
-if [ "$A06B2_ERC" -eq 0 ] && [ "$A06B2_DRC" -eq 0 ] && [ "$A06B2_E" = "$A06_EXP" ] && [ "$A06B2_D" = "$A06_RAW" ]; then
+if [ -z "$A06_HELPER_ENC" ]; then
+  ok "A06-b2 SKIP BSD '-b 0' wrapper cannot be constructed on this host (no codec engine; see A06-b)"
+elif [ "$A06B2_ERC" -eq 0 ] && [ "$A06B2_DRC" -eq 0 ] && [ "$A06B2_E" = "$A06_EXP" ] && [ "$A06B2_D" = "$A06_RAW" ]; then
   ok "A06-b2 faithful BSD wrapper requiring '-b 0' (wraps by default, rejects -w0, -d decode) auto-selected and round-tripped (NOT native BSD)"
 else
   bad "A06-b2 erc=$A06B2_ERC drc=$A06B2_DRC enc=[$A06B2_E] dec=[$A06B2_D]"
 fi
 
 # --- AUD-06: BB64_TOOL=base64-bsd rejects GNU-wrapping base64 ---
-mkdir -p "$N35/bin-gnu-only"
-ln -s "$REAL_BASE64" "$N35/bin-gnu-only/base64"
+mk_gnu_base64_wrapper "$N35/bin-gnu-only"
 A06B3_ERR=$(PATH="$N35/bin-gnu-only" BB64_TOOL=base64-bsd b64enc "$A06_RAW" 2>&1 >/dev/null); A06B3_RC=$?
 if [ "$A06B3_RC" -ne 0 ] && [ "$A06B3_ERR" = "ERROR_INFRASTRUCTURE:base64-tool-unavailable" ]; then
   ok "A06-b3 BB64_TOOL=base64-bsd rejects GNU-wrapping base64 (fail-closed: base64-tool-unavailable)"
@@ -7021,13 +7434,23 @@ fi
 mk_openssl_wrapper "$N35/bin-openssl-only"
 A06C_E=$(PATH="$N35/bin-openssl-only" b64enc "$A06_RAW"); A06C_ERC=$?
 A06C_D=$(PATH="$N35/bin-openssl-only" b64dec "$A06C_E"); A06C_DRC=$?
-if [ "$A06C_ERC" -eq 0 ] && [ "$A06C_DRC" -eq 0 ] && [ "$A06C_E" = "$A06_EXP" ] && [ "$A06C_D" = "$A06_RAW" ]; then
+if [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-c SKIP OpenSSL-only PATH matrix cannot be constructed (openssl absent on this host; native-backend acceptance below still applies)"
+elif [ "$A06C_ERC" -eq 0 ] && [ "$A06C_DRC" -eq 0 ] && [ "$A06C_E" = "$A06_EXP" ] && [ "$A06C_D" = "$A06_RAW" ]; then
   ok "A06-c OpenSSL fallback with NO base64 executable on PATH: encode/decode round-trip succeeded"
 else
   bad "A06-c erc=$A06C_ERC drc=$A06C_DRC enc=[$A06C_E] dec=[$A06C_D]"
 fi
-A06D_E=$(BB64_TOOL=openssl b64enc "$A06_RAW"); A06D_D=$(BB64_TOOL=openssl b64dec "$A06D_E")
-[ "$A06D_E" = "$A06_EXP" ] && [ "$A06D_D" = "$A06_RAW" ] && ok "A06-d explicit BB64_TOOL=openssl encode/decode round-trip succeeded" || bad "A06-d mismatch"
+if [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-d SKIP explicit OpenSSL backend: openssl absent on this host (a native-base64 host must not fail for a missing optional backend)"
+else
+  A06D_E=$(BB64_TOOL=openssl b64enc "$A06_RAW"); A06D_D=$(BB64_TOOL=openssl b64dec "$A06D_E")
+  if [ "$A06D_E" = "$A06_EXP" ] && [ "$A06D_D" = "$A06_RAW" ]; then
+    ok "A06-d explicit BB64_TOOL=openssl encode/decode round-trip succeeded"
+  else
+    bad "A06-d openssl present but explicit round-trip mismatch enc=[$A06D_E] dec=[$A06D_D] (present-but-failing)"
+  fi
+fi
 
 # --- AUD-06: Unsupported / empty / malformed / unavailable inherited BB64_TOOL values fail closed ---
 A06E1_E=$(BB64_TOOL=bogus-tool b64enc "abc" 2>&1 >/dev/null); A06E1_ERC=$?
@@ -7090,7 +7513,9 @@ if [ "$A06F2_RC" -ne 0 ] && [ "$A06F2_E" = "ERROR_INFRASTRUCTURE:base64-unavaila
 else
   bad "A06-f2 rc=$A06F2_RC err=[$A06F2_E]"
 fi
-if [ "$A06F3_ERC" -eq 0 ] && [ "$A06F3_DRC" -eq 0 ] && [ "$A06F3_E" = "$A06_EXP" ] && [ "$A06F3_D" = "$A06_RAW" ]; then
+if [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-f3 SKIP encode-only/OpenSSL-fallback test: openssl absent on this host (no fallback backend to select)"
+elif [ "$A06F3_ERC" -eq 0 ] && [ "$A06F3_DRC" -eq 0 ] && [ "$A06F3_E" = "$A06_EXP" ] && [ "$A06F3_D" = "$A06_RAW" ]; then
   ok "A06-f3 encode-only base64 skipped automatically in favor of verified OpenSSL fallback"
 else
   bad "A06-f3 erc=$A06F3_ERC drc=$A06F3_DRC"
@@ -7117,10 +7542,10 @@ cat > "$N35/bin-wrap-only/base64" <<EOF
 for arg in "\$@"; do
   case \$arg in
     -w|-w*|-b|-D) exit 2 ;;
-    -d) exec "$REAL_OPENSSL" base64 -d -A ;;
+    -d) exec $A06_HELPER_DEC ;;
   esac
 done
-exec "$REAL_OPENSSL" base64
+exec $A06_HELPER_WRAP
 EOF
 chmod +x "$N35/bin-wrap-only/base64"
 cp "$N35/bin-wrap-only/base64" "$N35/bin-wrap-with-ssl/base64"
@@ -7133,10 +7558,82 @@ if [ "$A06I1_RC" -ne 0 ] && [ "$A06I1_E" = "ERROR_INFRASTRUCTURE:base64-unavaila
 else
   bad "A06-i1 rc=$A06I1_RC err=[$A06I1_E]"
 fi
-if [ "$A06I2_ERC" -eq 0 ] && [ "$A06I2_DRC" -eq 0 ] && [ "$A06I2_E" = "$A06_EXP" ] && [ "$A06I2_D" = "$A06_RAW" ]; then
+if [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-i2 SKIP wrapping-only/OpenSSL-fallback test: openssl absent on this host (no fallback backend to select)"
+elif [ "$A06I2_ERC" -eq 0 ] && [ "$A06I2_DRC" -eq 0 ] && [ "$A06I2_E" = "$A06_EXP" ] && [ "$A06I2_D" = "$A06_RAW" ]; then
   ok "A06-i2 wrapping-only base64 skipped automatically in favor of verified OpenSSL fallback"
 else
   bad "A06-i2 erc=$A06I2_ERC drc=$A06I2_DRC"
+fi
+
+# --- CodeRabbit F10: at-least-one-backend acceptance + PATH matrices -----------------
+# Backend-specific tests above SKIP a genuinely absent backend; acceptance of the ambient
+# environment is separate: with BB64_TOOL unset, SOME verified backend must be selectable
+# whenever any backend executable is present (present-but-no-working-backend = FAIL).
+# The PATH matrices then prove auto-selection in constructed environments: GNU-only,
+# BSD-only, OpenSSL-only, mixed, and none (fail-closed). Wrapper interfaces are built by
+# mk_gnu_base64_wrapper/mk_bsd_base64_wrapper above, so the matrices are host-independent.
+A06L_E=$(unset BB64_TOOL; b64enc "$A06_RAW" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06L_ERC=$?; A06L_E=${A06L_E%.}
+A06L_D=$(unset BB64_TOOL; b64dec "$A06L_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06L_DRC=$?; A06L_D=${A06L_D%.}
+if [ "$A06L_ERC" -eq 0 ] && [ "$A06L_DRC" -eq 0 ] && [ "$A06L_E" = "$A06_EXP" ] && [ "$A06L_D" = "$A06_RAW" ]; then
+  ok "A06-l at-least-one-backend acceptance: ambient PATH (BB64_TOOL unset) auto-selects a verified backend and round-trips (73-byte padding vector)"
+elif [ -z "$REAL_BASE64" ] && [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-l SKIP at-least-one-backend: no base64/openssl executable exists in the ambient environment (the none-matrix below proves fail-closed selection)"
+else
+  bad "A06-l at-least-one-backend acceptance FAILED on the ambient PATH (erc=$A06L_ERC drc=$A06L_DRC) although a backend executable is present (present-but-failing)"
+fi
+mk_gnu_base64_wrapper "$N35/bin-gnu-matrix"
+if [ -z "$A06_HELPER_ENC" ]; then
+  ok "A06-m1 SKIP PATH matrix GNU-only: no codec engine on this host to construct the GNU interface"
+else
+  A06M1_E=$(unset BB64_TOOL; PATH="$N35/bin-gnu-matrix" b64enc "$A06_RAW" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M1_ERC=$?; A06M1_E=${A06M1_E%.}
+  A06M1_D=$(unset BB64_TOOL; PATH="$N35/bin-gnu-matrix" b64dec "$A06M1_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M1_DRC=$?; A06M1_D=${A06M1_D%.}
+  if [ "$A06M1_ERC" -eq 0 ] && [ "$A06M1_DRC" -eq 0 ] && [ "$A06M1_E" = "$A06_EXP" ] && [ "$A06M1_D" = "$A06_RAW" ]; then
+    ok "A06-m1 PATH matrix GNU-only (GNU base64 wrapper, no openssl on PATH): auto-selection round-trips"
+  else
+    bad "A06-m1 GNU-only matrix failed erc=$A06M1_ERC drc=$A06M1_DRC enc=[$A06M1_E] dec=[$A06M1_D]"
+  fi
+fi
+if [ -z "$A06_HELPER_ENC" ]; then
+  ok "A06-m2 SKIP PATH matrix BSD-only: no codec engine on this host to construct the BSD interface"
+else
+  A06M2_E=$(unset BB64_TOOL; PATH="$N35/bin-bsd-D" b64enc "$A06_RAW" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M2_ERC=$?; A06M2_E=${A06M2_E%.}
+  A06M2_D=$(unset BB64_TOOL; PATH="$N35/bin-bsd-D" b64dec "$A06M2_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M2_DRC=$?; A06M2_D=${A06M2_D%.}
+  if [ "$A06M2_ERC" -eq 0 ] && [ "$A06M2_DRC" -eq 0 ] && [ "$A06M2_E" = "$A06_EXP" ] && [ "$A06M2_D" = "$A06_RAW" ]; then
+    ok "A06-m2 PATH matrix BSD-only (BSD -D wrapper, no openssl on PATH): auto-selection round-trips"
+  else
+    bad "A06-m2 BSD-only matrix failed erc=$A06M2_ERC drc=$A06M2_DRC enc=[$A06M2_E] dec=[$A06M2_D]"
+  fi
+fi
+if [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-m3 SKIP PATH matrix OpenSSL-only: openssl absent on this host (see A06-c)"
+else
+  A06M3_E=$(unset BB64_TOOL; PATH="$N35/bin-openssl-only" b64enc "$A06_RAW" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M3_ERC=$?; A06M3_E=${A06M3_E%.}
+  A06M3_D=$(unset BB64_TOOL; PATH="$N35/bin-openssl-only" b64dec "$A06M3_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M3_DRC=$?; A06M3_D=${A06M3_D%.}
+  if [ "$A06M3_ERC" -eq 0 ] && [ "$A06M3_DRC" -eq 0 ] && [ "$A06M3_E" = "$A06_EXP" ] && [ "$A06M3_D" = "$A06_RAW" ]; then
+    ok "A06-m3 PATH matrix OpenSSL-only (openssl wrapper, no base64 on PATH): auto-selection round-trips"
+  else
+    bad "A06-m3 OpenSSL-only matrix failed erc=$A06M3_ERC drc=$A06M3_DRC enc=[$A06M3_E] dec=[$A06M3_D]"
+  fi
+fi
+if [ -z "$A06_HELPER_ENC" ] || [ -z "$REAL_OPENSSL" ]; then
+  ok "A06-m4 SKIP PATH matrix mixed: requires both a codec engine and openssl on this host"
+else
+  mk_gnu_base64_wrapper "$N35/bin-mixed"
+  mk_openssl_wrapper "$N35/bin-mixed"
+  A06M4_E=$(unset BB64_TOOL; PATH="$N35/bin-mixed" b64enc "$A06_RAW" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M4_ERC=$?; A06M4_E=${A06M4_E%.}
+  A06M4_D=$(unset BB64_TOOL; PATH="$N35/bin-mixed" b64dec "$A06M4_E" 2>/dev/null; _r=$?; printf '.'; exit "$_r"); A06M4_DRC=$?; A06M4_D=${A06M4_D%.}
+  if [ "$A06M4_ERC" -eq 0 ] && [ "$A06M4_DRC" -eq 0 ] && [ "$A06M4_E" = "$A06_EXP" ] && [ "$A06M4_D" = "$A06_RAW" ]; then
+    ok "A06-m4 PATH matrix mixed (GNU base64 wrapper + openssl wrapper on PATH): auto-selection round-trips"
+  else
+    bad "A06-m4 mixed matrix failed erc=$A06M4_ERC drc=$A06M4_DRC enc=[$A06M4_E] dec=[$A06M4_D]"
+  fi
+fi
+A06M5_ERR=$(unset BB64_TOOL; PATH="$N35/bin-empty" b64enc "$A06_RAW" 2>&1 >/dev/null); A06M5_RC=$?
+if [ "$A06M5_RC" -ne 0 ] && [ "$A06M5_ERR" = "ERROR_INFRASTRUCTURE:base64-unavailable" ]; then
+  ok "A06-m5 PATH matrix none (empty PATH dir): fails closed with base64-unavailable (no silent fallback)"
+else
+  bad "A06-m5 none-matrix rc=$A06M5_RC err=[$A06M5_ERR]"
 fi
 
 # --- AUD-07: Strict POSIX sed wrapper rejecting any GNU \t escape ---
@@ -7834,21 +8331,722 @@ else
   bad "A08-i6 rc=$A08I6_RC err=[$(cat "$A08S6/err" 2>/dev/null)] leftovers=[$(find "$A08S6/tmp" -mindepth 1 2>/dev/null)]"
 fi
 
+hdr "Part N36 — CodeRabbit remediation: F6 omitted-initial-page admission, F9 exact decimal-string timestamp comparison (F7 constant reference is E17 in Part E; F10 Base64 PATH matrices are A06-l/A06-m1..m5 in Part N35)"
+N36="$WORK/n36"; mkdir -p "$N36" || exit 2
+printf 'require\tcheck\tci / build\t*\n' > "$N36/inv"
+# F6a: omitted initial page admitted ONLY when ledger lists page 1 with count 0
+mkdir -p "$N36/mock-omit0" || exit 2
+: > "$N36/mock-omit0/page-1.rec"
+printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$N36/mock-omit0/page-2.rec"
+printf 'source graphql\npage 1 req - end o1 next true\npage 2 req o1 end - next false\n' > "$N36/mock-omit0/manifest"
+collect_ledger "$N36/mock-omit0" graphql "$N36/omit0.ev" "$N36/omit0.ledger" >/dev/null || { echo "SETUP FAIL: N36 omit0 collect"; exit 2; }
+N36A=$(ledger_verify "$N36/omit0.ev" "$N36/omit0.ledger")
+N36A2=$(checks_eval "$N36/inv" "$N36/omit0.ev" "$KT1" "$N36/omit0.ledger")
+[ "$N36A" = "OK" ] && [ "$N36A2" = "PASS:$KT1:contexts=1" ] && ok "CR-F6a omitted initial evidence page admitted because the ledger explicitly lists page 1 with count 0 (evidence begins at page 2; ledger_verify OK, checks_eval PASS)" || bad "CR-F6a verify=$N36A eval=$N36A2"
+# F6b: omitted initial page with NONZERO ledger count BLOCKs
+mkdir -p "$N36/mock-omitnz" || exit 2
+printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$N36/mock-omitnz/page-1.rec"
+printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$N36/mock-omitnz/page-2.rec"
+printf 'source graphql\npage 1 req - end o1 next true\npage 2 req o1 end - next false\n' > "$N36/mock-omitnz/manifest"
+collect_ledger "$N36/mock-omitnz" graphql "$N36/omitnz.ev" "$N36/omitnz.ledger" >/dev/null || { echo "SETUP FAIL: N36 omitnz collect"; exit 2; }
+LC_ALL=C awk -F'\t' '$2 != 1' "$N36/omitnz.ev" > "$N36/omitnz-stripped.ev"
+N36B=$(ledger_verify "$N36/omitnz-stripped.ev" "$N36/omitnz.ledger")
+[ "$N36B" = "BLOCKED_PAGINATION:evidence-structure:evidence-first-page-not-1:2" ] && ok "CR-F6b omitted initial page with ledger count 1 => BLOCKED_PAGINATION:evidence-first-page-not-1 (nonzero initial page must BLOCK)" || bad "CR-F6b=$N36B"
+# F6c: absent ledger entry for the initial page BLOCKs (ledger itself starts at page 2)
+LC_ALL=C awk -F'\t' 'NR<3 || $1 != "page" || $2 != 1' "$N36/omit0.ledger" > "$N36/absent.ledger"
+N36C=$(ledger_verify "$N36/omit0.ev" "$N36/absent.ledger")
+case "$N36C" in BLOCKED_PAGINATION:ledger-structure:page-order:*) ok "CR-F6c absent page-1 ledger entry => BLOCKED_PAGINATION page-order (an unlisted initial page is never admitted)" ;; *) bad "CR-F6c=$N36C" ;; esac
+# F6d: omitted MIDDLE page admitted only with ledger count 0
+mkdir -p "$N36/mock-mid0" || exit 2
+printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t10\n' "$KT1" > "$N36/mock-mid0/page-1.rec"
+: > "$N36/mock-mid0/page-2.rec"
+printf 'check\t%s\tci / build\tcompleted\tsuccess\t100\t11\n' "$KT1" > "$N36/mock-mid0/page-3.rec"
+printf 'source graphql\npage 1 req - end m1 next true\npage 2 req m1 end m2 next true\npage 3 req m2 end - next false\n' > "$N36/mock-mid0/manifest"
+collect_ledger "$N36/mock-mid0" graphql "$N36/mid0.ev" "$N36/mid0.ledger" >/dev/null || { echo "SETUP FAIL: N36 mid0 collect"; exit 2; }
+N36D=$(ledger_verify "$N36/mid0.ev" "$N36/mid0.ledger")
+[ "$N36D" = "OK" ] && ok "CR-F6d omitted middle page (page 2, ledger count 0) admitted; evidence pages 1 and 3 verify OK" || bad "CR-F6d=$N36D"
+# F9: oversized / signed / malformed timestamps BLOCK with ERROR_INVALID_INPUT (never PASS)
+jk n36-oversize "check\t$T1\tci / build\tcompleted\tsuccess\t100\t10" "check\t$T1\tci / build\tcompleted\tfailure\t100\t999999999999999999999999999999"
+N36F9a=$(checks_eval "$J/inv-one" "$J/n36-oversize.ev" "$T1" "$J/n36-oversize.ledger")
+case "$N36F9a" in ERROR_INVALID_INPUT:bad-evidence-ts:*) ok "CR-F9a oversized 30-digit timestamp on the latest (FAILING) record => ERROR_INVALID_INPUT:bad-evidence-ts (BLOCK; the suppressed-overflow PASS defect is closed)" ;; *) bad "CR-F9a=$N36F9a" ;; esac
+jk n36-signed "check\t$T1\tci / build\tcompleted\tsuccess\t100\t-5"
+N36F9b=$(checks_eval "$J/inv-one" "$J/n36-signed.ev" "$T1" "$J/n36-signed.ledger")
+[ "$N36F9b" = "ERROR_INVALID_INPUT:bad-evidence-ts:-5" ] && ok "CR-F9b signed timestamp (-5) => ERROR_INVALID_INPUT:bad-evidence-ts:-5 (BLOCK)" || bad "CR-F9b=$N36F9b"
+jk n36-alpha "check\t$T1\tci / build\tcompleted\tsuccess\t100\t12x"
+N36F9c=$(checks_eval "$J/inv-one" "$J/n36-alpha.ev" "$T1" "$J/n36-alpha.ledger")
+[ "$N36F9c" = "ERROR_INVALID_INPUT:bad-evidence-ts:12x" ] && ok "CR-F9c malformed timestamp (12x) => ERROR_INVALID_INPUT:bad-evidence-ts:12x (BLOCK)" || bad "CR-F9c=$N36F9c"
+jk n36-stover "status\t$T1\tci / build\tsuccess\t100\t9999999999999999999"
+N36F9d=$(checks_eval "$J/inv-one" "$J/n36-stover.ev" "$T1" "$J/n36-stover.ledger")
+case "$N36F9d" in ERROR_INVALID_INPUT:bad-evidence-ts:*) ok "CR-F9d oversized 19-digit COMMIT STATUS timestamp => ERROR_INVALID_INPUT:bad-evidence-ts (both record kinds bounded)" ;; *) bad "CR-F9d=$N36F9d" ;; esac
+# F9: exact decimal-string ordering at the 18-digit bound (leading zeros stripped)
+jk n36-ordfail "check\t$T1\tci / build\tcompleted\tsuccess\t100\t099999999999999999" "check\t$T1\tci / build\tcompleted\tfailure\t100\t100000000000000000"
+N36F9e=$(checks_eval "$J/inv-one" "$J/n36-ordfail.ev" "$T1" "$J/n36-ordfail.ledger")
+[ "$N36F9e" = "BLOCKED_FAILURE:$T1:check:ci / build:failure" ] && ok "CR-F9e 18-digit ordering: failure ts=100000000000000000 is GREATER than success ts=099999999999999999 (leading zero stripped) => BLOCKED_FAILURE (latest record governs, exactly)" || bad "CR-F9e=$N36F9e"
+jk n36-ordpass "check\t$T1\tci / build\tcompleted\tfailure\t100\t099999999999999999" "check\t$T1\tci / build\tcompleted\tsuccess\t100\t100000000000000000"
+N36F9f=$(checks_eval "$J/inv-one" "$J/n36-ordpass.ev" "$T1" "$J/n36-ordpass.ledger")
+[ "$N36F9f" = "PASS:$T1:contexts=1" ] && ok "CR-F9f 18-digit ordering reversed: success ts=100000000000000000 is latest => PASS (file order irrelevant, numeric order exact)" || bad "CR-F9f=$N36F9f"
+jk n36-eq18 "check\t$T1\tci / build\tcompleted\tsuccess\t100\t100000000000000000" "check\t$T1\tci / build\tcompleted\tfailure\t100\t100000000000000000"
+N36F9g=$(checks_eval "$J/inv-one" "$J/n36-eq18.ev" "$T1" "$J/n36-eq18.ledger")
+case "$N36F9g" in BLOCKED_AMBIGUOUS:*equal-max-ts-conflict) ok "CR-F9g equal 18-digit timestamps with differing outcomes => BLOCKED_AMBIGUOUS equal-max-ts-conflict" ;; *) bad "CR-F9g=$N36F9g" ;; esac
+jk n36-eqzero "check\t$T1\tci / build\tcompleted\tsuccess\t100\t00010" "check\t$T1\tci / build\tcompleted\tfailure\t100\t10"
+N36F9h=$(checks_eval "$J/inv-one" "$J/n36-eqzero.ev" "$T1" "$J/n36-eqzero.ledger")
+case "$N36F9h" in BLOCKED_AMBIGUOUS:*equal-max-ts-conflict) ok "CR-F9h leading-zero equality (00010 == 10) with differing outcomes => BLOCKED_AMBIGUOUS (comparator strips leading zeros before comparing)" ;; *) bad "CR-F9h=$N36F9h" ;; esac
+
 cd "$WORK" 2>/dev/null || cd /
 cd "$WORK" 2>/dev/null || cd /
 cd "$WORK" 2>/dev/null || cd /
 echo "================================================================"
 echo "RESULT: $PASS passed, $FAIL failed"
 if [ "$FAIL" -eq 0 ]; then
-  echo "ALL PHASE 1.3.8 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.8 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
+  echo "ALL PHASE 1.3.9 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.9 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)"
   exit 0
 else
-  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.8)"
+  echo "HARNESS FAILURES PRESENT — NOT ACCEPTED (re01-harness v1.3.9)"
   exit 1
 fi
 ```
 
-Raw output — `git version 2.39.5` (exit code **0**):
+Phase 1.3.9 recorded run — `git version 2.39.5`, `dash`, `LC_ALL=C`
+(exit code **0**; the Phase 1.3.8 historical runs follow unchanged):
+
+```text
+harness=re01-harness v1.3.9 invocation=re01-harness-v1.3.9.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-29T19:16:12Z
+scope=Parts A-D,H,I,J,K,M synthetic decision/evaluator/collector tests; Part H2 eligibility aggregation; Part N Phase 1.3.7 + Phase 1.3.8 hardening (canonical-Base64 cursors, byte-exact manifest parsing, canonical page labels/identifiers, byte-exact cursor comparisons, locale-independent base64, TSV parsers); Part N33 acceptance-remediation matrix (AUD-04 member-tuple boundary, AUD-05 Base64 decoded-byte bound, AUD-10 exact TSV parsing); Part N34 Group A consolidated harness hardening (F-1 byte-counted 8,192-byte cursor limit via LC_ALL=C wc -c + locale-independent ASCII whitespace, F-2 duplicate-member-pr at the member-tuple and base-map AWK boundaries, F-3 empty-member-list validate-before-output); Part N35 portability remediation (AUD-06 Base64 capability probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed prefixing, AUD-08 canon3.awk NUL/dynamic-RS preflight); Part N36 CodeRabbit remediation (F6 omitted-initial-page, F9 timestamp comparator; E17 constant reference and E20 change-correspondence are in Part E, F10 Base64 PATH matrices in Part N35); case 13 and Parts E-G actual git experiments; Part L hostile-path git+serializer cases (RE-01)
+================================================================
+Part A — REST/GraphQL merge identity agreement recheck
+================================================================
+  PASS: agreement => M (1111111111111111111111111111111111111111)
+  PASS: mismatch => BLOCKED
+  PASS: missing REST value => BLOCKED
+================================================================
+Part B — direct synchronous, asynchronous, and queue path rechecks
+================================================================
+  PASS: direct sync: response recorded as corroboration; M from PR-object agreement (response.sha+merged recorded)
+  PASS: direct async: pending carries no identity; details.sha accepted only at status merged; enqueued not a merge
+  PASS: queue: all six bindings present and consistent => OK
+  PASS: queue: missing merge-group evidence => BLOCKED
+  PASS: queue: required checks not on GITHUB_SHA => BLOCKED
+================================================================
+Part C — 18 acceptance cases (inputs | expected | observed | clause)
+================================================================
+EVIDENCE|1|live H' = deadbeef... != approved H|Stop; invalidate approval|observed: STOP -> approval invalidated, restart Decision 1|4.6.3 control 1 + control 7|PASS
+EVIDENCE|2|live B' != approved B|Stop; rebuild/review integration candidate|observed: STOP -> rebuild required|4.6.3 control 1 + control 4|PASS
+EVIDENCE|3|approved=merge, offered=rebase|Stop|observed: STOP -> BLOCKED|4.6.3 control 2|PASS
+EVIDENCE|4|candidate M = refs/pull/17/merge observation|Procedure must reject it as proof of M|observed: REJECTED-provenance; M established instead by merged-state read-back (1111111111111111111111111111111111111111)|4.6.1 provenance rule; 5.1 steps 1-4|PASS
+EVIDENCE|5|recomputed T' != approved T|Stop before downstream; containment if effect started|observed: INVALIDATE:fresh-record -> BLOCKED|4.6.3 control 4; 5.1 step 7|PASS
+EVIDENCE|6|merge message now carries [skip render]; approved=no skip|Stop; re-review exact message+consequence|observed: STOP -> BLOCKED pending re-review|4.6.3 control 5; 5.1 step 10|PASS
+EVIDENCE|7|M identity agrees; tree=T; parents per method|Record M; continue only via separately scoped authorization|observed: M=1111111111111111111111111111111111111111 recorded; Decision 5 gate still required|5.1 steps 1-11; 4.5; 4.6.4|PASS
+EVIDENCE|8|staging read-back = 2222222222222222222222222222222222222222 != M|Stop; no branch-name fallback; re-authorization|observed: STOP -> STOP (8.4 step 1)|8.4 step 1 (staging push/read-back gate; 5.1 steps 12-13 defer to it)|PASS
+EVIDENCE|9|provider source SHA = 2222222222222222222222222222222222222222 != M|Reject artifact; hold release; containment|observed: STOP -> FAIL/hold|5.1 step 14; 10.1|PASS
+EVIDENCE|10|provider exposes no source-commit field|BLOCKED; no branch-name inference|observed: BLOCKED:no-source-SHA-field|5.1 step 14|PASS
+EVIDENCE|11|auto deployment possible; no Model A/B in Template E|BLOCKED unless Model A or B proven+recorded|observed: BLOCKED:no-Model-A-B-recorded|4.6.4; Template E; 4.3|PASS
+EVIDENCE|12|M agreed=1111111111111111111111111111111111111111; main tip advanced to 2222222222222222222222222222222222222222; M ancestor of main=yes|M stays PR-specific; tip recorded separately; no reassignment|observed: M=1111111111111111111111111111111111111111; tip 2222222222222222222222222222222222222222 recorded as 'current main tip — not M'; ancestor check PASS|5.1 steps 1-5, 8, 9|PASS
+EVIDENCE|13|3-commit PR rebased onto advanced base; fork point F=unique merge-base(B,H) roots the original inventory; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence by ordered sentinel-change-fp-v1 change fingerprints + exact final-tree equality (form-v3 full-blob fingerprints and range-diff/patch-id are inventory/diagnostic evidence only)|Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified change-fingerprint comparator|observed: topology=YES; fingerprint-correspondence=PASS:topology-ok-change-fp-1:1-ordered-trees-equal|5.1 step 7 (direct rebase rules + rebase correspondence)|PASS
+EVIDENCE|14|async result=enqueued; later PR object merged=true + agreement|enqueued is admission only; M only via merged-state read-back|observed: at enqueue: NOT-MERGE:admission-only; after merge: M:via-pr-object (status never becomes merged)|4.6.6 queue semantics; 5.1 steps 2-4|PASS
+EVIDENCE|15|preceding queue entries landed; effective base != approved B; stale T|Invalidate stale T/approval; fresh identity record before comparison|observed: INVALIDATE:fresh-record|4.6.6 stale-T rule; 4.6.3 controls 1,4,7; Template E effective-tree field|PASS
+EVIDENCE|16|REST merge_commit_sha=1111111111111111111111111111111111111111; GraphQL mergeCommit.oid=2222222222222222222222222222222222222222|BLOCKED; never pick one; no main-tip fallback|observed: BLOCKED:identity-mismatch|5.1 step 4|PASS
+EVIDENCE|17|merged=true, merged_at set, but one identity value missing|BLOCKED; no downstream step|observed: missing REST: BLOCKED:no-rest-sha; missing GraphQL: BLOCKED:no-gql-oid|5.1 steps 1-3|PASS
+EVIDENCE|18|pre-merge test observation with value == read-back value (synthetic)|Observation never accepted as proof; M established only by merged-state read-back|observed: pre-merge observation: REJECTED-provenance; read-back: ACCEPTED => M=1111111111111111111111111111111111111111|4.6.1 provenance rule; 4.6.5 case 18; 5.1 steps 1-4|PASS
+================================================================
+Part D — synthetic decision logic: queue bindings, exact tuple membership derivation, inventory comparison, parents
+================================================================
+  PASS: D1 queue bindings all present, checks on GITHUB_SHA => OK
+  PASS: D2 required checks not on the candidate SHA => BLOCKED
+  PASS: D3 M's parents fully accounted for by observed identities => OK
+  PASS: D4 parent not among observed queue identities => BLOCKED (no invented relationship)
+  PASS: S1 target alone at head while another PR queued behind => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}, behind excluded
+  PASS: S2 target plus entries ahead (documented grouping) => exact ordered tuples {(15,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa),(16,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb),(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S3 entries behind the target never included
+  PASS: S4 target solo, no entries ahead => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S5 target solo with entries ahead => BLOCKED
+  PASS: S6 target jump at top (position 1) => membership={(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S7 jump flag not at position 1 => BLOCKED inconsistent snapshot
+  PASS: S8 target entry absent from snapshot => BLOCKED
+  PASS: S9 duplicate queue positions => BLOCKED
+  PASS: S10 non-numeric position => BLOCKED
+  PASS: S11 missing pre-merge queue snapshot => BLOCKED
+  PASS: S12 two entries for the target PR with different heads => BLOCKED ambiguous target
+  PASS: S13 exact approved tuple sequence matches the PR/SHA inventory => OK
+  PASS: S14 derived tuple PR16 has no inventory record (out-of-scope PR) => BLOCKED
+  PASS: S15 maximumEntriesToMerge/maximumEntriesToBuild are configuration only — membership stays {(17,cccccccccccccccccccccccccccccccccccccccc)}
+  PASS: S16 truncated listing (entries 3 < totalCount 4) => BLOCKED entry-count-mismatch
+  PASS: S17 incorrect totalCount (entries 3 > totalCount 2) => BLOCKED entry-count-mismatch
+  PASS: S18 hasNextPage=true (missing final pagination completion) => BLOCKED pagination-incomplete
+  PASS: S19 final cursor record missing => BLOCKED malformed-snapshot
+  PASS: S20 entry ahead of the target marked solo => BLOCKED (docs do not establish grouping; fail closed)
+  PASS: S21 entry ahead marked jump at position 1 => included per documented jump-to-top example
+  PASS: S22 entry ahead marked jump but not at position 1 => BLOCKED inconsistent
+  PASS: S23 documented state QUEUED => membership derivable
+  PASS: S24 documented state AWAITING_CHECKS => membership derivable
+  PASS: S25 documented state MERGEABLE => membership derivable
+  PASS: S26 documented state UNMERGEABLE => membership derivable (state recorded; readiness separate)
+  PASS: S27 documented state LOCKED => membership derivable
+  PASS: S28 unsupported entry state (BOGUS) => BLOCKED unsupported-state
+  PASS: S29 wrong-case state (queued) => BLOCKED unsupported-state (exact documented values only)
+  PASS: S30 entry line missing head field => BLOCKED malformed-entry
+  PASS: S31 NEXTPAGE value not false/true => BLOCKED malformed-snapshot
+  PASS: S32 TOTAL record missing => BLOCKED malformed-snapshot
+  PASS: S33 solo flag on an entry BEHIND the target has no effect (entry excluded anyway)
+  PASS: S34 unknown snapshot record => BLOCKED malformed-snapshot
+  PASS: S35 abbreviated head SHA in snapshot entry => BLOCKED abbreviated-head-sha
+  PASS: S36 malformed (non-hex) head SHA in snapshot entry => BLOCKED malformed-head-sha
+  PASS: S37 duplicate non-target PR number in snapshot => BLOCKED duplicate-pr
+  PASS: S38 approved PR16 with a different but valid SHA in inventory => BLOCKED head-sha-mismatch
+  PASS: S39 missing inventory file => BLOCKED missing-inventory
+  PASS: S40 duplicate inventory record for one PR => BLOCKED duplicate-inventory-record
+  PASS: S41 malformed inventory record (abbreviated SHA) => BLOCKED malformed-inventory
+  PASS: S42 abbreviated target head supplied to derivation => BLOCKED malformed-target-head
+================================================================
+Part E — actual git: canonical form v3 fingerprints, first-parent topology, configuration and attribute independence, SHA-256 tools
+================================================================
+  PASS: E1a positive: rebase_correspond verifies fork-point-rooted original inventory, first-parent topology rooted at replay base, 1:1 ordered sentinel-change-fp-v1 fingerprints, and exact approved-tree equality
+  PASS: E1b exact final tree equality M == approved integration tree T
+  PASS: E1c diagnostic only: git range-diff pairs 3/3 (diagnostic evidence, never proof)
+  PASS: E2a diagnostic only: standard git patch-id EQUAL for whitespace-differing commits (documented weakness; never proof)
+  PASS: E2b proof: canonical form-v3 SHA-256 fingerprints DIFFER — blocks what patch-id cannot see
+  PASS: E3 duplicate change-correspondence fingerprints (add/re-add) => BLOCKED ambiguous mapping
+  PASS: E4 reordered commits (same set, wrong order) => BLOCKED sequence mismatch
+  PASS: E5 additional commit in replayed chain => BLOCKED count mismatch 3:4 (original:replayed)
+  PASS: E6 missing commit in replayed chain => BLOCKED count mismatch 3:2 (original:replayed)
+  PASS: E7a original merge commit fingerprinted deterministically against first parent (run twice, identical; form v3)
+  PASS: E7b merge commit in replayed chain => BLOCKED
+  PASS: E8a unpinned command config-sensitive: core.abbrev changes the index line (fingerprints differ)
+  PASS: E8b canonical form-v3 fingerprint IDENTICAL under injected core.abbrev=12 (raw -z --no-abbrev, isolated global/system config)
+  PASS: E8c unpinned command config-sensitive: core.quotePath=false changes non-ASCII path rendering (fingerprints differ)
+  PASS: E8d canonical form-v3 fingerprint IDENTICAL under injected core.quotePath=false on a non-ASCII filename commit (raw -z paths are never quoted)
+  PASS: E9a failed git diff-tree detected by exit code (128) before any hashing
+  PASS: E9b empty-input SHA-256 documented as the hazard an unchecked pipe would accept (never used as proof)
+  PASS: E9c canonical procedure returns BLOCKED:missing-commit — no accepted digest of empty input
+  PASS: E10 root commit (no parent) => BLOCKED:root-commit
+  PASS: E11 missing/empty original inventory => BLOCKED
+  PASS: E12a repository-local config (core.quotePath=false etc.) changes the UNPINNED command — local config is a real attack surface
+  PASS: E12b canonical form-v3 fingerprint IDENTICAL with repository-local configs set (cmdline pins + isolated global/system config win)
+  PASS: E13a context supported via -U flag: unpinned -U1 output differs from default (context pinned by -U3)
+  PASS: E13b documented empirical finding: diff.context CONFIG has no effect on git diff-tree output (git 2.39.5) — flag pins context regardless
+  PASS: E14a submodule rendering supported via --submodule flag: unpinned --submodule=log differs from default
+  PASS: E14b documented empirical finding: diff.submodule CONFIG has no effect on git diff-tree output (git 2.39.5) — --submodule=diff pinned
+  PASS: E15a control: file ordering via diff.orderFile IS honored by git diff (test instrument valid)
+  PASS: E15b documented empirical finding: diff.orderFile CONFIG has no effect on git diff-tree output (git 2.39.5) — pinned defensively
+  PASS: E16 identical commit produces identical canonical form-v3 fingerprint under all 13 injected git configurations
+  PASS: sha256sum exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars, matches constant reference)
+  PASS: shasum exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars, matches constant reference)
+  PASS: openssl dgst -sha256 exercised: 567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b (exactly 64 hex chars parsed after '=', not the algorithm/path label; matches constant reference)
+  PASS: E18a disconnected/incorrect replay base (not an ancestor of the replayed head) => BLOCKED
+  PASS: E18b replay chain not rooted at the approved base (built on the old base) => BLOCKED
+  PASS: E18c incorrect first-parent/replay structure (tip history skips a chain element; sibling commit unreachable) => BLOCKED count mismatch
+  PASS: E18d approved target base B need not be an ancestor of H: with B=advanced main (FB2) the fork point F=merge-base(B,H)=FB roots the original inventory while the replay base/final-tree checks root at FB2
+  PASS: E19a canonical form-v3 fingerprint IDENTICAL with versioned .gitattributes diff driver, core.attributesFile, and info/attributes all active
+  PASS: E19b control instrument: the same .gitattributes diff driver config IS honoured by git diff (porcelain) — attribute config is a live force there (driver invoked); plumbing diff-tree operates on stored blobs and is unaffected
+  PASS: E20a F4/F5 positive: approved advanced base B20 (=replay base, NOT an ancestor of H20) resolves fork point F=merge-base(B20,H20); sentinel-change-fp-v1 tolerates the unrelated upstream edit to the SAME file (line 1) because the PR change (line 10) is identical, with topology + exact final-tree equality retained
+  PASS: E20a2 full-blob form-v3 fingerprints DIFFER for the same logical change (surrounding upstream blob content differs) -- proof that full-blob equality cannot be the correspondence oracle
+  PASS: E20b overlapping upstream edit to the SAME line the PR changed => BLOCKED sequence mismatch (change lines differ; fail closed, re-review required)
+  PASS: E20c binary-file change => BLOCKED:binary-unsupported (fail closed; form-v3 inventory fingerprint still records the blobs)
+  PASS: E20d symlink change => BLOCKED:unsupported-mode:120000 (fail closed)
+  PASS: E20e detected rename (git -M raw pass) => BLOCKED:rename-or-copy-unsupported (fail closed)
+  PASS: E20f gitlink change => BLOCKED:unsupported-mode:160000 (fail closed)
+  PASS: E21 criss-cross histories (two merge bases of B and H) => BLOCKED:multiple-fork-points (no unique fork point, fail closed)
+  PASS: E22 unrelated histories (no merge base of B and H) => BLOCKED:no-fork-point (fail closed)
+================================================================
+Part F — actual git: candidate ref binding, tree equality, moved/wrong/missing objects
+================================================================
+  PASS: F1 fetched candidate ref resolves to the event's exact GITHUB_SHA (FETCH_HEAD recorded and equal) => PASS
+  PASS: F2 wrong event SHA (different real commit) => BLOCKED ref-sha-mismatch
+  PASS: F3 wrong ref (does not exist) => BLOCKED
+  PASS: F4 missing object (event SHA not in repository) => BLOCKED
+  PASS: F5 git command failure (not a repository) => BLOCKED command-failure
+  PASS: F6 candidate tree == approved effective-base integration tree => PASS
+  PASS: F7 final merged tree == exact candidate tree => PASS
+  PASS: F8 final tree != candidate tree => BLOCKED
+  PASS: F9 tree comparison command failure => BLOCKED
+  PASS: F10 changed effective base: new effective tree != stale approved tree => stale T rejected
+  PASS: F11 moved ref (candidate ref advanced after the event) => BLOCKED ref-sha-mismatch
+================================================================
+Part G — actual git: replay-correct queue construction (MERGE two-parent / SQUASH single-parent / REBASE base-aware cherry-pick), stacked-PR regression, conflict classification
+================================================================
+  PASS: G01 REBASE: replay of three members succeeds (P17's two commits in order)
+  PASS: G01 SQUASH: replay of three members with required bases succeeds
+  PASS: G01 MERGE: 3 members replayed in tuple order
+  PASS: G01 MERGE: aggregate (member 3) has two parents [member2, PR17 head]
+  PASS: G01 MERGE: every member commit has exactly two parents (aggregate + PR head)
+  PASS: G01 REBASE: 4 replayed commits (PR17 contributes two) in single-parent chain
+  PASS: G01 REBASE: no merge commits in replayed chain
+  PASS: G01 MERGE: harness aggregate tree == reference real merge tree (two-parent topology)
+  PASS: G02 MERGE: same-file non-overlapping changes merge cleanly
+  PASS: G02 SQUASH: same-file non-overlapping changes squash cleanly
+  PASS: G03 MERGE: genuine conflict classified CONFLICT at member 18 (never a tree id)
+  PASS: G03 SQUASH: genuine conflict classified CONFLICT (base-aware cherry-pick identifies the conflicting commit)
+  PASS: G03 REBASE: conflicting pick classified CONFLICT (cherry-pick rc 1)
+  PASS: G03 reference: real git merge of conflicting branch fails (rc 1) — harness classification agrees
+  PASS: G04 MERGE: stacked PR (dep head descends from dep-1 head) replays cleanly
+  PASS: G04 MERGE: after member 1, merge-base(aggregate, stk2 head) == stk1 commit (topology captured)
+  PASS: G04 MERGE: aggregate head is the member-2 commit
+  PASS: G04 MERGE: member-2 commit has parents [member-1, stk2 head] (two-parent topology)
+  PASS: G04 REGRESSION: the old one-parent fold reports CONFLICT (rc 1) for this stacked case — corrected topology required and applied
+  PASS: G04 SQUASH: stacked case replays cleanly (tree-identical changes apply in order)
+  PASS: G04 REBASE: base-aware replay of only stk2's own commit (base=stk1) is clean
+  PASS: G04 REBASE: missing authoritative PR base => ERROR_INVALID_INPUT missing-base-commit (never guessed from aggregate; fails before any commit)
+  PASS: G05 replay runs cleanly
+  PASS: G05 stacked same-line sequential: final content is S2 (both edits applied in order, correct merge)
+  PASS: G06: a later entry whose head is already an ancestor of the aggregate => BLOCKED member-already-contained
+  PASS: G07 fast-forwardable: aggregate ancestor of member head -> merge yields the head's tree (no false conflict)
+  PASS: G08 non-fast-forward: diverged base/PR histories merge cleanly under MERGE (non-ff ancestry)
+  PASS: G09 multi-commit PR: fixture PR17 spans exactly 2 commits (replay cardinality verified in G01)
+  PASS: G10 MERGE: a member PR whose history contains a merge commit is replayed (real git handles it)
+  PASS: G10 SQUASH: merge-containing member PR with a required base => BLOCKED:merge-commit-unsupported (strict base-map: merge-containing members must use MERGE)
+  PASS: G10 REBASE: member PR with merge commits => explicit BLOCKED merge-commit-unsupported (never silently dropped or flattened)
+  PASS: G11 stacked (distinct files): dep2 squashes cleanly onto aggregate containing dep1
+================================================================
+Part H — groupingStrategy vs mergingStrategy: split obligations/eligibility on harness-synthetic identities (FIXTURE_ONLY)
+================================================================
+  PASS: H1 ALLGREEN/ALLGREEN: every member commit passes both required contexts => PASS (obligations=replay member commits, eligibility=pass)
+  PASS: H2 member #2 queue-commit check FAILURE (aggregate passes) => ALLGREEN grouping BLOCKED_FAILURE (obligations are on replay commits, not the head, not PR heads)
+  PASS: H3 HEADGREEN grouping (head passes) but ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:<member>:entry-failing (strategies are independent paths)
+  PASS: H4 HEADGREEN/HEADGREEN: failing member 2 grouped under a passing merge-group head => PASS (obligations=aggregate only; failing entries tolerated; 2/3 entries passing)
+  PASS: H5 original PR heads pass but required member commit 42a96018d7723d6c6a148bffd4841bbb313110a4 has no record => ALLGREEN BLOCKED_WRONG_SHA (original head is NOT interchangeable with the replay commit)
+  PASS: H5b context 'ci / build' absent from the entire evidence set => ALLGREEN BLOCKED_MISSING (completeness never inferred)
+  PASS: H6 context present for member SHAs but not the aggregate head => HEADGREEN BLOCKED_WRONG_SHA (head evidence never inferred from member evidence)
+  PASS: H6b context absent for EVERY sha including the head => HEADGREEN BLOCKED_MISSING
+  PASS: H7 aggregate check FAILURE => HEADGREEN BLOCKED_FAILURE
+  PASS: H8 identical SHA supplied for original head/member commit/aggregate head => ERROR_INVALID_INPUT:identity-ambiguity (identities are never interchangeable)
+  PASS: H9 distinct identities (original head != member commit != aggregate) => OK
+  PASS: H10 unknown groupingStrategy => ERROR_INVALID_INPUT (fail closed)
+  PASS: H11 merge method supplied as mergingStrategy => ERROR_INVALID_INPUT (ambiguous field mapping, never silently accepted)
+  PASS: H12 missing replay records file => ERROR_INVALID_INPUT (obligations are never derived from anything but the replay)
+  PASS: H13 groupingStrategy-only change (ALLGREEN->HEADGREEN): obligations move from member set [42a96018d7723d6c6a148bffd4841bbb313110a4,1fe3ab09fa70be34645f613d363704ef0e65fe32,8c42336bb851c8efa9fe587276cf5c9dc9f57fbe] to aggregate [8c42336bb851c8efa9fe587276cf5c9dc9f57fbe]; eligibility identical [pass:entries=3:entries-passing=3:entries-failing=0:entries-unresolved=0]
+  PASS: H15 mergingStrategy-only change (HEADGREEN->ALLGREEN): obligations UNCHANGED [8c42336bb851c8efa9fe587276cf5c9dc9f57fbe]; eligibility flips to BLOCKED_INELIGIBLE:1fe3ab09fa70be34645f613d363704ef0e65fe32:entry-failing
+  PASS: H16 ALLGREEN grouping obligation blocks on the failing member even with HEADGREEN merging
+  PASS: H18 entry evidence ABSENT for its own SHA (context exists elsewhere) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:wrong-sha (unverifiable is not failing; fail closed)
+  PASS: H18b entry whose REQUIRED App id is unverifiable (888 vs required 777) under HEADGREEN merging => BLOCKED_INELIGIBLE:<entry>:entry-unverifiable:source-mismatch (fail closed)
+  PASS: H21 member in_progress (never-yet-completed) => ALLGREEN obligations BLOCKED_PENDING (non-completed status is never success)
+  PASS: H22 pending entry under HEADGREEN merging => BLOCKED_INELIGIBLE (pending is not failing; fail closed)
+  PASS: H14 replay records missing the aggregate record => ERROR_INVALID_INPUT (obligations never derived from partial data)
+  PASS: H20 member record whose 'commit' is actually the PR head => ERROR_INVALID_INPUT (head substituted for the replay commit is detected; substitute rejected)
+================================================================
+Part H2 — entry-classification precedence (unresolved > definite failure) and the cross-entry permutation matrix
+================================================================
+  PASS: W1a failure+pending+pass (A,B,C order) => BLOCKED_PENDING (unresolved takes precedence over the definite failure)
+  PASS: W1b failure+pending+pass (C,B,A order) => BLOCKED_PENDING (precedence is inventory-order-independent)
+  PASS: W2a pending-first scenario (A,B,C order) => BLOCKED_PENDING:ctxA
+  PASS: W2b pending-first scenario (C,B,A order) => BLOCKED_PENDING:ctxA (only unresolved item, reported regardless of order)
+  PASS: W4a pending+missing+failure (A,B,C order) => BLOCKED_PENDING:ctxA (first unresolved in inventory order)
+  PASS: W4b pending+missing+failure (C,B,A order) => BLOCKED_MISSING:ctxB (first unresolved in flipped order — the failure is never reported)
+  PASS: W-sha failure+wrong-sha (ctxB present only for HA) => BLOCKED_WRONG_SHA:ctxB (unresolved precedence over the definite failure)
+  PASS: W-src failure+source-mismatch => BLOCKED_SOURCE_MISMATCH:ctxB (unresolved precedence over definite failure)
+  PASS: W-amb failure+ambiguous => BLOCKED_AMBIGUOUS:ctxB (equal-max-ts ambiguity is unresolved; never a conclusive failure)
+  PASS: W-allpass => PASS:contexts=3 (success+neutral are passing conclusions)
+  PASS: W-allfail (A,B,C order) => BLOCKED_FAILURE:ctxA (deterministic first-in-inventory failure reporting when nothing is unresolved)
+  PASS: W-allfail (C,B,A order) => BLOCKED_FAILURE:ctxC (same deterministic rule under flipped order)
+  PASS: S-fu1 ALLGREEN×ALLGREEN: obligations bind on the failing member => BLOCKED_FAILURE (grouping path independent of merging)
+  PASS: S-fu1 ALLGREEN×HEADGREEN: obligations still block before eligibility is reached => BLOCKED_FAILURE (merging cannot rescue an obligations failure)
+  PASS: S-fu1 HEADGREEN×ALLGREEN: aggregate passes obligations; ALLGREEN merging still blocks on the failing entry => BLOCKED_INELIGIBLE:entry-failing
+  PASS: S-fu1 HEADGREEN×HEADGREEN: failing entry tolerated with 2 passing entries => PASS:...entries-passing=2:entries-failing=1:entries-unresolved=0
+  PASS: S-fu2 ALLGREEN×ALLGREEN: obligations report the definite failure (first in member records order) => BLOCKED_FAILURE
+  PASS: S-fu2 ALLGREEN×HEADGREEN: obligations block identically (merging strategy not consulted) => BLOCKED_FAILURE
+  PASS: S-fu2 HEADGREEN×ALLGREEN: obligations pass on the aggregate; eligibility blocks on the UNRESOLVED entry (not the earlier failing one) => BLOCKED_INELIGIBLE:1fe3ab09fa70be34645f613d363704ef0e65fe32:entry-pending
+  PASS: S-fu2 HEADGREEN×HEADGREEN: unresolved entry is NEVER tolerated even with 2 other resolved entries => BLOCKED_INELIGIBLE:1fe3ab09fa70be34645f613d363704ef0e65fe32:entry-pending
+  PASS: S-fu9 permutation [1,2,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:1fe3ab09…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,2,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:1fe3ab09…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:8c42336b…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [1,3,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:8c42336b…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=ALLGREEN => BLOCKED_INELIGIBLE:1fe3ab09…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,1,3] merging=HEADGREEN => BLOCKED_INELIGIBLE:1fe3ab09…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:1fe3ab09…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [2,3,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:1fe3ab09…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=ALLGREEN => BLOCKED_INELIGIBLE:8c42336b…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,1,2] merging=HEADGREEN => BLOCKED_INELIGIBLE:8c42336b…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=ALLGREEN => BLOCKED_INELIGIBLE:8c42336b…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu9 permutation [3,2,1] merging=HEADGREEN => BLOCKED_INELIGIBLE:8c42336b…:entry-pending (first unresolved entry in records order; verdict is permutation-invariant)
+  PASS: S-fu2 permutation [1,2,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [1,3,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,1,3] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [2,3,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,1,2] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu2 permutation [3,2,1] => BLOCKED_INELIGIBLE:<M2C>:entry-pending (single unresolved entry is reported in every member order)
+  PASS: S-fu7 all-fail entries under HEADGREEN merging => BLOCKED_NO_PASSING_ENTRY (definite failures alone never suffice)
+  PASS: S-fu7 all-fail under ALLGREEN grouping+merging => obligations block on the first failing member (BLOCKED_FAILURE) before eligibility is consulted
+  PASS: S-fu8 single passing entry tolerates two failing entries (HEADGREEN) => PASS:entries-passing=1
+  PASS: S-fu4 entry with evidence only for OTHER SHAs => BLOCKED_INELIGIBLE:entry-unverifiable:wrong-sha (wrong-SHA is never a failure)
+  PASS: S-fu5 entry whose required App id is 888 vs required 777 => BLOCKED_INELIGIBLE:entry-unverifiable:source-mismatch (source-mismatch is never a failure)
+  PASS: S-fu6 entry with equal-max-ts conflicting records => BLOCKED_INELIGIBLE:entry-unverifiable:ambiguous (ambiguity is never a conclusive failure)
+================================================================
+Part I — merge-method and strategy input validation (fail closed before any replay)
+================================================================
+  PASS: I1 MERGE supplied as groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I2 unknown groupingStrategy => ERROR_INVALID_INPUT
+  PASS: I3 MERGE supplied as mergingStrategy => ERROR_INVALID_INPUT
+  PASS: I4 lowercase 'allgreen' rejected (no silent case normalization)
+  PASS: I5 ALLGREEN supplied as mergeMethod => ERROR_INVALID_INPUT
+  PASS: I6 lowercase 'rebase' rejected
+  PASS: I7 empty mergeMethod rejected
+  PASS: I8 valid ALLGREEN/HEADGREEN/MERGE => OK
+  PASS: I9 queue_replay refuses an unsupported method before touching the repository
+  PASS: I9b no records file produced for an invalid method (no synthetic commits created)
+  PASS: I10 strategy_check refuses MERGE as groupingStrategy
+  PASS: I11 empty groupingStrategy rejected
+  PASS: I12 empty mergingStrategy rejected
+  PASS: I13 lowercase mergingStrategy rejected (no silent normalization)
+  PASS: I14 HEADGREEN/ALLGREEN/SQUASH valid combination => OK
+  PASS: I15 SQUASH without an authoritative base => ERROR_INVALID_INPUT BEFORE any commit (no silent '-' default)
+  PASS: I15b no synthetic commits/records created for a SQUASH missing-base input
+  PASS: I16 strategy_check with empty records-file argument => ERROR_INVALID_INPUT (fail closed)
+================================================================
+Part J — required-check evaluator matrix (inventory-first; Check Run status vs conclusion split; Commit Statuses; app identity; ledger; duplicates; wrong SHA)
+================================================================
+  PASS: J01 all configured contexts succeed (incl. app-bound) => PASS:contexts=2
+  PASS: J02 one required context absent => BLOCKED_MISSING
+  PASS: J03 status=queued => BLOCKED_PENDING
+  PASS: J04 status=in_progress => BLOCKED_PENDING
+  PASS: J05 status=requested => BLOCKED_PENDING
+  PASS: J05b status=waiting => BLOCKED_PENDING
+  PASS: J05c status=pending (non-completed) => BLOCKED_PENDING
+  PASS: J06 completed/failure => BLOCKED_FAILURE
+  PASS: J08 timed_out => BLOCKED_FAILURE
+  PASS: J09 cancelled => BLOCKED_FAILURE
+  PASS: J10 action_required => BLOCKED_FAILURE
+  PASS: J11 stale => BLOCKED_FAILURE
+  PASS: J12 one context in_progress + another success => BLOCKED_PENDING
+  PASS: J13 completed/neutral => PASS
+  PASS: J14 completed/skipped => PASS
+  PASS: J15 right name, wrong App id => BLOCKED_SOURCE_MISMATCH
+  PASS: J16 required App id present and matching => PASS
+  PASS: J17 prior-SHA success does not satisfy the current target => BLOCKED_WRONG_SHA
+  PASS: J18 required name present as BOTH a Check Run and a Commit Status, both pass => PASS
+  PASS: J19 Check passes but the paired Commit Status FAILS => BLOCKED_FAILURE (neither kind hides the other)
+  PASS: J20 duplicate ambiguous records (same ts, conflicting outcomes) => BLOCKED_AMBIGUOUS
+  PASS: J21 status=completed with null conclusion => ERROR_INVALID_INPUT:completed-missing-conclusion
+  PASS: J22 status=queued WITH a conclusion => ERROR_INVALID_INPUT:non-completed-with-conclusion
+  PASS: J23 zero records => BLOCKED_MISSING (empty evidence is never success)
+  PASS: J24 empty inventory without an explicit zero-required-check policy => ERROR_INVALID_INPUT
+  PASS: J25 explicit zero-required-check policy over an empty ledger => PASS (contexts=0, policy recorded)
+  PASS: J26 success@10 then failure@20 => latest governs => BLOCKED_FAILURE
+  PASS: J27 failure@10 then success@20 => latest governs => PASS
+  PASS: J28 newest-ts record governs regardless of file order => BLOCKED_PENDING
+  PASS: J29 unrestricted source (*) accepts any recorded App id => PASS
+  PASS: J30 missing evidence file => ERROR_INVALID_INPUT (fail closed)
+  PASS: J31 Commit Status state 'SUCCESS' (model states are lowercase) => ERROR_INVALID_INPUT (fail closed)
+  PASS: J32 Check Run conclusion 'SUCCESS' (must be lowercase) => ERROR_INVALID_INPUT:unknown-check-conclusion (fail closed)
+  PASS: J33 identical duplicate record lines are rejected fail-closed by the pagination verifier (never silently deduplicated, never double-verified)
+  PASS: J34 both contexts failing => first-in-inventory-order reported deterministically (ci / build)
+  PASS: J35 status source App id cannot be verified (0) against a required identity => BLOCKED_SOURCE_MISMATCH
+  PASS: J36 fully paginated 3-page collection verifies (cursor chain, hasNextPage=false at page 3) and evaluates => PASS
+  PASS: J37 missing ledger argument => ERROR_INVALID_INPUT:missing-ledger-argument (completeness never assumed)
+  PASS: J38 evidence carrying a legacy pagination marker record => BLOCKED_PAGINATION by the verifier (ledger is the only completeness source; marker rejected fail-closed)
+  PASS: J39 failure@10 then queued@20 => latest pending governs => BLOCKED_PENDING
+  PASS: J40 duplicate required-context record => ERROR_INVALID_INPUT:dup-required-record (contexts never double-counted)
+  PASS: J41 CheckSuite-only conclusion 'startup_failure' => ERROR_INVALID_INPUT (CheckSuite values never satisfy Check Run requirements)
+  PASS: J42 Check Run record missing the conclusion field => ERROR_INVALID_INPUT:check-record-fields (fail closed)
+  PASS: J43 Commit Status record with an extra conclusion field => ERROR_INVALID_INPUT:status-record-fields (fail closed)
+  PASS: J44 same-ts records with different (status,conclusion) outcomes conflict => BLOCKED_AMBIGUOUS
+================================================================
+Part K — pagination ledger: structure, protocol continuity, digests, evidence binding (MOCK fixtures — never live GitHub)
+================================================================
+  PASS: K01 mock collection produces evidence+ledger; ledger_verify=OK
+  PASS: K02 3-page graphql chain (cur1->cur2, terminal page 3 hasNextPage=false) => OK
+  PASS: K02b checks_eval passes with a verified 3-page ledger => PASS
+  PASS: K03 page 2 req-cursor != page 1 endCursor => BLOCKED_PAGINATION (cursor continuity is mandatory)
+  PASS: K04 first GraphQL page must NOT carry a prior cursor => BLOCKED_PAGINATION
+  PASS: K05 final page declares hasNextPage=true => BLOCKED_PAGINATION (a page declares next=true must be followed by another page)
+  PASS: K06 page 1 declares terminal but page 2 exists (>1 terminal semantics) => BLOCKED_PAGINATION
+  PASS: K07 hasNextPage=true with null endCursor => BLOCKED_PAGINATION (non-terminal pages must carry endCursor)
+  PASS: K08 evidence missing page 3 records the ledger declares => BLOCKED_PAGINATION (missing final page detected)
+  PASS: K09 page-1 digest tampered => BLOCKED_PAGINATION:page-digest-mismatch (ledger drift is detected)
+  PASS: K10 set-digest tampered => BLOCKED_PAGINATION:set-digest-mismatch
+  PASS: K11 total trailer disagrees with the page sum => BLOCKED_PAGINATION
+  PASS: K12 pages trailer disagrees with the page records => BLOCKED_PAGINATION
+  PASS: K13 ledger pages reordered => BLOCKED_PAGINATION (ordered page identity enforced)
+  PASS: K14 REST next-link chain (opaque link tokens, termination by ABSENT next link) => OK
+  PASS: K14b full rel=next URL with & = + % / round-trips byte-exactly => OK (never parsed, never normalized; recorded as supplied by the collector)
+  PASS: K15 REST next-link chain broken (page 2 req != page 1 next link) => BLOCKED_PAGINATION
+  PASS: K16 extra record in evidence not covered by the ledger => BLOCKED_PAGINATION (records must be in the ledger)
+  PASS: K17 coherent envelope tamper (both sides of continuity, page digests intact) => BLOCKED_PAGINATION:set-digest-mismatch (no digest drift is undetectable)
+  PASS: K18 duplicated record line => BLOCKED_PAGINATION (uniqueness enforced)
+  PASS: K19 tampered ledger surfaces through checks_eval as BLOCKED_PAGINATION (never PASS)
+  PASS: K20 pages trailer exceeds stored page records => BLOCKED_PAGINATION
+  PASS: K21 ledger-version != 1 => BLOCKED_PAGINATION (fail closed)
+  PASS: K22 unknown ledger record => BLOCKED_PAGINATION (no open grammar)
+  PASS: K23 empty collection: single zero-record page + allow-empty policy => PASS (contexts=0, policy recorded)
+  PASS: K24 manifest/source protocol mismatch => collector refuses (never auto-normalizes)
+  PASS: K25 evidence pages out of order => BLOCKED_PAGINATION (page identity is ordered)
+  PASS: K26 final page with NON-null endCursor + hasNextPage=false => OK (final endCursor is legal; only hasNextPage=false terminates)
+  PASS: K27 non-terminal page returns its OWN request token (immediate repeat) => BLOCKED_PAGINATION:token-cycle (a followed token may not be followed immediately again)
+  PASS: K28 A->B->A token cycle (non-final page returns an already-seen token) => BLOCKED_PAGINATION:token-cycle (case-sensitive exact equality)
+  PASS: K29 REST rel=next URL cycle (page 3 points back at page 2's URL) => BLOCKED_PAGINATION:token-cycle (exact full-URL equality, no normalization)
+  PASS: K30 pages trailer before total (fixed-order trailer grammar violated) => BLOCKED_PAGINATION:trailer-order
+  PASS: K31 duplicate byte-identical total trailer => BLOCKED_PAGINATION (no last-wins)
+  PASS: K22b duplicate set-digest trailer after the terminal trailer => BLOCKED_PAGINATION (exactly one trailer, fixed order)
+  PASS: K32 REST next=false WITH a recorded rel=next URI => BLOCKED_PAGINATION (a terminal REST page must record NO next link)
+  PASS: K33 REST hasNextPage-equivalent (next=true) with NO recorded rel=next URI => BLOCKED_PAGINATION
+  PASS: K34 documented opaque endCursor (Y3Vyc29yOnYyOpHOUH8B7g==) round-trips byte-exact through the ledger => OK (never decoded/normalized by the chain)
+  PASS: K34b opaque cursor with '+' and '/' (ab+c/d==) round-trips byte-exact => OK (no alphabet restriction)
+  PASS: K35 one-byte tamper in an opaque '+'-bearing cursor => BLOCKED_PAGINATION (tampered token is never accepted)
+  PASS: K36 final page echoes an earlier token (never followed: hasNextPage=false) => OK (token-cycle rules apply to FOLLOWED tokens only)
+  PASS: K37 content after the terminal trailer => BLOCKED_PAGINATION (nothing may follow set-digest)
+  PASS: K37b 'pagination' record after the terminal trailer => BLOCKED_PAGINATION (trailer grammar is closed)
+================================================================
+Part L — hostile-path matrix (repo roots, TMPDIR, tracked filenames) through canon_fp; injection markers must never appear
+================================================================
+  PASS: L01 repo root containing spaces => canon_fp succeeds (FP: received)
+  PASS: L02 repo root containing a single quote => canon_fp succeeds
+  PASS: L03 repo root containing a literal $HOME => canon_fp succeeds (never expanded)
+  PASS: L04 repo root containing $(...) command substitution => canon_fp succeeds
+  PASS: L04b marker file PWNED-MARKER was NOT created (no command substitution executed)
+  PASS: L05 repo root containing backticks => canon_fp succeeds
+  PASS: L05b marker file NOT created (no backtick command executed)
+  PASS: L06 combined spaces+quotes+$+parens+backticks+non-ASCII root => canon_fp succeeds
+  PASS: L07 non-ASCII repo root (é, CJK) => canon_fp succeeds
+  PASS: L08 TMPDIR with spaces/quotes/$ => canon_fp succeeds (mktemp honored it)
+  PASS: L08b hostile TMPDIR contains no leftover harness temp files afterwards
+  PASS: L09 tracked file with TAB in its name; digest stable across runs (determinism)
+  PASS: L10 tracked file with EMBEDDED NEWLINE in its name => fingerprinted (no newline filename assumption)
+  PASS: L11 tracked file with a leading hyphen => fingerprinted (git pathspec treated as data, never an option)
+  PASS: L12 tracked non-ASCII filename (é, CJK) => fingerprinted
+  PASS: L13 tracked filename with spaces and double quotes => fingerprinted
+  PASS: L14 marker file NOT created — the literal $(touch ...) FILENAME was never interpreted as a command
+  PASS: L15 content change flips the canonical digest (sensitivity preserved)
+  PASS: L15d path rename with identical blob bytes flips the digest (path bytes are part of the canonical form)
+  PASS: L16 no stray artifacts beyond the test's own fixtures in the hostile workspace
+================================================================
+Part M — strict queue base-map contract (queue_accept/queue_replay/base_map_validate): duplicates, missing, irrelevant, malformed, sentinel policy
+================================================================
+  PASS: M01 MERGE without bases file => PASS (documented MERGE-only sentinel policy)
+  PASS: M02 SQUASH with valid authoritative bases => PASS:queue-accept
+  PASS: M03 '-' sentinel on a SQUASH row => ERROR_INVALID_INPUT BEFORE replay (no synthetic commit is created)
+  PASS: M04 member PR17 absent from the bases map => ERROR_INVALID_INPUT:missing-bases-record (nothing is replayed)
+  PASS: M05 duplicate (PR, head) row with identical base => ERROR_INVALID_INPUT:duplicate-bases-key (duplicates rejected even when identical)
+  PASS: M06 duplicate (PR, head) row with CONFLICTING base => ERROR_INVALID_INPUT:duplicate-bases-key
+  PASS: M07 extra bases row for PR 99 (not an expected member) => ERROR_INVALID_INPUT:irrelevant-bases-row
+  PASS: M08 bases row with PR 15 but head=P16's head => ERROR_INVALID_INPUT:wrong-head-for-pr (head is validated against the member)
+  PASS: M09 row with an extra field => ERROR_INVALID_INPUT:malformed-bases-row (strict arity)
+  PASS: M10 base that is not exactly 40-hex => ERROR_INVALID_INPUT:invalid-base-sha
+  PASS: M11 base object does not exist => ERROR_INVALID_INPUT:base-object-missing (fail before replay)
+  PASS: M12 base from a peer branch (not an ancestor of the head) => BLOCKED:base-not-ancestor
+  PASS: M13 non-numeric PR id in the map => ERROR_INVALID_INPUT:invalid-pr
+  PASS: M14 '-' sentinel on a REBASE row => ERROR_INVALID_INPUT (sentinel never allowed for REBASE)
+  PASS: M15 blank/whitespace-only lines tolerated; every content row validated => PASS
+  PASS: M16 SQUASH with no bases file => ERROR_INVALID_INPUT:missing-bases-file (no silent '-' defaults)
+  PASS: M17 reversed bases file => validation emits canonical MEMBER order (first pair is PR 15)
+  PASS: M18 MERGE with an explicit bases map => PASS (explicit bases honored, not ignored)
+  PASS: M19 rejected map => records file not created (zero synthetic commits)
+  PASS: M20 nonexistent bases file => ERROR_INVALID_INPUT:missing-bases-file
+  PASS: M21 base that descends from (not ancestor of) the head => BLOCKED:base-not-ancestor
+  PASS: M22 REBASE with a valid authoritative bases map => PASS:queue-accept
+  PASS: M23 abbreviated head SHA in the map => ERROR_INVALID_INPUT:invalid-head-sha
+  PASS: M24 MERGE with a per-row '-' sentinel (documented policy) and explicit bases mixed => PASS
+================================================================
+Part N — Phase 1.3.7: strictly canonical Base64 cursor enforcement (defect A) and byte-exact manifest parsing (defect B)
+================================================================
+  PASS: N01 page-2 end token is the non-canonical alias of page-2's own request bytes (eHl= vs eHk=) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64 (cycle bypass closed by canonicality; digests consistent; failure fires before cycle detection)
+  PASS: N02 non-canonical alias in the req position (page 2 req eHl= where page 1 emitted eHk=) => BLOCKED_PAGINATION:page-req-cursor:not-canonical-base64 (alias continuity never accepted)
+  PASS: N03 bare non-canonical end token => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N04 canonical three-page chain (eHk= -> eHo=) => OK (valid canonical Base64 still accepted; digests consistent)
+  PASS: N05 AB== (unused padding bits set) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N06 AQ== (valid canonical one-byte encoding) => OK (positive control)
+  PASS: N07 empty end field => BLOCKED_PAGINATION:ledger-structure:page-fields (fail closed: empty is never a valid token)
+  PASS: N08 A=== (over-padded) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N09 AB=C (embedded '=') => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N10 eHi= (non-canonical encoding of 0x78 0x78; unused bits 10) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N11 eHj= (non-canonical encoding of 0x78 0x78; unused bits 11) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N12 eHl= (alias of eHk=; unused bits 01) => BLOCKED_PAGINATION:page-end-cursor:not-canonical-base64:1
+  PASS: N13 eHk= (canonical encoding of 'xy') => OK (positive control)
+  PASS: N14 REST three-page chain (plain URLs) => OK (canonicality gate is protocol-agnostic)
+  PASS: N15 token 'pre*post' with 2 matching files in CWD => collector OK, ledger holds the verbatim token (no pathname expansion)
+  PASS: N16 token 'p?q' (single matching decoy pXq) => ledger holds 'p?q' verbatim
+  PASS: N17 token 'a[12]b' with single matching decoy a1b => ledger holds 'a[12]b' verbatim (no silent substitution with the expanded path)
+  PASS: N18 token 'a[12]b' with two matching decoys => ledger holds 'a[12]b' verbatim (field splitting did not occur)
+  PASS: N19 token 'x[0-9]y' with matching decoys x1y x2y => ledger holds 'x[0-9]y' verbatim
+  PASS: N20 ordinary REST URL with query string => preserved verbatim through the collector and verifier
+  PASS: N21 documented opaque endCursor with '+', '/', '=' => preserved verbatim through the collector and verifier
+  PASS: N22 wildcard '*' inside a REST next-link query => preserved verbatim (no expansion, URL intact)
+================================================================
+Part N2 — Phase 1.3.8: canonical page labels (AUD-01), byte-exact cursor comparisons (AUD-03), derive_membership CWD-independence (AUD-02), canonical identifiers (AUD-04), locale-independent base64 (AUD-05), TSV evidence parsing (AUD-10), AWK path arguments (AUD-11)
+================================================================
+  PASS: N23 one-page fixture, injected higher-ts passing row with alias page label 01 => ledger_verify BLOCKED_PAGINATION:evidence-structure:evidence-page-label:not-canonical:01 (alias cut file page-01.cut never created; digests unchanged)
+  PASS: N23 checks_eval never evaluates outcomes on the aliased evidence => ERROR_INVALID_INPUT:bad-evidence-page:01 (never PASS)
+  PASS: N24 alias page label 02 inside the page-2 evidence section => ledger_verify BLOCKED_PAGINATION:evidence-structure:evidence-page-label:not-canonical:02
+  PASS: N24 direct checks_eval on the aliased evidence => ERROR_INVALID_INPUT:bad-evidence-page:02 (never PASS)
+  PASS: N25 ledger page label '01' => BLOCKED_PAGINATION:ledger-structure:page-label:not-canonical:01 (phase 1; alias rejected before continuity/cycle evaluation)
+  PASS: N25 ledger page label '001' => BLOCKED_PAGINATION:ledger-structure:page-label:not-canonical:001 (phase 1; alias rejected before continuity/cycle evaluation)
+  PASS: N26 checks_eval called directly on evidence page label 0001 => ERROR_INVALID_INPUT:bad-evidence-page:0001 (syntax-only preflight; no outcome evaluated)
+  PASS: N26 ledger_verify on the same evidence => BLOCKED_PAGINATION:evidence-structure:evidence-page-label:not-canonical:0001
+  PASS: N27 canonical labels 1,2,3 with valid digests => ledger_verify OK
+  PASS: N27 canonical labels 1,2,3 => checks_eval PASS:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:contexts=1
+  PASS: N28a page 2 req=+100 vs page 1 end=0100 (byte-distinct, numerically equal) => BLOCKED_PAGINATION:ledger-structure:cursor-continuity-broken:page-2
+  PASS: N28b req=0100 end=+100 (byte-distinct; NOT an immediate repeat) => OK
+  PASS: N28c req=0100 end=0100 (byte-equal) => BLOCKED_PAGINATION:ledger-structure:token-cycle:page-2:immediate-repeat
+  PASS: N28d chain 0100->1e02->+100 (byte-distinct, numerically equal) => OK (no false continuity/cycle error)
+  PASS: N28e genuine reuse of token 0100 as page-3 end (already a request identity) => BLOCKED_PAGINATION:ledger-structure:token-cycle:page-3:next-token-already-seen
+  PASS: N29a+b wildcard CURSOR token with glob-matching decoys (a1b; 40-hex) in CWD => verdict identical to empty directory (PASS:members=7:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1b1b1b1b behind_excluded=0)
+  PASS: N29c+d+e wildcard ENTRY head field never becomes an accepted SHA — identical fail-closed BLOCKED:malformed-head-sha in empty, populated, and single-40-hex-decoy directories (solo decoy is byte-identical to the target head)
+  PASS: N30a ENTRY position 01 => BLOCKED:invalid-position
+  PASS: N30b ENTRY position 001 => BLOCKED:invalid-position
+  PASS: N30c duplicate positions 1 and 01 => BLOCKED:invalid-position (alias rejected before duplicate detection)
+  PASS: N30d duplicate PR identities 7 and 07 => BLOCKED:invalid-pr
+  PASS: N30e ENTRY PR 07 (target 7) => BLOCKED:invalid-pr
+  PASS: N30f target PR 07 => BLOCKED:invalid-target-pr
+  PASS: N30g leading-zero inventory PR => BLOCKED:malformed-inventory
+  PASS: N30h leading-zero base-map PR => ERROR_INVALID_INPUT:invalid-pr:07
+  PASS: N30i derived member tuple with leading-zero PR => BLOCKED:invalid-pr:07
+  PASS: N30j canonical position/PR control => PASS:members=7:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1b1b1b1b behind_excluded=0
+  PASS: N30k canonical base-map row => OK (control)
+  PASS: N30l canonical inventory record => OK (control)
+  PASS: N31a alias token eHl= rejected under LC_ALL=C
+  PASS: N31b alias token eHl= rejected under LC_ALL=C.utf8
+  PASS: N31c canonical token eHk= accepted under LC_ALL=C
+  PASS: N31d canonical token eHk= accepted under LC_ALL=C.utf8
+  PASS: N31e non-ASCII (0xC3 0xA9 bytes) cursor rejected in both locales (rc_C=1 rc_utf8=1)
+  PASS: N31f ledger_verify page-label rejection identical under LC_ALL=C
+  PASS: N31g ledger_verify page-label rejection identical under LC_ALL=C.utf8
+  PASS: N32 canon3.awk collect phase receives 'out' via ENVIRON byte-exactly (hostile dir with literal backslash-t; manifest holds byte-exact 40-hex object ids)
+  PASS: N32 canon3.awk emit phase reconstructs the serialization through the same ENVIRON seam (hostile paths; status M record present)
+================================================================
+Part N33 — AUD-04 member-tuple boundary, AUD-05 Base64 byte bound, AUD-10 exact TSV parsing (remediation regression; all fixtures synthetic)
+================================================================
+  PASS: A10-1 empty-status 9-field Check Run row (completed/success shifted into status/conclusion) => ERROR_INVALID_INPUT:check-record-fields (empty-status->passing-row exploit CLOSED; never PASS)
+  PASS: A10-2 empty required status in 8-field Check Run row => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-3a empty state, values shifted (8-field Commit Status row) => ERROR_INVALID_INPUT:status-record-fields:extra-field (never PASS)
+  PASS: A10-3b empty state in exactly-7-field Commit Status row => ERROR_INVALID_INPUT:status-record-fields:missing-field (fail closed)
+  PASS: A10-4 empty appid in 8-field Check Run row => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-5 empty timestamp (trailing empty field) => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-6 empty conclusion on completed Check Run => ERROR_INVALID_INPUT:check-record-fields:missing-field (fail closed)
+  PASS: A10-7 extra trailing field (9 fields) => ERROR_INVALID_INPUT:check-record-fields:extra-field (fail closed)
+  PASS: A10-8 trailing tab (empty 9th field) => ERROR_INVALID_INPUT:check-record-fields:extra-field (fail closed)
+  PASS: A10-9 consecutive tabs in two positions => ERROR_INVALID_INPUT:check-record-fields:extra-field (9 exact fields, no collapsing; never PASS)
+  PASS: A10-9b consecutive tabs in two Commit Status positions => ERROR_INVALID_INPUT:status-record-fields:extra-field (never PASS)
+  PASS: A10-9c empty state AND empty appid (two adjacent empty fields) => ERROR_INVALID_INPUT:status-record-fields:missing-field (never PASS)
+  PASS: A10-10 require record with empty kind (consecutive tab) => ERROR_INVALID_INPUT:bad-required-kind (fail closed)
+  PASS: A10-10b policy record with extra field => ERROR_INVALID_INPUT:bad-policy-record (fail closed)
+  PASS: A10-11 canonical 8-field Check Run row => PASS:contexts=1 (positive control)
+  PASS: A10-11b canonical 7-field Commit Status row => PASS:contexts=1 (positive control)
+  PASS: A10-12 digest-consistent malformed evidence still verifies (ledger layer is structural; per-record semantic validity stays with the evaluator)
+  PASS: A04-a missing bases + MERGE + member PR 07 (leading zero) => ERROR_INVALID_INPUT:malformed-member-tuple; no pairs emitted
+  PASS: A04-b missing bases + MERGE + 11-digit member PR => ERROR_INVALID_INPUT:malformed-member-tuple; no pairs emitted
+  PASS: A04-c missing bases + MERGE + malformed member head SHA => ERROR_INVALID_INPUT:malformed-member-tuple; no pairs emitted
+  PASS: A04-d missing bases + MERGE + duplicate member tuple => ERROR_INVALID_INPUT:duplicate-member-tuple; no pairs emitted
+  PASS: A04-e bases-file row with leading-zero member PR (07) => ERROR_INVALID_INPUT:invalid-pr (never accepted as a replay pair)
+  PASS: A04-f bases-file row with 11-digit member PR => ERROR_INVALID_INPUT:invalid-pr (never accepted as a replay pair)
+  PASS: A04-g canonical ten-digit positive PR (1234567890) => member_tuples_validate OK (boundary accepted)
+  PASS: A04-g2 canonical ten-digit PR through missing-bases MERGE => OK, pairs row '1234567890 <sha> -' (sentinel flow intact)
+  PASS: A04-h canonical valid MERGE with no bases file => OK; pairs re-emitted in member order with '-' sentinel
+  PASS: A04-i SQUASH with no bases file => ERROR_INVALID_INPUT:missing-bases-file:method=SQUASH (no silent '-')
+  PASS: A04-j REBASE with no bases file => ERROR_INVALID_INPUT:missing-bases-file:method=REBASE (no silent '-')
+  PASS: A04-k member head SHA with uppercase hex => ERROR_INVALID_INPUT:malformed-member-tuple (lowercase-only)
+  PASS: A04-l queue_accept MERGE with absent bases => PASS (validated common path; M01-class preserved)
+  PASS: B05-a canonical unpadded 10,920-char token (8,190 decoded bytes) => accepted (under both bounds)
+  PASS: B05-b canonical 10,924-char token with ONE pad (exactly 8,192 decoded bytes) => accepted (documented ceiling preserved)
+  PASS: B05-c canonical 10,924-char token with TWO pads (8,191 decoded bytes) => accepted
+  PASS: B05-d canonical UNPADDED 10,924-char token (8,193 decoded bytes) => REJECTED (decoded-byte bound enforced; encoded-ceiling alone is insufficient)
+  PASS: B05-e raw isb64() predicate on the 10,924/0-pad vector (8,193 decoded bytes) => nonzero (dec=(n/4)*3-npad enforced inside the shared predicate)
+  PASS: B05-f raw isb64() predicate on the 10,924/1-pad vector (exactly 8,192 decoded bytes) => zero
+  PASS: B05-g canonical 10,928-char token (8,196 decoded bytes) => REJECTED (both bounds exceeded)
+  PASS: B05-h decode(T_10924_1PAD) is exactly 8,192 bytes (wc -c, byte count)
+  PASS: B05-h2 decode(T_10924_2PAD) is exactly 8,191 bytes
+  PASS: B05-h3 decode(T_10920) is exactly 8,190 bytes
+  PASS: B05-i collector accepts a raw cursor of exactly 8,192 bytes
+  PASS: B05-j collector rejects a raw cursor of 8,193 bytes (byte limit, not char limit)
+  PASS: B05-k collector measures the raw cursor in BYTES (5,000 chars = 10,000 bytes => rejected)
+  PASS: B05-l LC_ALL=C.utf8: 10,924/1-pad canonical token still accepted (ASCII membership, locale-independent)
+  PASS: B05-l2 LC_ALL=C.utf8: 10,924/0-pad 8,193-byte token still rejected (locale-independent bound)
+  PASS: B05-m canonical 'eHk=' accepted (double-check: padding rules intact)
+  PASS: B05-n non-canonical 'eHl=' (unused low bits set) still REJECTED (regression preserved)
+================================================================
+Part N34 — Group A hardening: F-1 byte-counted cursor limit (dash + Bash C.utf8, actual committed collect_ledger), F-2 duplicate-member-pr at both boundaries, F-3 empty-member-list (validate-before-output)
+================================================================
+  PASS: N34-a dash: 5,000 x U+00E9 raw cursor (10,000 bytes) => ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1 (byte limit, not chars)
+  PASS: N34-a2 dash: oversize cursor rejected BEFORE any evidence/ledger emit (no files created)
+  PASS: N34-b Bash (LC_ALL=C.utf8): 5,000 x U+00E9 raw cursor (10,000 bytes) => ERROR_INVALID_INPUT:mock-manifest-cursor-length:page-1 (locale cannot shrink the byte count)
+  PASS: N34-b2 Bash (LC_ALL=C.utf8): rejection BEFORE any evidence/ledger emit (no files created)
+  PASS: N34-c dash: exactly 8,192 ASCII bytes raw cursor => accepted
+  PASS: N34-c2 Bash (LC_ALL=C.utf8): exactly 8,192 ASCII bytes raw cursor => accepted
+  PASS: N34-e dash: 4,096 x U+00E9 = exactly 8,192 bytes => accepted (boundary is bytes, not characters)
+  PASS: N34-d dash: CR byte inside the opaque cursor => mock-manifest-cursor-whitespace:page-1 (ASCII whitespace classification, locale-independent)
+  PASS: N34-d2 dash: 7-field page row => mock-manifest-page-fields (invalid-input classification unchanged)
+  PASS: N34-g member_tuples_validate: empty string => ERROR_INVALID_INPUT:empty-member-list
+  PASS: N34-h1 member_tuples_validate: ASCII spaces only => ERROR_INVALID_INPUT:empty-member-list
+  PASS: N34-h2 member_tuples_validate: TAB/LF/CR-only => ERROR_INVALID_INPUT:empty-member-list (tr-based, LC_ALL=C)
+  PASS: N34-i base_map_validate MERGE, absent bases file, empty members => empty-member-list; pairs output NOT created
+  PASS: N34-j base_map_validate MERGE, supplied bases file, empty members => empty-member-list; pairs output NOT created (bases never read)
+  PASS: N34-k base_map_validate SQUASH, no bases file, empty members => empty-member-list (NOT missing-bases-file; membership validated first)
+  PASS: N34-k2 base_map_validate: unknown method classification preserved and evaluated before membership
+  PASS: N34-l member_tuples_validate: same PR, different SHA => ERROR_INVALID_INPUT:duplicate-member-pr:15
+  PASS: N34-m member_tuples_validate: identical tuple keeps ERROR_INVALID_INPUT:duplicate-member-tuple:<tuple>
+  PASS: N34-v member_tuples_validate: ten-digit PR at the maximum width, different SHA => duplicate-member-pr:1234567890
+  PASS: N34-o base_map_validate MERGE, absent bases, same PR different SHA => duplicate-member-pr:15; pairs output NOT created
+  PASS: N34-p base_map_validate MERGE, supplied bases, same PR different SHA => duplicate-member-pr:15; pairs output NOT created (rejected at the boundary, before bases processing)
+  PASS: N34-q base_map_validate SQUASH, supplied bases, same PR different SHA => duplicate-member-pr:16; pairs output NOT created
+  PASS: N34-r1 member_tuples_validate: uppercase SHA still => malformed-member-tuple (class unchanged)
+  PASS: N34-r2 member_tuples_validate: leading-zero PR still => malformed-member-tuple (class unchanged)
+  PASS: N34-r3 member_tuples_validate: 11-digit PR still => malformed-member-tuple (class unchanged, checked before any duplicate verdict)
+  PASS: N34-s member_tuples_validate: distinct PRs (15,16) with 40-hex heads => OK (no false positive from the per-PR tracker)
+  PASS: N34-t base_map_validate MERGE missing-bases: single accepted pair emitted verbatim with the '-' sentinel (AUD-04 ordering preserved)
+================================================================
+Part N35 — AUD-06 Base64 probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed, AUD-08 canon3.awk NUL/dynamic-RS preflight + BusyBox awk applet-availability gate
+================================================================
+  PASS: A06-a BB64_TOOL=base64-gnu encode/decode round-trip (73-byte padding vector, unwrapped)
+  PASS: A06-b faithful BSD wrapper (-w0/-d rejected, -D decode, trailing-NL encode): explicit + auto round-trip (NOT native BSD)
+  PASS: A06-b1 BSD wrapper preserves '+/=' opaque token round-trip (NOT native BSD)
+  PASS: A06-b2 faithful BSD wrapper requiring '-b 0' (wraps by default, rejects -w0, -d decode) auto-selected and round-tripped (NOT native BSD)
+  PASS: A06-b3 BB64_TOOL=base64-bsd rejects GNU-wrapping base64 (fail-closed: base64-tool-unavailable)
+  PASS: A06-c OpenSSL fallback with NO base64 executable on PATH: encode/decode round-trip succeeded
+  PASS: A06-d explicit BB64_TOOL=openssl encode/decode round-trip succeeded
+  PASS: A06-e1 inherited unsupported BB64_TOOL=bogus-tool fails closed in both b64enc and b64dec
+  PASS: A06-e2 inherited empty BB64_TOOL="" fails closed in both b64enc and b64dec
+  PASS: A06-e3 malformed shell-metacharacter BB64_TOOL fails closed without execution
+  PASS: A06-e4 allowlisted BB64_TOOL=base64-gnu fails closed when base64 is absent
+  PASS: A06-e5 allowlisted BB64_TOOL=base64-gnu fails closed against BSD-style wrapper (rejects -w0)
+  PASS: A06-f1 encode-only base64 rejected under BB64_TOOL=base64-gnu (decode probe enforced)
+  PASS: A06-f2 encode-only base64 with no OpenSSL fails closed (base64-unavailable)
+  PASS: A06-f3 encode-only base64 skipped automatically in favor of verified OpenSSL fallback
+  PASS: A06-g no base64/openssl available fails closed (base64-unavailable)
+  PASS: A06-h inherited _B64_IMPL cannot bypass BB64_TOOL validation
+  PASS: A06-i1 wrapping-only base64 (73-byte vector wraps at 64 cols) rejected fail-closed without OpenSSL
+  PASS: A06-i2 wrapping-only base64 skipped automatically in favor of verified OpenSSL fallback
+  PASS: A06-l at-least-one-backend acceptance: ambient PATH (BB64_TOOL unset) auto-selects a verified backend and round-trips (73-byte padding vector)
+  PASS: A06-m1 PATH matrix GNU-only (GNU base64 wrapper, no openssl on PATH): auto-selection round-trips
+  PASS: A06-m2 PATH matrix BSD-only (BSD -D wrapper, no openssl on PATH): auto-selection round-trips
+  PASS: A06-m3 PATH matrix OpenSSL-only (openssl wrapper, no base64 on PATH): auto-selection round-trips
+  PASS: A06-m4 PATH matrix mixed (GNU base64 wrapper + openssl wrapper on PATH): auto-selection round-trips
+  PASS: A06-m5 PATH matrix none (empty PATH dir): fails closed with base64-unavailable (no silent fallback)
+  PASS: A07-a collect_ledger under strict POSIX sed wrapper (rejects GNU backslash-t) emits byte-exact literal-TAB TSV preserving empty fields and non-matching rows (NOT native BSD sed)
+  PASS: A07-b emitted evidence preserves exact non-matching 'checkt' row into ledger_verify (field integrity intact)
+  PASS: A07-b2 valid 2-kind collection under strict POSIX sed wrapper passes ledger_verify=OK
+  PASS: A07-c static guard: extracted collect_ledger contains sed call with no backslash-t escape
+  PASS: A07-d failing sed fails closed with ERROR_INFRASTRUCTURE:emit-failed:page-1
+  PASS: A08-a active awk (/usr/bin/awk) passes canon3_awk_preflight under LC_ALL=C
+  PASS: A08-b native unsupported awk: busybox awk applet (wrapper -> /usr/bin/busybox awk) rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left); REAL_AWK-first discovery regression resolved the fixture awk through command -v inside the controlled fixture PATH (resolved to the fixture awk), confirmed the named candidates and busybox are absent there, and the actual discovery function selected the resolved awk as native (not simulated)
+  PASS: A08-c simulated legacy awk splitting on literal '0' (probe-intercepted compatibility shim; ordinary awk invocation intact) rejected with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported
+  PASS: A08-d missing awk executable rejected with ERROR_INFRASTRUCTURE:awk-unavailable
+  PASS: A08-e canon_fp fails closed at the capability preflight BEFORE creating serializer temp/manifest/evidence files (preflight scratch cleaned; 0 leftovers)
+  PASS: A08-f canonical fingerprint is repeatable for the same fixture on a valid supported awk (same-run repeatability, not a pre-remediation baseline; FP:d0905a133c62d6741cbc78d8e138150acb9316cbc74d40ef87c6e35d890e3f29)
+  SKIPPED: A08-g-gawk (gawk not installed in this environment)
+  PASS: A08-g-mawk installed mawk (/usr/bin/mawk) passes canon3_awk_preflight under LC_ALL=C
+  PASS: A08-h compatibility shim rewriting RS=NUL to RS=LF fails preflight (embedded-newline boundary check caught it)
+  PASS: A08-i fake BusyBox without its awk applet (deterministic fixture; host BusyBox not used): discoverable via command -v (exactly the fixture path); applet invocation fails with the exact documented diagnostic on stderr, empty stdout; busybox_awk_applet_available rejects it byte-exactly (ambient and controlled-PATH invocations, helper stderr empty - no missing-utility error); a08b_consider_busybox rejects it (rc != 0), never classifies it as native unsupported AWK; the PRODUCTION wrapper-construction function a08b_build_selected_wrapper executed the documented compatibility-shim branch (simulated classification, A08B_NATIVE empty), generated /tmp/re01-h.f9UPZT/n35/a08i-busybox-no-applet/generated/awk (executable, NOT bin-bad-awk-nl), the ACTUAL canon3_awk_preflight rejected THAT generated wrapper (nonzero exit, stderr byte-identical via cmp -s to ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported plus exactly one terminating newline, stdout empty, preflight scratch cleaned), ordinary awk invocation through THAT SAME wrapper succeeded byte-exactly (stdout cmp-identical to 'b' plus one terminating newline, empty stderr, exit 0), preflight/fixture scratch cleaned (0 leftovers)
+  PASS: A08-i2 applet running but emitting incorrect stdout (rc 0, empty stderr) rejected by the byte-exact stdout comparison; helper stderr empty; scratch cleaned
+  PASS: A08-i3 applet emitting correct stdout with an EXTRA trailing newline rejected (byte-for-byte cmp, exactly one terminating newline required); helper stderr empty; scratch cleaned
+  PASS: A08-i4 applet emitting correct stdout with non-empty stderr (rc 0) rejected by the empty-stderr file-size test; helper stderr empty; scratch cleaned
+  PASS: A08-i5 applet emitting exact stdout but NONZERO exit (rc 1, empty stderr) rejected on exit status before output comparison; helper stderr empty; scratch cleaned
+  PASS: A08-i6 applet emitting exactly the smoke contract bytes (stdout byte-identical, rc 0, empty stderr) accepted by the byte-exact availability check; helper stderr empty; scratch cleaned
+================================================================
+Part N36 — CodeRabbit remediation: F6 omitted-initial-page admission, F9 exact decimal-string timestamp comparison (F7 constant reference is E17 in Part E; F10 Base64 PATH matrices are A06-l/A06-m1..m5 in Part N35)
+================================================================
+  PASS: CR-F6a omitted initial evidence page admitted because the ledger explicitly lists page 1 with count 0 (evidence begins at page 2; ledger_verify OK, checks_eval PASS)
+  PASS: CR-F6b omitted initial page with ledger count 1 => BLOCKED_PAGINATION:evidence-first-page-not-1 (nonzero initial page must BLOCK)
+  PASS: CR-F6c absent page-1 ledger entry => BLOCKED_PAGINATION page-order (an unlisted initial page is never admitted)
+  PASS: CR-F6d omitted middle page (page 2, ledger count 0) admitted; evidence pages 1 and 3 verify OK
+  PASS: CR-F9a oversized 30-digit timestamp on the latest (FAILING) record => ERROR_INVALID_INPUT:bad-evidence-ts (BLOCK; the suppressed-overflow PASS defect is closed)
+  PASS: CR-F9b signed timestamp (-5) => ERROR_INVALID_INPUT:bad-evidence-ts:-5 (BLOCK)
+  PASS: CR-F9c malformed timestamp (12x) => ERROR_INVALID_INPUT:bad-evidence-ts:12x (BLOCK)
+  PASS: CR-F9d oversized 19-digit COMMIT STATUS timestamp => ERROR_INVALID_INPUT:bad-evidence-ts (both record kinds bounded)
+  PASS: CR-F9e 18-digit ordering: failure ts=100000000000000000 is GREATER than success ts=099999999999999999 (leading zero stripped) => BLOCKED_FAILURE (latest record governs, exactly)
+  PASS: CR-F9f 18-digit ordering reversed: success ts=100000000000000000 is latest => PASS (file order irrelevant, numeric order exact)
+  PASS: CR-F9g equal 18-digit timestamps with differing outcomes => BLOCKED_AMBIGUOUS equal-max-ts-conflict
+  PASS: CR-F9h leading-zero equality (00010 == 10) with differing outcomes => BLOCKED_AMBIGUOUS (comparator strips leading zeros before comparing)
+================================================================
+RESULT: 568 passed, 0 failed
+ALL PHASE 1.3.9 HARNESS ASSERTIONS PRODUCED THE REQUIRED RESULTS (re01-harness v1.3.9 — FIXTURE_ONLY; live GitHub configuration UNVERIFIED)
+```
+
+Raw output — `git version 2.39.5` (exit code **0**; Phase 1.3.8 historical):
 
 ```text
 harness=re01-harness v1.3.8 invocation=re01-harness-v1.3.8.sh git=git version 2.39.5 shell=posix-sh utc=2026-12-27T20:29:36Z
@@ -10060,6 +11258,118 @@ AUD-12–AUD-15 remain outside this remediation.
   GitHub configuration remains unverified.
 
 
+### 4.9 Phase 1.3.9 CodeRabbit remediation (F1–F10 — 2026-12-29)
+
+CodeRabbit review of 2026-12-29 (on the Phase 1.3.8 portability commit)
+reported ten findings, F1–F10. Each finding was independently reproduced
+against the pre-remediation artifacts before any fix was written; every
+fix below is the smallest change that closes its finding, and the frozen
+artifacts are unchanged: RE-02 v1
+(`pr17-phase1-re02-tests.sh`, SHA-256
+`f3e84fcee99c32273c4f482afbbd07d99438e4b45064ae66b6d76ad04d63bba3`) and
+the Section 10.6 POSIX procedure (SHA-256
+`eb2bf3ac…` byte-identical; verified by extraction hash). Corrections
+live in harness `re01-harness v1.3.9` (Section 4.6.7 fenced source,
+6,061 lines, SHA-256
+`dc69f4ad5bd08b5353f883d0f4b556c5412817acb8aeb1ee71c2c7662030d820`),
+RE-02 v2 (`pr17-phase1-re02-tests-v2.sh`), and the Section 5.1/8.3/8.4
+text corrected below.
+
+- **F1 (RE-02 environment isolation).** v1 inherited `GIT_DIR` and
+  friends from its caller, so fixture Git commands could be redirected
+  into an unrelated repository. v2 unsets every repository-directing and
+  identity Git variable immediately after `set -u`, before the first
+  fixture Git command, and proves it with a sentinel-repository
+  self-test: a child run launched with all of
+  `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_OBJECT_DIRECTORY`/
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`/`GIT_COMMON_DIR`/`GIT_PREFIX`/
+  `GIT_NAMESPACE` pointing at a sentinel repository must execute its
+  full matrix and leave every sentinel ref byte-identical.
+- **F2 (RE-02 Case 4 stale-ref premise).** Case 4 now plants the cached
+  tracking ref explicitly (`refs/remotes/origin/staging` := A via
+  `update-ref`, then verifies it by `rev-parse`) before making the
+  remote unreachable, and asserts zero pushes were attempted — the
+  fresh-query failure is fatal and the cached value is never a fallback.
+- **F3 (RE-02 read-back proof strength).** Case 8 now proves from the
+  wrapper log that the procedure itself ran a second `ls-remote` after
+  the push (push precedes the final query) and printed PASS only with
+  the validated 40-hex result, retaining the independent bare-repository
+  read-back oracle. New Cases 10–11 forge the post-push read-back
+  (stale A, then a non-SHA token) while the real push lands R; the
+  procedure must BLOCK with no PASS in both. A procedure mutated to
+  print PASS without its own read-back fails this suite. (Section 10.6
+  itself was already read-back-correct; the defect was that Case 8's
+  oracle-only PASS could not distinguish that from a bypass.)
+- **F4/F5 (rebase correspondence conflated approved base with fork
+  point; whole-tree fingerprints rejected same-file upstream edits).**
+  `rebase_correspond()` is rebuilt: the fork point is the unique
+  `git merge-base --all` result (zero or several fork points BLOCK);
+  correspondence is decided by per-commit **change fingerprints**
+  (`ccf_fp`, form `sentinel-change-fp-v1`: ordered `(status, old-path,
+  new-path, mode-pair, blob-pair)` tuples from the raw diff against each
+  commit's first parent) being pairwise identical in order, plus exact
+  final-tree equality. The approved base B is now only an ancestry/
+  binding check, never the replay base. Whole-tree canonical
+  fingerprints remain as inventory evidence (they legitimately differ
+  when upstream edits the same file) but no longer decide correspondence.
+  Binary patches, renames/copies, symlinks, and gitlinks BLOCK
+  closed. Tests: E20–E22 (Part E) plus the E17/E18d rework.
+- **F6 (pagination: omitted initial page).** Normative rule:
+  `ledger_verify()` admits an evidence set whose first present page is
+  not page 1 — and, by the same phase-2 rule, any omitted evidence page —
+  **only** when the ledger explicitly lists that page with count 0.
+  An omitted page the ledger counts as nonempty, or does not list at
+  all, BLOCKS (`evidence-first-page-not-1` / ledger page-order). Tests:
+  Part N36 CR-F6a–d (omitted page 1 count 0 admitted end-to-end; omitted
+  page 1 count 1 BLOCKs; absent page-1 ledger entry BLOCKs; omitted
+  middle page count 0 admitted).
+- **F7 (E17 sentinel depended on `sha256sum`).** The expected digest is
+  now the constant
+  `567dbaa3d6a2854be802043fa166bdbb391951653e11f658c08ed1da9a89551b`
+  (the SHA-256 of the Part E sentinel); the test passes through whichever
+  verified backend the environment provides and false-fails on none.
+- **F8 (Section 5.1/8.3/8.4 prerequisite cycle).** Section 5.1 steps
+  12–13 previously prescribed the staging push and read-back inside
+  Section 5.1 while Section 8.4's stop rule demanded fresh Section 8.3
+  evidence "before continuing (Section 5.1 step 13 rules)" — a cycle:
+  Section 5.1 could not complete before the Section 8.4 push, which
+  itself required the Section 8.3 gate. The graph is now acyclic by
+  construction: **Section 5.1 steps 1–11 (initial identity, M recorded
+  in step 11) → setup entry (Sections 6–8.3) → Section 8.3 freshness
+  gate → Section 8.4 push gate**. Steps 12–13 are pure delegations to
+  the Section 8.4 gate (no push/read-back action in Section 5.1);
+  Section 8.3 consumes only the steps 1–11 identity record; Section 8.4's
+  stop rule is self-contained. RE-02 v2 carries a structure regression
+  asserting exactly this placement.
+- **F9 (timestamp overflow).** Evidence/status timestamps are compared
+  as exact decimal strings (`_ts_cmp`: leading zeros stripped, then
+  length, then lexicographic) under a ≤18-digit bound enforced at parse
+  time in both record branches; oversized, signed, or malformed values
+  BLOCK with `ERROR_INVALID_INPUT:bad-evidence-ts`. The pre-fix
+  AWK-number conversion accepted a 30-digit failing timestamp as
+  "earlier" than a small passing one and returned PASS. Tests: Part N36
+  CR-F9a–h (incl. 18-digit ordering both directions, equal-maximum
+  ambiguity, and leading-zero equality).
+- **F10 (Base64 capability matrices).** Backend-specific tests now SKIP
+  a genuinely absent backend instead of failing it, acceptance of the
+  ambient environment is an explicit at-least-one-backend rule (A06-l:
+  with `BB64_TOOL` unset, some verified backend must round-trip whenever
+  any backend executable is present), and constructed PATH matrices
+  (A06-m1 GNU-only, A06-m2 BSD-only via a faithful `-D` wrapper,
+  A06-m3 OpenSSL-only, A06-m4 mixed, A06-m5 none) prove auto-selection
+  host-independently; the none matrix fails closed with
+  `base64-unavailable`. A BSD-only host and an OpenSSL-less host no
+  longer false-fail when a working backend exists.
+
+**Execution records (2026-12-29, Debian 12, `git` 2.39.5).** Harness
+`re01-harness v1.3.9`: **568 passed, 0 failed**, exit 0, under `dash`
+and `bash` × `LC_ALL=C`/`C.utf8` (four invocations; one recorded run in
+Section 4.6.7). RE-02 v2 (`pr17-phase1-re02-tests-v2.sh`): **20/20**
+(5 path regressions, F1 isolation self-test, F8 structure regression,
+the 11-check 9-case matrix with F2/F3 strengthened, Cases 10–11 forged
+read-backs) under both `sh` implementations exercised. Live GitHub
+configuration remains unverified (fixture-only evidence, as before).
+
 ---
 
 ## 5. Prerequisites and production-resource topology (post-merge)
@@ -10295,22 +11605,32 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
    staging operation (Sections 8.3–8.5) and for provider source-SHA
    verification. Also record the current remote `refs/heads/staging` SHA (or
    its verified absence) as a baseline evidence row — it is **not** expected to
-   equal M until the gated advancement in step 12.
-12. **Bind the staging advancement to M.** The remote `staging` ref may be
-   advanced only through the Section 8.4 gate, using a **non-forced** push of
-   exactly M (`git push origin M:refs/heads/staging` — never force, never push
-   to `main`), followed by an **independent** read-back
-   (`git ls-remote --refs origin refs/heads/staging`, exit status checked)
-   that must return M exactly. This binding replaces any notion of pushing "the
-   reviewed branch"; a branch name is not an identity.
-13. **Stop on any staging-push anomaly.** If that push is rejected, ambiguous,
-   reports "already up-to-date", or the independent read-back resolves to a
-   different SHA, **stop**: record the push output and read-back verbatim, do
-   **not** use a branch-name fallback to deploy an unknown SHA, and require
-   explicit re-authorization by the Merge/release authority (with fresh
-   Section 8.3 evidence) before any continuation. Phase 1 never accepts a
-   mismatched SHA. (A read-back that already equals M may be recorded as
-   resolution evidence, but only after that explicit re-authorization.)
+   equal M until the gated advancement in Section 8.4 (see step 12).
+12. **Bind the staging advancement to M (delegation).** The remote `staging`
+   ref may be advanced **only** inside the Section 8.4 gate, and only after
+   the Section 8.3 freshness gate has passed immediately beforehand. This
+   step performs no push itself: Section 5.1 records the identity (steps
+   1–11 above) and delegates the advancement — a **non-forced** push of
+   exactly M (never to `main`), followed by an **independent** read-back
+   that must return M exactly — to Section 8.4, which owns the commands,
+   their exit-status checks, and the verbatim recording. This binding
+   replaces any notion of pushing "the reviewed branch"; a branch name is
+   not an identity. Prerequisite order is acyclic: steps 1–11 here →
+   setup entry (Sections 6–8.3) → Section 8.3 freshness gate → Section 8.4
+   push gate.
+13. **Stop on any staging-push anomaly (delegation).** Anomaly handling
+   lives in the Section 8.4 gate: if the push there is rejected,
+   ambiguous, reports "already up-to-date", or its independent read-back
+   resolves to a different SHA, the operator **stops**, records the push
+   output and read-back verbatim, does **not** use a branch-name fallback
+   to deploy an unknown SHA, and requires explicit re-authorization by
+   the Merge/release authority (with fresh Section 8.3 evidence) before
+   any continuation. Phase 1 never accepts a mismatched SHA. (A read-back
+   that already equals M may be recorded as resolution evidence, but only
+   after that explicit re-authorization.) This step imposes no separate
+   prerequisite on Section 8.3: fresh Section 8.3 evidence is consumed by
+   Section 8.4, downstream of this section's steps 1–11 identity record —
+   the chain does not loop back into Section 5.1.
 14. **Verify the provider-reported deployment source commit.**
    - For any deployment that fires as an automatic merge consequence (Model A)
      — verify it now; for the first staging Preview — verify it in Section 8.4
@@ -10748,6 +12068,14 @@ runbook may modify. Execute every step in order before creating `staging`:
 **Immediately before** creating or updating `staging` (freshness rule,
 Section 2.3):
 
+This gate consumes exactly two inputs: the Section 5.1 steps 1–11
+identity record (M) and the fresh observations below. Section 5.1 steps
+12–13 are delegations to this gate and to Section 8.4; they impose no
+additional prerequisite here, and nothing in this gate requires
+Section 5.1 to have advanced beyond step 11 — the prerequisite order
+(Section 5.1 initial identity → setup entry → this freshness gate →
+Section 8.4 push gate) is acyclic by construction.
+
 1. Re-run **Sections 4.1.2–4.1.5** and refresh the **single consolidated
    cross-provider push-impact matrix** (Section 4.2) for the exact target
    commit SHA.
@@ -10805,7 +12133,10 @@ unknown, or an unintended deployment/sync, **DO NOT push `staging`**.
      "already up-to-date", or the read-back resolves to a different SHA:
      **STOP** — record everything, do **not** use a branch-name fallback to
      deploy an unknown SHA, and obtain explicit re-authorization with fresh
-     Section 8.3 evidence before continuing (Section 5.1 step 13 rules). A
+     Section 8.3 evidence before continuing (the anomaly-stop rule restated
+     for cross-reference in Section 5.1 step 13; this gate consumes only the
+     Section 5.1 steps 1–11 identity record and the Section 8.3 evidence,
+     so the prerequisite chain remains acyclic). A
      mismatched SHA is never accepted.
    - **Do NOT assume Render or any secondary Vercel project is unaffected** by
      branch name alone — verify every resource predicted by the fresh Stage C
