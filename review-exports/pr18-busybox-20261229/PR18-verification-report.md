@@ -1,11 +1,11 @@
-# PR #18 — BusyBox AWK applet-detection correction, test-fidelity revision: Verification report
+# PR #18 — BusyBox correction, final shim test-fidelity revision: Verification report
 
-**Date:** 2026-12-29 · **Environment:** Debian GNU/Linux 12 (bookworm), kernel `6.1.158+` `x86_64` · **Scope:** local artifacts only — no publication of PR #18, no push to the feature branch, no PR action.
-**This is a rebuild of the review package for the test-fidelity correction** (A08-i production-path proof, byte-exact smoke contract, controlled-PATH dependency wrappers, A08-i2–A08-i6). All hashes are new — earlier values are historical and are not reused.
+**Date:** 2026-12-29 · **Environment:** Debian GNU/Linux 12 (bookworm), kernel `6.1.158+` `x86_64` · **Scope:** review artifacts only on the existing artifact-only branch — no push to `main`, no push to PR #18's feature branch, no PR #18/PR #17 action.
+**This is a rebuild of the review package for the final targeted test-fidelity correction** (P2: A08-i runs the actual production capability preflight against the exact production-generated shim; P3: A08-i2–A08-i6 activated through their controlled `PATH`s; plus the one-line shim escaping restoration that the strengthened P2 test exposed). All hashes are new — earlier values are historical and are not reused.
 
 ## Verdict
 
-**PASS — CORRECTION READY FOR FRESH INDEPENDENT REVIEW**
+**PASS — READY FOR FRESH INDEPENDENT REVIEW**
 
 (The independent reviewer's acceptance verdict is theirs to give; this report claims readiness only.)
 
@@ -13,135 +13,138 @@
 
 ## 1. Preflight (all confirmed before any edit)
 
-- Disposable clone (fresh) `/tmp/pr18-fix-clone`; remote `https://github.com/gm-prog/AI-PHISHING-DETECTOR.git` (verified via `git remote get-url origin`); refs fetched (`--prune`).
-- PR #18: **OPEN, DRAFT, base `main`, head `4c59e0e41ad2d00d83c5a14fa054111b83daa5f9`** (`gh pr view 18`); `origin/main` = `a76a1b5a73b7eb21241e7a5c5df9d71e03003c51`. Unchanged by this work.
-- Artifact-only branch `review/pr18-busybox-artifacts-20261229` verified before work at **`ccff474459a4f7db663dad67671ccf84c7624d65`** (parent `4c59e0e`).
-- The published correction diff was retrieved from that branch; sha256 = `157e3a21e733ad4a8bb07eee0c4852e12968c1df5bda7916b4dd6f08a824bf09` (matches the published artifact). Applied to pristine `4c59e0e` in the clone with `git apply --check` first (OK; the 4 known whitespace warnings are the single-space blank context lines in the patch-file content itself); result reproduces the published baseline exactly: md blob `bf316a78ec15122f941b2f5b027774bdafb3b349`, patch blob `7c3a383bf1a81fa53adae65dca294ea8fb0044ce`, md sha256 `129a90d567bc8d3aa79d178a1ea0b7c8f2be49b0cb546bb683952ff00d5a15de` — the candidate the independent review approved.
-- No change to `/home/user/AI-PHISHING-DETECTOR` tracked files; PR #17 artifacts never applied to; RE-02 script untouched (blob `220ff74d…`).
+- Disposable clones under `/tmp/pr18-final/`; remote verified as `https://github.com/gm-prog/AI-PHISHING-DETECTOR.git`; remote refs fetched.
+- PR #18: **OPEN, DRAFT, base `main`, head `4c59e0e41ad2d00d83c5a14fa054111b83daa5f9`** (`gh pr view 18`); `origin/main` = `a76a1b5a73b7eb21241e7a5c5df9d71e03003c51`; feature-head ref and `refs/pull/18/head` both at the expected SHA. PR #17 also verified OPEN/DRAFT and untouched.
+- Artifact-only branch `review/pr18-busybox-artifacts-20261229` verified before work at **`be30f000045d6179602c760749a88951bc37f3c7`**.
+- The previously published correction diff was retrieved from that branch (sha256 `431781e0aaf2e53b2ce3639849d4a71a5fadc32abfdc4153b7f0be08db79a321`) and applied to a fresh disposable clone at exactly `4c59e0e` with `git apply --check` first (OK; the 4 known single-space whitespace warnings are blank context lines inside the embedded rollback-patch content). The result reproduced the previously published candidate byte-for-byte: runbook blob `dcc2ed498c346389e9fa312f2dee85557a8a516c` (sha256 `b08e6fb29b74b636372ad2717dcf09d86362bd8bdc07c33a6c29f8e3435170e0`), rollback-patch blob `146cbad543721e126436cab19f25143c128a7c5b` (sha256 `c1193c7e6796579c562d0e1839f85db6b308eee13b81d09e5c992359a1fc302c`). All editing below was done only in that disposable clone; the original workspace `/home/user/AI-PHISHING-DETECTOR` was never modified.
 
-## 2. What was wrong (the three findings)
+## 2. The two findings addressed
 
-1. **P2-A (test fidelity).** A08-i called `a08b_select "$REAL_AWK"` and then exercised ordinary AWK via the main harness's *earlier* fixture `$N35/bin-bad-awk-nl/awk`. In the recorded Debian 12 environment, the host's real BusyBox applet was selected as a native unsupported candidate there — so the ordinary-AWK check could exercise the earlier native BusyBox wrapper rather than prove that A08-i's production path builds and selects the compatibility shim. The selection *return code* was proven; the production wrapper-*construction* path was not.
-2. **P2-B (controlled PATH dependencies).** `busybox_awk_applet_available()` executed `cat "$_sr/out"` and `cat "$_sr/err"`, but the A08-i controlled PATH provided only `mktemp`/`cmp`/`rm` — so the helper could die with `cat: not found`, an unrelated execution failure that weakened the diagnostics (rejection occurred, but not provably for the intended reason).
-3. **P3 (byte-exact output contract).** The helper used `_out=$(cat "$_sr/out")`, which strips trailing newlines — `A08B_BUSYBOX_AWK_PRESENT` and `A08B_BUSYBOX_AWK_PRESENT` with extra trailing newlines collapse to the same shell string, not strictly enforcing the documented output contract.
+**P2 — A08-i did not test the generated shim's capability behavior.** The previous A08-i proved that the shared production function `a08b_build_selected_wrapper "$REAL_AWK" "$A08I_OUT"` takes the simulated branch and that ordinary AWK through `$A08I_OUT` works. It never ran `canon3_awk_preflight` against `$A08I_OUT`, so a pass-through wrapper (simulated classification, ordinary output correct) would pass. On this host the previous revision's generated shim was, for the probe, exactly such a pass-through (see §3.3) — P2 was not hypothetical.
 
-## 3. Implementation (smallest correct change)
+**P3 — A08-i2–A08-i6 wrappers created but never activated.** `a08s_wrap_tools()` created `mktemp`/`cmp`/`rm` wrappers, but each smoke invocation ran the helper with only `WORK=...` set, i.e. under the ambient system `PATH`, so the intended controlled utilities were unused.
 
-**`busybox_awk_applet_available()` (helper)** — command substitution removed. Expected bytes are written by the `printf` builtin to `$_sr/exp`; the applet's stdout goes to `$_sr/out` and stderr to `$_sr/err`; rc captured immediately; stdout compared with `cmp -s` (byte-for-byte, exactly one terminating newline required); stderr must be empty (file-size test `[ ! -s "$_sr/err" ]`); scratch removed with `rm -rf` regardless of outcome and **cleanup failure rejects the applet** (`return 1`). External deps: `mktemp`, `cmp`, `rm` (+builtins).
+## 3. Implementation (smallest correct changes)
 
-**`a08b_build_selected_wrapper()` (new shared production function)** — the ONLY implementation of the selection-then-wrapper sequence, used unchanged by the normal harness flow and by the A08-i regression (no duplicated test-only construction):
-1. runs the real `a08b_select()` candidate selection;
-2. native unsupported candidate selected ⇒ pass-through wrapper built around it; `A08B_KIND` = `native unsupported awk: …`;
-3. otherwise ⇒ the documented deterministic compatibility shim is built (intercepts only the canon3 preflight probe, disables only the dynamic-RS switch, forwards ordinary AWK unchanged to the real awk); `A08B_KIND` = `simulated unsupported awk: …` (never labeled native);
-4. `mkdir -p "${out%/*}"`, wrapper written by `cat` heredoc, `chmod +x` enforced — **creation/executable-bit failure returns 1**;
-5. on success `A08B_WRAPPER` = wrapper path (callers use it directly).
+### 3.1 P2 — actual preflight through the exact generated wrapper
 
-The main harness flow now calls this function (`A08B_BUILD_OK=1|0`, folded into the A08-b pass condition). The A08-i regression calls the same function with `REAL_AWK`, the fake-BusyBox-only controlled PATH, and a dedicated output path (`$N35/a08i-busybox-no-applet/generated/awk`).
+Inspected `canon3_awk_preflight` first: on unsupported capability it executes `echo "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" >&2` and returns 1. The diagnostic is therefore on **stderr**, with exactly one terminating newline (from `echo`), and stdout is empty. A08-i now, after `a08b_build_selected_wrapper` generates `$A08I_OUT` and the simulated classification/`A08B_NATIVE`-empty checks, executes:
 
-**A08-i regression (rewritten; missing-applet coverage preserved and strengthened)** proves, all inside the controlled PATH:
-- fake resolved via `command -v busybox` ⇒ exactly the fixture path;
-- applet invocation fails (rc 127, stdout empty, stderr byte-identical to `fakesys/busybox: applet not found\n` — compared with `cmp -s`);
-- `busybox_awk_applet_available()` rejects it — ambient **and** inside the controlled PATH, **helper stderr verified empty** (no missing-utility error);
-- `a08b_build_selected_wrapper()` returns 0 taking the **simulated** branch: `A08B_NATIVE` empty, no other candidate named (`awk`/`original-awk`/`goawk`/`nawk`/`mawk`/`gawk` confirmed absent), classification says simulated, `A08B_WRAPPER` = the dedicated path (NOT `bin-bad-awk-nl`), wrapper exists and is executable;
-- ordinary AWK `printf 'a,b\n' | "$A08I_OUT" -F, '{print $2}'` ⇒ exactly `b`;
-- preflight/fixture scratch cleaned (0 leftovers in the controlled tmp dir).
+```sh
+printf 'ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported\n' > "$A08I_DIR/preflight.exp"
+PATH="$A08I_BIN" WORK="$A08I_TMP" canon3_awk_preflight "$A08I_OUT" C >"$A08I_DIR/preflight.out" 2>"$A08I_DIR/preflight.err"; A08I_PRE_RC=$?
+```
 
-**Mutation verification (scratch copies, not committed):** disabling the shim branch ⇒ A08-i **FAIL**; replacing the shim body with a fake-BusyBox `awk` exec plus a native mislabel ⇒ A08-i **FAIL**. The regression fails if the production caller's compatibility-shim construction is disabled or replaced.
+(`WORK` is the A08-i scratch directory, as required; the controlled fixture `PATH` is additionally kept active so the preflight's `mktemp`/`cmp`/`rm` resolve through the fixture wrappers.) A08-i then requires, all folded into its single pass/fail condition: `A08I_PRE_RC != 0`; `cmp -s preflight.err preflight.exp` (byte-exact diagnostic including the terminating newline — never command substitution, which would strip it); `[ ! -s preflight.out ]` (empty stdout); zero `WORK` leftovers after the preflight (`A08I_PRE_LEFT` and the final `A08I_LEFT_AFTER`). `canon3_awk_preflight` was not modified in any way.
 
-**Controlled PATH dependency inventory** (every external utility the production path requires, each resolved before PATH restriction, each wrapper exec'ing the absolute host path):
+### 3.2 Byte-exact ordinary verification through the same wrapper
 
-| Utility | Used by |
-|---|---|
-| `mktemp`, `cmp`, `rm` | `busybox_awk_applet_available()`, `canon3_awk_preflight()` |
-| `command -v` (builtin) | selection, `a08b_select()`, fixture scans |
-| `mkdir` | `a08b_build_selected_wrapper()` (wrapper dir) |
-| `cat` | wrapper creation (heredoc) |
-| `chmod` | wrapper executable bit |
-| `printf` (builtin) | all of the above |
+The former `A08I_ORD=$(printf 'a,b\n' | "$A08I_OUT" -F, '{print $2}' 2>/dev/null)` command-substitution check is replaced by file-based verification:
 
-The fixtures expose only the fake `busybox` + those wrappers — never an AWK (`awk`, `original-awk`, `goawk`, `nawk`, `mawk`, `gawk` verified absent; busybox present by construction). Canon3 preflight and serializer semantics unchanged (never weakened).
+```sh
+printf 'a,b\n' | "$A08I_OUT" -F, '{print $2}' >"$A08I_DIR/ord.out" 2>"$A08I_DIR/ord.err"; A08I_ORD_RC=$?
+printf 'b\n' > "$A08I_DIR/ord.exp"
+cmp -s "$A08I_DIR/ord.out" "$A08I_DIR/ord.exp"   # stdout is exactly: b + one newline
+[ ! -s "$A08I_DIR/ord.err" ]                    # stderr empty; exit status must be 0
+```
 
-**New smoke-suite assertions** (deterministic fake fixtures; one failure reason per case; acceptance control included):
-- **A08-i2** applet runs, emits *incorrect* stdout (rc 0, empty stderr) → rejected by byte-exact stdout comparison;
-- **A08-i3** exact stdout **plus an extra trailing newline** → rejected (exactly one terminating newline required);
-- **A08-i4** exact stdout with non-empty stderr (rc 0) → rejected by empty-stderr size test;
-- **A08-i5** exact stdout with rc 1 → rejected on exit status;
-- **A08-i6** acceptance control: exact contract bytes, rc 0, empty stderr → **accepted** (checker is not vacuously rejecting);
-- A08-i covers byte-exact missing-applet rejection (rc != 0, exact diagnostic) and the full production path.
+Capability and ordinary behavior are thus both proven through the **same** generated `$A08I_OUT`.
 
-A08-a…A08-h and the REAL_AWK-only discovery regression are **unchanged**; candidate order unchanged (REAL_AWK → named candidates → BusyBox (applet-gated) → deterministic shim); native unsupported classification still requires nonzero + exactly `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported`; TOCTOU limitation remains documented.
+### 3.3 Defect the new test exposed — one-line shim escaping restoration
 
-## 4. Test matrix — results (ACTUAL, not predetermined)
+The first run of the strengthened harness **failed A08-i** (`pre_rc=0 pre_err_ok=0`, ordinary output correct): the production-generated shim passed the preflight instead of failing it. Root cause, verified by direct experiment: when the previous revision extracted shim generation into `a08b_build_selected_wrapper()`, the probe-rewrite `sed` pattern lost one heredoc escaping level. The feature-head original and the (working) GAP fixture both carry four backslashes before the `n` in the harness source (`RS="\\\\n"` in source text → `RS="\\n"` in the generated wrapper → `sed` matches the literal backslash-`n` and deletes the dynamic-`RS` line). The previous revision's production-function copy carried only two (`RS="\\n"` → `RS="\n"` in the generated wrapper → GNU `sed` reads `\n` as a newline pattern, never matches, probe forwarded unchanged to the real awk). A manual probe experiment confirmed the two behaviors: with the two-backslash generated pattern the probe script prints `OK:canon3-awk-nul-rs` (rc 0, i.e. pass-through); with the four-backslash pattern it exits 7 (dynamic-`RS` line deleted, correct simulated-unsupported behavior).
 
-Fenced harness extracted verbatim from the final runbook; **embedded source byte-identical (`cmp`) to the executed file** (sha256 `b7adc9438ebe8338a3bf342502b2fb5d1b22f0fc22122eabbe35d95f57f48236`, 5,513 lines, 401,047 B).
+Correction: restore the four-backslash source pattern in that single line inside `a08b_build_selected_wrapper()` — the same bytes as the feature-head original and the GAP fixture. Nothing else in production code changed: candidate-selection order (harness-resolved `$REAL_AWK` → `original-awk`, `goawk`, `nawk`, `mawk`, `gawk` skipping checked paths → BusyBox only if no native unsupported candidate and applet-gated → deterministic shim), the native-unsupported rule (nonzero preflight + exact diagnostic), the documented TOCTOU limitation, serializer/preflight semantics, `busybox_awk_applet_available()`'s byte-exact contract, and A08-a–A08-h plus the REAL_AWK-only discovery regression are all unchanged. The function architecture is unchanged; the generated shim now does what its own comments and classification label always claimed.
 
-| Invocation (command) | Shell | LC_ALL | RESULT | exit |
-|---|---|---|---|---|
-| `dash re01-harness-v1.3.8.sh` (utc=2026-12-29T16:07:15Z) | dash 0.5.12-2 | C | **541 passed, 0 failed** | 0 |
-| `bash re01-harness-v1.3.8.sh` (utc=2026-12-29T16:07:39Z) | bash 5.2.15-2+b13 | C | **541 passed, 0 failed** | 0 |
-| `LC_ALL=C.utf8 dash re01-harness-v1.3.8.sh` (utc=2026-12-29T16:08:12Z) | dash 0.5.12-2 | C.utf8 | **541 passed, 0 failed** | 0 |
-| `LC_ALL=C.utf8 bash re01-harness-v1.3.8.sh` (utc=2026-12-29T16:08:38Z) | bash 5.2.15-2+b13 | C.utf8 | **541 passed, 0 failed** | 0 |
+### 3.4 P3 — controlled PATH activated for A08-i2–A08-i6
 
-Accounting reconciliation (literal counting; guidance is not gospel):
-- **38 distinct static N35 assertion sites** — counted in the Part N35 region: 19 AUD-06 + 5 AUD-07 + 14 AUD-08 (`A08-a`…`A08-h`, strengthened `A08-i`, `A08-i2`…`A08-i6`; tallied occurrence-by-occurrence).
-- A08-g executed for **mawk only** (gawk absent; `SKIPPED: A08-g-gawk` in every run) ⇒ Part N35 executions = **38** ⇒ 503 + 38 = **541** ✔ matches actual output.
-- With both gawk+mawk: A08-g twice ⇒ 39 executions ⇒ **542 total** — *expected accounting, NOT executed here, not claimed.*
+Each smoke invocation is now structurally:
 
-**RE-02** (corrected script, §10.6 block unchanged, blob `220ff74d22dacf057889d4dc3f3c3995369d0243` untouched): **16 passed, 0 failed, exit 0** under both `dash 0.5.12-2` and `bash 5.2.15-2+b13`.
+```sh
+PATH="$A08S2/bin" WORK="$A08S2/tmp" busybox_awk_applet_available "$A08S2/bin/busybox" 2>"$A08S2/err"; A08I2_RC=$?
+```
 
-**Mutation checks (scratch, not committed):** shim branch disabled ⇒ A08-i FAIL (540/1); shim replaced by fake-BusyBox exec + native mislabel ⇒ A08-i FAIL (540/1).
+(analogously `A08S3`–`A08S6`). The fake BusyBox is still addressed by its explicit fixture path; the helper's `mktemp`/`cmp`/`rm` now resolve through the `a08s_wrap_tools` wrappers, each exec'ing the absolute host executable resolved before the `PATH` restriction; no AWK candidate is exposed by these fixture `PATH`s (busybox + the three wrappers only). Assignment-before-function `PATH`/`WORK` scoping was verified temporary in both dash and bash (restored after the call), so subsequent harness commands (`find`, `cat`, fixture creation) are unaffected. Per-case contracts retained: A08-i2 incorrect stdout rejected; A08-i3 correct stdout + extra newline rejected; A08-i4 correct stdout + stderr with rc 0 rejected; A08-i5 exact stdout + nonzero exit rejected; A08-i6 exact contract accepted; each with expected helper status, empty helper stderr, and zero scratch leftovers.
 
-## 5. Rollback patch — regeneration & verification
+### 3.5 Pass-through mutation (scratch only — never committed)
 
-- Preimage blob `06fac1144eaf587a6ad2487e9742514e3f513a22` (`docs/preview-deployment.md`, 67,567 B) — re-fetched from the GitHub blob API; `git hash-object` matches.
-- Postimage = this revision's runbook; git blob **`dcc2ed498c346389e9fa312f2dee85557a8a516c`** (`index 06fac11..dcc2ed4 100644`).
-- **Two independent mechanical generations byte-identical**: sha256 **`c1193c7e6796579c562d0e1839f85db6b308eee13b81d09e5c992359a1fc302c`**, 955,465 B, 12,290 lines, exactly **1** `@@` hunk (`@@ -1,1017 +1,11282 @@`).
-- Disposable verification: `git apply --check` OK → `git apply` → byte-identical reconstruction (sha256 == final runbook) → `git apply -R` → preimage restored exactly (blob `06fac114…`). A second independent working-copy application also reconstructs byte-identically.
-- Patch copied into the repo only after all of the above passed. The actual PR #17 runbook (`06fac11…`) was never applied to.
-- Patch whitespace note: `git diff --check` (whole diff) exits 2 — four warnings, `pr17-phase1-release-identity-rollback.patch:<7|757|766|948>: trailing whitespace`, all single-space blank context lines in the patch file (the patch embeds the runbook's diff); the runbook itself is clean (exit 0). Deliberately unfixed (read-only packaging; byte-exact patch required).
+Mutation command (run in a disposable scratch copy of the extracted harness): a small Python script (`mutate.py`, scratch only) located the simulated-shim heredoc body inside `a08b_build_selected_wrapper()` (the `# Deterministic compatibility shim (NOT a native unsupported awk binary):` block) and replaced those body lines with a plain pass-through:
+
+```sh
+# MUTATION (scratch only, never committed): plain pass-through wrapper;
+# simulated classification below deliberately left unchanged.
+exec "$_bsw_real" "\$@"
+```
+
+leaving the `A08B_KIND="simulated unsupported awk: ..."` classification line untouched. Result of `LC_ALL=C dash re01-harness-v1.3.8.sh` on the mutated copy (`utc=2026-12-29T17:42:50Z`): **exit 1, `RESULT: 540 passed, 1 failed`** — A08-i FAIL with `pre_rc=0 pre_err_ok=0 pre_out_empty=1 ord_ok=1 ord_err_empty=1` (the pass-through wrapper forwards the probe to the real `mawk`, which passes the preflight, so no diagnostic is emitted; ordinary output through it is still exactly `b`). This is precisely the distinguishability P2 required: ordinary invocation alone accepts the mutant; the new preflight assertion rejects it. The mutant copy was not published or committed anywhere.
+
+## 4. Test matrix — actual results
+
+Fenced harness extracted verbatim from the final runbook; the embedded source was verified byte-identical (`cmp`) to the executed file (see §7).
+
+| Invocation (command) | Shell | LC_ALL | RESULT | exit | harness utc |
+|---|---|---|---|---|---|
+| `dash re01-harness-v1.3.8.sh` | dash 0.5.12-2 | C | **541 passed, 0 failed** | 0 | 2026-12-29T17:43:21Z |
+| `bash re01-harness-v1.3.8.sh` | bash 5.2.15-2+b13 | C | **541 passed, 0 failed** | 0 | 2026-12-29T17:43:44Z |
+| `LC_ALL=C.utf8 dash re01-harness-v1.3.8.sh` | dash 0.5.12-2 | C.utf8 | **541 passed, 0 failed** | 0 | 2026-12-29T17:44:16Z |
+| `LC_ALL=C.utf8 bash re01-harness-v1.3.8.sh` | bash 5.2.15-2+b13 | C.utf8 | **541 passed, 0 failed** | 0 | 2026-12-29T17:44:41Z |
+
+Environment: Debian GNU/Linux 12 (bookworm), kernel `6.1.158+ #1 SMP PREEMPT_DYNAMIC x86_64`; awk = `mawk 1.3.4 20200120` (`/usr/bin/awk` → mawk; **gawk not installed** — `SKIPPED: A08-g-gawk` in every run); `git 2.39.5`; GNU `sed 4.9`; GNU coreutils 9.1; `openssl 3.0.20`; host `BusyBox v1.36.1` with the awk applet compiled in (exercised only as the A08-b native-rejection example; A08-i/i2–i6 use deterministic fakes).
+
+Accounting reconciliation (measured, not hardcoded): **38 distinct static Part N35 assertion sites** (19 AUD-06 + 5 AUD-07 + 14 AUD-08 — counted by `ok "A0x-...` sites in the Part N35 region of the executed harness: 19/5/14). No site was added or removed in this correction; A08-i was strengthened in place. With mawk only, A08-g executes once ⇒ **38 Part N35 executions** ⇒ 503 preserved + 38 = **541 total**, matching every run's `RESULT:` line. The pass-through mutation run (§3.5) reported 540/1 with A08-i the sole failure. In an environment with both gawk and mawk installed the accounting expectation would be 39 executions ⇒ 542 total — **NOT executed here, not claimed**.
+
+**RE-02** (corrected script; runbook §10.6 block unchanged, see §6): **16 passed, 0 failed, exit 0** under both `dash 0.5.12-2` (`utc=2026-12-29T17:45:17Z`) and `bash 5.2.15-2+b13` (`utc=2026-12-29T17:45:18Z`) against the final runbook.
+
+**A08-b on this host (unchanged):** `$REAL_AWK` (mawk) passes the gate; named candidates absent/already-checked; the host BusyBox awk applet exists but fails the actual preflight, so A08-b selects the native BusyBox candidate. A08-i complements this on the simulated branch: the production function builds the shim and the actual preflight rejects that exact generated shim (§3.1) while ordinary AWK through it still works byte-exactly (§3.2).
+
+## 5. Rollback patch — mechanical regeneration & verification
+
+- Preimage: blob `06fac1144eaf587a6ad2487e9742514e3f513a22` (`docs/preview-deployment.md` at PR #17 head `36430a3d...`, 1,017 lines, 67,567 bytes, sha256 `663336add897e20016a07a318d2769ab4be2feaf394b0013a8102ece3a1f8bbf`; re-fetched from the local object store and hash-verified).
+- Postimage: this revision's final runbook, git blob **`55a9c0c47288ad22f1cdd0f49b1069fe2ee15a05`** (`index 06fac11..55a9c0c 100644`).
+- Generated mechanically only (`git diff` in a disposable repo holding preimage → postimage at `docs/preview-deployment.md`); never hand-edited. **Two independent generations byte-identical**: sha256 **`9b65ae5a098ed66fdc51b2c831088a3c16940c499b79a96ee4e6650acd6b3f42`**, 969,596 bytes, 12,490 lines, exactly **1** hunk (`@@ -1,1017 +1,11482 @@`), path `docs/preview-deployment.md`, mode `100644`.
+- Disposable verification repository: `git apply --check` OK → `git apply` → reconstruction byte-identical to the final runbook (`cmp` clean; sha256 `0cfd9ca7...`) → `git apply -R` → preimage restored exactly (blob `06fac11...`, `cmp` clean). A second independent working-copy application of the second generation also reconstructs byte-identically. The patch was copied into the candidate tree only after all checks passed; it was never applied to the actual PR #17 runbook.
+- Whitespace note: `git diff --check` over the whole candidate exits 2 with four warnings, all single-space blank context lines (`+ `) embedded in the rollback-patch file itself (`...rollback.patch:7,762,771,960`); the runbook itself is clean (exit 0). Deliberately unfixed — byte-exact mechanical patch output is required.
 
 ## 6. Frozen / protected artifacts — verified unchanged
 
 | Artifact / invariant | Status |
 |---|---|
-| `pr17-phase1-re02-tests.sh` | blob `220ff74d…` unchanged; file sha256 `f3e84fce…` |
-| §10.6 POSIX rollback block | sha256 `eb2bf3ac4c76406b0d0576f769040a2db12f9a5c9a1c528a227888c3c91bbab0` — byte-identical |
-| Dated execution records #1 (13:41Z WSL) and #2 (15:35Z rebuild) | byte-identical in the final runbook (span-compare vs the published baseline) |
-| A08-a…A08-h, REAL_AWK discovery regression | unchanged |
-| canon3_awk_preflight / serializer semantics | unchanged (never weakened) |
-| `/home/user/AI-PHISHING-DETECTOR` tracked files | read-only access only (`git status`) |
-| Publication of PR #18 / feature branch / PR #17 | none; PR #18 stays at `4c59e0e` |
+| `pr17-phase1-re02-tests.sh` | blob `220ff74d22dacf057889d4dc3f3c3995369d0243` unchanged (sha256 `f3e84fce...`) |
+| §10.6 region (`### 10.6` → before `### 10.7`) | sha256 `eb2bf3ac4c76406b0d0576f769040a2db12f9a5c9a1c528a227888c3c91bbab0`, 12,347 bytes — byte-identical before/after |
+| Dated execution records #1 (13:41Z WSL), #2 (15:35Z), #3 (16:08Z) | byte-identical spans retained; record #4 (17:43Z) appended |
+| `canon3_awk_preflight` | untouched (not weakened or modified) |
+| Candidate order / native rule / TOCTOU docs | unchanged (§3.3) |
+| `busybox_awk_applet_available()` contract | unchanged |
+| Original workspace `/home/user/AI-PHISHING-DETECTOR` | read-only access only; all work in disposable clones |
+| PR #18 / PR #17 | untouched (PR #18 remains OPEN/DRAFT at `4c59e0e...`); no comments, reviewers, state, or titles changed |
 
-## 7. Hashes (this revision — all new; do not reuse older values)
+## 7. Hashes (this revision — all regenerated; do not reuse older values)
 
-- Runbook `remediated-preview-deployment.md`: sha256 **`b08e6fb29b74b636372ad2717dcf09d86362bd8bdc07c33a6c29f8e3435170e0`**, 875,794 B, 11,282 lines, git blob `dcc2ed498c346389e9fa312f2dee85557a8a516c`
-- Rollback patch `pr17-phase1-release-identity-rollback.patch`: sha256 **`c1193c7e6796579c562d0e1839f85db6b308eee13b81d09e5c992359a1fc302c`**, 955,465 B, 12,290 lines (1 hunk; `index 06fac11..dcc2ed4`)
-- Executed/embedded harness: sha256 **`b7adc9438ebe8338a3bf342502b2fb5d1b22f0fc22122eabbe35d95f57f48236`**, 401,047 B, 5,513 lines (embedded ≡ executed)
-- Correction diff (vs PR #18 head `4c59e0e`): sha256 **`431781e0aaf2e53b2ce3639849d4a71a5fadc32abfdc4153b7f0be08db79a321`** (220,555 B, exactly 2 paths)
-- RE-02 script: sha256 `f3e84fcee99c32273c4f482afbbd07d99438e4b45064ae66b6d76ad04d63bba3` (blob `220ff74d…`)
+- Runbook `remediated-preview-deployment.md`: sha256 **`0cfd9ca7a29fcbe41d81d869968332b9922cf9044089b361c02dc563703c84e3`**, 889,725 bytes, 11,482 lines, git blob `55a9c0c47288ad22f1cdd0f49b1069fe2ee15a05`
+- Rollback patch `pr17-phase1-release-identity-rollback.patch`: sha256 **`9b65ae5a098ed66fdc51b2c831088a3c16940c499b79a96ee4e6650acd6b3f42`**, 969,596 bytes, 12,490 lines (1 hunk; `index 06fac11..55a9c0c`)
+- Executed/embedded harness: sha256 **`4a6b1a8b7325fac7aead95c453fc882cdfb504edb3571005b11083448e68b654`**, 404,094 bytes, 5,546 lines (embedded ≡ executed, `cmp` verified)
+- Correction diff (vs PR #18 head `4c59e0e`): sha256 **`212595dbd3b70eda0b5adc55ade7aef2d8cd0a89f638f24f2c13b98769b9ae79`**, 249,159 bytes, 3,891 lines, exactly 2 paths (`remediated-preview-deployment.md`, `pr17-phase1-release-identity-rollback.patch`)
+- RE-02 script: sha256 `f3e84fcee99c32273c4f482afbbd07d99438e4b45064ae66b6d76ad04d63bba3` (blob `220ff74d...`)
 
-## 8. git diff summary (vs PR #18 head `4c59e0e`)
+The correction diff was additionally verified in a fresh disposable checkout at `4c59e0e`: `git apply --check` and `git apply` succeed (four single-space whitespace warnings as in §5) and both resulting files are byte-identical (`cmp`) to the final runbook and rollback patch above.
 
-```
- audit-artifacts/pr-17/phase-1/remediated-preview-deployment.md | 659 +-
- audit-artifacts/pr-17/phase-1/pr17-phase1-release-identity-rollback.patch | 2539 +-
- 2 files changed, 2156 insertions(+), 1042 deletions(-)
-```
+## 8. Safety scan
+
+Before packaging, the candidate runbook and correction diff were scanned with credential-pattern searches (private-key headers, `ghp_`/`github_pat_` tokens, cloud key prefixes, chat/API token prefixes, `password=`/`secret=` assignments outside placeholders/examples). No secrets or sensitive evidence were found (no `gitleaks` binary is installed in this environment; the pattern scan is the scan actually performed, and it is reported as such). No local absolute scratch paths from the authoring environment are embedded in the published artifacts (fixture `example.invalid` URLs are pre-existing harness test data). If a future scan finds anything, publication must stop — nothing was found in this revision.
 
 ## 9. Residual risks / environment limitations (plainly)
 
-- **gawk absent** (mawk 1.3.4 only) ⇒ the 542-total accounting and A08-g-gawk are **NOT EXECUTED / NOT CLAIMED**.
-- **No WSL, no Windows/MSYS2, no PowerShell** ⇒ no WSL/MSYS2/PowerShell claims for this revision; both historical WSL/Windows records remain historical for their revisions and validate nothing about this one.
-- **`git 2.38.5` unavailable** (2.39.5 used).
-- Native BSD/macOS utilities: NOT EXECUTED. No native unsupported AWK beyond the host BusyBox v1.36.1 applet case (host-specific; fails the canon3 gate).
-- A08-i is a deterministic-fixture regression, not a native-BusyBox integration test; the documented TOCTOU wrapper limitation remains.
-- `git diff --check` exits 2 (4 single-space blank context lines in the regenerated `.patch` file; the runbook itself is clean, exit 0).
+- **gawk absent** (mawk 1.3.4 only) ⇒ A08-g-gawk and the 542-total accounting are **NOT EXECUTED / NOT CLAIMED**.
+- **No WSL, no Windows/MSYS2, no PowerShell** in this correction ⇒ no claims for those environments; the 13:41Z WSL record and Windows/MSYS2 RE-02 results remain historical evidence for their earlier revisions and validate nothing about this one.
+- **`git 2.38.5` unavailable** (2.39.5 used). Native BSD/macOS utilities: NOT EXECUTED.
+- No native unsupported AWK beyond this host's BusyBox v1.36.1 applet case (host-specific). A08-i is a deterministic-fixture regression around the exact production-generated wrapper, not a native-BusyBox integration test; the documented TOCTOU wrapper limitation remains.
+- The §3.3 escaping restoration was proven on this host's GNU sed/mawk combination; the pattern bytes are identical to the feature-head original and the GAP fixture, but behavior under other sed implementations was not executed here.
 
 ## 10. Exactly what the reviewer gets
 
-- `PR18-busybox-correction.diff` — two-file source candidate (md + regenerated rollback patch) vs PR #18 head `4c59e0e`; applies with `git apply` (4 whitespace warnings noted above).
+- `PR18-busybox-correction.diff` — the two-file source candidate (runbook + regenerated rollback patch) vs PR #18 head `4c59e0e`; applies with `git apply` (4 whitespace warnings noted in §5).
 - `PR18-verification-report.md` — this document.
 - `SHA256SUMS.txt` — sha256 of the diff and this report.
 - `PR18-busybox-independent-review.zip` — exactly those three files; standalone copies byte-identical to the ZIP-embedded ones (`sha256sum -c` passes).
 
-**Bottom line:** the three test-fidelity findings are fixed at the production-source level (shared wrapper-construction function, byte-exact smoke contract, complete controlled-PATH utility wrappers), the deterministic regression set grew (A08-i rewritten; A08-i2…A08-i6 added), the production path and the test path are the same code, the mutation evidence demonstrates the regression bites, and every available environment check passes (541/0 in all four invocations; RE-02 16/16 under both shells). Ready for fresh independent review; nothing was published to PR #18 or PR #17 and their state is unchanged.
+**Bottom line:** P2 is closed by executing the actual production preflight against the exact production-generated shim — byte-exact stderr diagnostic, empty stdout, nonzero exit, clean scratch — alongside byte-exact ordinary output through that same wrapper; the strengthened test immediately exposed (and this revision narrowly fixes) a one-level escaping defect that had made the previous shim probe-transparent, and a pass-through mutant with the simulated label intact now fails A08-i for the preflight reason while its ordinary output stays correct. P3 is closed by activating each smoke fixture's controlled `PATH` for its helper invocation. All four available Debian 12 matrix invocations pass 541/0, RE-02 passes 16/16 under both shells, and the rollback patch regenerates and verifies mechanically. Ready for fresh independent review; published only as updated artifacts on the existing artifact-only branch, with PR #18 and PR #17 untouched.
