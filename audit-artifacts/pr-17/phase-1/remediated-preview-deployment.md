@@ -315,7 +315,10 @@ back unexpected deployments.
 > `re01-harness v1.3.8`: Sections 4.6.6, 4.6.7, Template E, and 5.1), plus
 > the **Phase 1.3.8 portability remediation** (AUD-06 Base64 capability
 > probing and `BB64_TOOL` allowlist; AUD-07 POSIX literal-TAB collector
-> `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight) — 32
+> `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight; A08-b
+> probes the harness-resolved `REAL_AWK` first, then named alternatives,
+> BusyBox only if no native unsupported candidate is found, and the
+> deterministic compatibility shim last) — 32
 > **static assertion sites** in the new Part N35 (19 AUD-06 + 5 AUD-07 +
 > 8 AUD-08; `A08-g` is a loop executed once per installed supported AWK
 > implementation), giving 33 Part N35 executions in WSL Ubuntu with both
@@ -7182,36 +7185,70 @@ fi
 mkdir -p "$N35/bin-bad-awk-nl" "$N35/bin-bad-awk-zero" "$N35/empty-tmp"
 # A08-b: deliberately fail the ACTUAL canon3_awk_preflight capability gate
 # (NUL-delimited records plus dynamic RS switching to LF for the map file and
-# back to NUL for the raw stream). Prefer a real installed unsupported awk
-# binary that fails the probe; only when none is installed, build a documented
-# deterministic compatibility shim that intercepts the capability probe (by
-# its unique OK token) and disables the dynamic RS switch for that probe
-# alone while forwarding every ordinary awk invocation unchanged to the real
-# awk binary. The assertion label reports which one was actually used.
+# back to NUL for the raw stream). Candidate-selection order:
+#   1. the harness-resolved REAL_AWK ($REAL_AWK) is probed first, even when
+#      the only exposed unsupported command name is `awk`;
+#   2. other installed named candidates (original-awk, goawk, nawk, mawk,
+#      gawk) are probed only afterwards, skipping duplicate paths;
+#   3. the BusyBox awk applet is probed only when no native unsupported
+#      candidate was identified;
+#   4. the deterministic probe-intercepting compatibility shim is the final
+#      fallback (labeled simulated, never native).
+# A candidate is accepted as a native unsupported AWK ONLY when the actual
+# preflight exits nonzero with the exact unsupported-capability diagnostic;
+# unrelated execution errors are never accepted as unsupported capability.
+a08b_find_native_awk(){ # real_awk -> 0 sets A08B_NATIVE + A08B_NATIVE_NAME; 1 none
+  A08B_NATIVE=""
+  A08B_NATIVE_NAME=""
+  _a08b_real=$1
+  _a08b_seen="
+"
+  if [ -n "$_a08b_real" ] && [ -x "$_a08b_real" ]; then
+    _a08b_seen="$_a08b_seen$_a08b_real
+"
+    _cerr=$(canon3_awk_preflight "$_a08b_real" C 2>&1); _crc=$?
+    if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+      A08B_NATIVE=$_a08b_real
+      A08B_NATIVE_NAME="resolved REAL_AWK ($_a08b_real)"
+      return 0
+    fi
+  fi
+  for _cand in original-awk goawk nawk mawk gawk; do
+    _cp=$(command -v "$_cand" 2>/dev/null || true)
+    [ -n "$_cp" ] || continue
+    case "$_a08b_seen" in
+      *"$_cp
+"*) continue ;;
+    esac
+    _a08b_seen="$_a08b_seen$_cp
+"
+    _cerr=$(canon3_awk_preflight "$_cp" C 2>&1); _crc=$?
+    if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+      A08B_NATIVE=$_cp
+      A08B_NATIVE_NAME="$_cand ($_cp)"
+      return 0
+    fi
+  done
+  return 1
+}
 A08B_NATIVE=""
 A08B_NATIVE_NAME=""
-for _cand in original-awk goawk nawk mawk gawk; do
-  _cp=$(command -v "$_cand" 2>/dev/null || true)
-  [ -n "$_cp" ] || continue
-  _cerr=$(canon3_awk_preflight "$_cp" C 2>&1); _crc=$?
-  if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
-    A08B_NATIVE=$_cp
-    A08B_NATIVE_NAME="$_cand ($_cp)"
-    break
-  fi
-done
-REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
-if [ -z "$A08B_NATIVE" ] && [ -n "$REAL_BUSYBOX" ]; then
-  mkdir -p "$N35/bin-busybox-awk"
-  cat > "$N35/bin-busybox-awk/awk" <<EOF
+if a08b_find_native_awk "$REAL_AWK"; then
+  :
+else
+  REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
+  if [ -n "$REAL_BUSYBOX" ]; then
+    mkdir -p "$N35/bin-busybox-awk"
+    cat > "$N35/bin-busybox-awk/awk" <<EOF
 #!$REAL_SH
 exec "$REAL_BUSYBOX" awk "\$@"
 EOF
-  chmod +x "$N35/bin-busybox-awk/awk"
-  _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
-  if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
-    A08B_NATIVE="$N35/bin-busybox-awk/awk"
-    A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
+    chmod +x "$N35/bin-busybox-awk/awk"
+    _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
+    if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+      A08B_NATIVE="$N35/bin-busybox-awk/awk"
+      A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
+    fi
   fi
 fi
 if [ -n "$A08B_NATIVE" ]; then
@@ -7253,12 +7290,84 @@ printf 'ord:a\nord:b\n' > "$N35/a08b.ord.exp"
 mkdir -p "$N35/a08b-tmp"
 A08B_ERR=$(WORK="$N35/a08b-tmp" canon3_awk_preflight "$N35/bin-bad-awk-nl/awk" C 2>&1); A08B_RC=$?
 A08B_LEFT=$(find "$N35/a08b-tmp" -mindepth 1 2>/dev/null | wc -l)
+# Regression for the resolved-REAL_AWK discovery gap: construct an isolated
+# PATH exposing ONLY an `awk` wrapper that fails the actual capability probe
+# (the wrapper is a deterministic fixture, NOT a native unsupported binary).
+# None of original-awk/goawk/nawk/mawk/gawk/busybox is exposed. A selection
+# loop over named candidates alone would find none and fall back to the
+# simulated shim; a08b_find_native_awk must test its REAL_AWK argument first,
+# select this fixture as a native unsupported candidate, and not choose shim.
+A08B_GAP="$N35/a08b-realawk-only"
+A08B_GAP_BIN="$A08B_GAP/bin"
+A08B_GAP_TMP="$A08B_GAP/tmp"
+mkdir -p "$A08B_GAP_BIN" "$A08B_GAP_TMP"
+REAL_MKTEMP_A08B=$(command -v mktemp 2>/dev/null || true)
+REAL_CMP_A08B=$(command -v cmp 2>/dev/null || true)
+REAL_RM_A08B=$(command -v rm 2>/dev/null || true)
+for _pair in mktemp cmp rm; do
+  case $_pair in
+    mktemp) _tool=$REAL_MKTEMP_A08B ;;
+    cmp)    _tool=$REAL_CMP_A08B ;;
+    rm)     _tool=$REAL_RM_A08B ;;
+  esac
+  cat > "$A08B_GAP_BIN/$_pair" <<EOF
+#!$REAL_SH
+exec "$_tool" "\$@"
+EOF
+  chmod +x "$A08B_GAP_BIN/$_pair"
+done
+cat > "$A08B_GAP_BIN/awk" <<EOF
+#!$REAL_SH
+# Isolated regression fixture (NOT a native unsupported awk binary):
+# intercept only the canon3_awk_preflight probe and disable its dynamic RS
+# switch, forwarding ordinary awk invocations to the real awk binary.
+if [ "\$#" -eq 1 ]; then
+  case \$1 in
+    *OK:canon3-awk-nul-rs*)
+      _script=\$(printf '%s\n' "\$1" | "$REAL_SED" '/^[[:space:]]*RS="\\\\n"[[:space:]]*\$/d') || exit 70
+      exec "$REAL_AWK" "\$_script"
+      ;;
+  esac
+fi
+exec "$REAL_AWK" "\$@"
+EOF
+chmod +x "$A08B_GAP_BIN/awk"
+A08B_GAP_PRE_ERR=$(WORK="$A08B_GAP_TMP" canon3_awk_preflight "$A08B_GAP_BIN/awk" C 2>&1); A08B_GAP_PRE_RC=$?
+A08B_GAP_PRE_LEFT=$(find "$A08B_GAP_TMP" -mindepth 1 2>/dev/null | wc -l)
+(
+  PATH="$A08B_GAP_BIN"
+  export PATH
+  WORK="$A08B_GAP_TMP"
+  export WORK
+  a08b_find_native_awk "$A08B_GAP_BIN/awk"; _grc=$?
+  printf 'rc=%s\n' "$_grc"
+  printf 'native=%s\n' "$A08B_NATIVE"
+  printf 'name=%s\n' "$A08B_NATIVE_NAME"
+  for _n in original-awk goawk nawk mawk gawk busybox; do
+    if command -v "$_n" >/dev/null 2>&1; then printf 'unexpected=%s\n' "$_n"; fi
+  done
+) > "$A08B_GAP/result" 2> "$A08B_GAP/err"
+A08B_GAP_RC=$(sed -n 's/^rc=//p' "$A08B_GAP/result")
+A08B_GAP_NATIVE=$(sed -n 's/^native=//p' "$A08B_GAP/result")
+A08B_GAP_NAME=$(sed -n 's/^name=//p' "$A08B_GAP/result")
+A08B_GAP_UNEXPECTED=$(sed -n 's/^unexpected=//p' "$A08B_GAP/result")
+printf 'a\nb\n' | "$A08B_GAP_BIN/awk" '{print "ord:" $0}' > "$A08B_GAP/ord.out" 2> "$A08B_GAP/ord.err"
+A08B_GAP_ORD_RC=$?
+printf 'ord:a\nord:b\n' > "$A08B_GAP/ord.exp"
+A08B_GAP_LEFT=$(find "$A08B_GAP_TMP" -mindepth 1 2>/dev/null | wc -l)
+A08B_GAP_EXPECT_NAME="resolved REAL_AWK ($A08B_GAP_BIN/awk)"
 if [ "$A08B_RC" -ne 0 ] && [ "$A08B_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] \
    && [ "$A08B_LEFT" -eq 0 ] && [ "$A08B_ORD_RC" -eq 0 ] \
-   && cmp -s "$N35/a08b.ord.out" "$N35/a08b.ord.exp"; then
-  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left)"
+   && cmp -s "$N35/a08b.ord.out" "$N35/a08b.ord.exp" \
+   && [ "$A08B_GAP_PRE_RC" -ne 0 ] && [ "$A08B_GAP_PRE_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] \
+   && [ "$A08B_GAP_RC" -eq 0 ] && [ "$A08B_GAP_NATIVE" = "$A08B_GAP_BIN/awk" ] \
+   && [ "$A08B_GAP_NAME" = "$A08B_GAP_EXPECT_NAME" ] \
+   && [ -z "$A08B_GAP_UNEXPECTED" ] && [ "$A08B_GAP_LEFT" -eq 0 ] \
+   && [ "$A08B_GAP_ORD_RC" -eq 0 ] \
+   && cmp -s "$A08B_GAP/ord.out" "$A08B_GAP/ord.exp"; then
+  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left); REAL_AWK-first discovery regression selected the resolved awk candidate as native (not simulated) when it was the only exposed unsupported candidate"
 else
-  bad "A08-b kind=[$A08B_KIND] rc=$A08B_RC err=[$A08B_ERR] leftovers=$A08B_LEFT ord_rc=$A08B_ORD_RC ord=[$(cat "$N35/a08b.ord.out" 2>/dev/null)]"
+  bad "A08-b kind=[$A08B_KIND] rc=$A08B_RC err=[$A08B_ERR] leftovers=$A08B_LEFT ord_rc=$A08B_ORD_RC gap_pre_rc=$A08B_GAP_PRE_RC gap_pre_err=[$A08B_GAP_PRE_ERR] gap_pre_left=$A08B_GAP_PRE_LEFT gap_rc=$A08B_GAP_RC gap_native=[$A08B_GAP_NATIVE] gap_name=[$A08B_GAP_NAME] expected_name=[$A08B_GAP_EXPECT_NAME] gap_unexpected=[$A08B_GAP_UNEXPECTED] gap_left=$A08B_GAP_LEFT gap_ord_rc=$A08B_GAP_ORD_RC ord=[$(cat "$N35/a08b.ord.out" 2>/dev/null)] gap_ord=[$(cat "$A08B_GAP/ord.out" 2>/dev/null)] gap_err=[$(cat "$A08B_GAP/err" 2>/dev/null)]"
 fi
 # A08-c: deterministic compatibility shim (NOT a native legacy awk binary)
 # intercepting only the capability probe and rewriting RS="\0" to RS="0"
@@ -9119,13 +9228,23 @@ AUD-12–AUD-15 remain outside this remediation.
   collector, and force a `sed` failure. A08-a–A08-h (8 static sites) cover
   the active awk, an unsupported-AWK test that deliberately fails the
   actual `canon3_awk_preflight` NUL/dynamic-`RS` capability gate (A08-b:
-  prefers a real installed unsupported awk binary; when none is present, a
-  documented deterministic compatibility shim intercepts only the
-  capability probe and disables its dynamic `RS` switch while ordinary awk
-  invocations pass through to the real awk binary unchanged; the assertion
-  label states which case was used, checks the nonzero rejection
-  diagnostic, verifies preflight scratch cleanup, and proves an ordinary
-  awk invocation still works), a probe-intercepted literal-`'0'` `RS`
+  the harness-resolved `$REAL_AWK` is tested first with the actual
+  preflight; other installed named candidates — `original-awk`, `goawk`,
+  `nawk`, `mawk`, `gawk` — are examined only afterward, skipping duplicate
+  paths; a candidate is accepted as native unsupported only when the
+  preflight exits nonzero with the exact
+  `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported` diagnostic; the BusyBox awk
+  applet is considered only when no native unsupported candidate was
+  identified and only if that applet actually fails the probe; the
+  documented deterministic probe-intercepting compatibility shim is the
+  final fallback. The assertion label states native versus simulated,
+  checks the nonzero rejection diagnostic, verifies preflight scratch
+  cleanup, proves an ordinary awk invocation still works, and includes an
+  isolated REAL_AWK-only discovery regression: a fixture exposing only an
+  unsupported `awk` command — not any named alternative — must select the
+  resolved-awk candidate as native rather than falling back to the
+  simulated shim; the fixture wrapper is deterministic test scaffolding,
+  not a native unsupported AWK binary), a probe-intercepted literal-`'0'` `RS`
   compatibility shim (A08-c; ordinary awk invocation verified), missing awk
   (A08-d), fail-before-temp/evidence end to end through `canon_fp` (A08-e,
   using the A08-b unsupported-awk fixture; preflight scratch removed with
@@ -9136,31 +9255,36 @@ AUD-12–AUD-15 remain outside this remediation.
   `gawk`/`mawk` probes where installed (A08-g is a loop: one execution per
   installed supported AWK implementation), and a compatibility shim that
   rewrites `RS="\0"` to `RS="\n"` (A08-h; not a native binary).
-- **Execution record (UTC 2026-12-29T13:16Z; corrected candidate).** The
-  complete fenced harness source was extracted verbatim from this document
-  and executed in Ubuntu 26.04.1 LTS (WSL2, Linux 6.18.33.1-microsoft-
-  standard-WSL2 x86_64) with `dash 0.5.12-12ubuntu3`, `bash 5.3.9(1)`,
-  `gawk 5.3.2`, `mawk 1.3.4 20260129`, `git 2.53.0`, GNU `sed 4.9`, uutils
-  `base64 0.10.0`, OpenSSL 3.5.5: **536 passed, 0 failed, exit 0** under
-  `dash` with default `/usr/bin/awk` -> `gawk`, under `bash` with default
-  `gawk`, and under `dash` with `mawk` active (`/usr/bin/mawk` on PATH;
-  A08-g passed both installed `gawk` and `mawk` probes). Accounting: 503
-  preserved assertions + 33 Part N35 executions = 536 total; the 33
-  executions are 19 AUD-06 + 5 AUD-07 + 9 AUD-08 (8 static AUD-08 sites,
-  with the A08-g loop executed once for `gawk` and once for `mawk`). Every
-  run has 32 distinct static N35 assertion sites (19 AUD-06 + 5 AUD-07 +
-  8 AUD-08); A08-g's loop makes 33 executions in WSL. A08-b reported the
-  **simulated** compatibility-shim case (label included "no native
-  unsupported awk installed"): `original-awk`, `goawk`, and BusyBox were
-  absent, and `nawk`, `mawk`, and `gawk` all passed the capability probe.
-  A native unsupported AWK was therefore **NOT EXECUTED**; no native
-  unsupported-AWK result is claimed. A08-f is a same-run repeatability
-  assertion (a second `canon_fp` for the same fixture equals `W1F` produced
-  earlier in the same run); it is **not** a frozen pre-remediation
-  serializer baseline comparison. The executed file is the exact fenced
-  source: SHA-256
-  `d68c74e742e1abc3cf69e9f2570e9997998429904d310350b73a3d0b2b933715`,
-  5,083 lines, 379,878 bytes. RE-02 (corrected script, Section 10.6 POSIX
+- **Execution record (UTC 2026-12-29T13:41Z; follow-up corrected candidate).**
+  The complete fenced harness source was extracted verbatim from this
+  document and executed in Ubuntu 26.04.1 LTS (WSL2, Linux
+  6.18.33.1-microsoft-standard-WSL2 x86_64) with `dash 0.5.12-12ubuntu3`,
+  `bash 5.3.9(1)`, `gawk 5.3.2`, `mawk 1.3.4 20260129`, `git 2.53.0`, GNU
+  `sed 4.9`, uutils `base64 0.10.0`, OpenSSL 3.5.5: **536 passed, 0 failed,
+  exit 0** under `dash` with default `/usr/bin/awk` -> `gawk`, under `bash`
+  with default `gawk`, and under `dash` with `mawk` active (`/usr/bin/mawk`
+  on PATH; A08-g passed both installed `gawk` and `mawk` probes).
+  Accounting: 503 preserved assertions + 33 Part N35 executions = 536
+  total; the 33 executions are 19 AUD-06 + 5 AUD-07 + 9 AUD-08 (8 static
+  AUD-08 sites, with the A08-g loop executed once for `gawk` and once for
+  `mawk`). Every run has 32 distinct static N35 assertion sites (19 AUD-06
+  + 5 AUD-07 + 8 AUD-08); A08-g's loop makes 33 executions in WSL. A08-b
+  reported the **simulated** compatibility-shim case (label included "no
+  native unsupported awk installed"): the harness-resolved `$REAL_AWK`
+  (`/usr/bin/awk` -> `gawk`) passed the actual capability gate first, then
+  the installed named candidates `nawk`, `mawk`, and `gawk` also passed;
+  `original-awk`, `goawk`, and BusyBox were absent. A08-b's REAL_AWK-only
+  discovery regression passed using an isolated deterministic compatibility
+  wrapper (not a native unsupported AWK binary) exposing only an
+  unsupported `awk` command; it proves the candidate-selection decision,
+  not native compatibility. A native unsupported AWK was therefore **NOT
+  EXECUTED**; no native unsupported-AWK result is claimed. A08-f is a
+  same-run repeatability assertion (a second `canon_fp` for the same
+  fixture equals `W1F` produced earlier in the same run); it is **not** a
+  frozen pre-remediation serializer baseline comparison. The executed file
+  is the exact fenced source: SHA-256
+  `106b7aef563698c261a5a95adae4e0d5bd4ea005073eb9eb2c6bdcf7ce6a860c`,
+  5,189 lines, 384,669 bytes. RE-02 (corrected script, Section 10.6 POSIX
   block unchanged) passed **16/16, exit 0** (11 matrix assertions + 5
   embedded path-resolution regressions) under `bash 5.3.9(1)` and `dash
   0.5.12-12ubuntu3` in WSL Ubuntu, and under `bash 5.2.37(1)-release`
