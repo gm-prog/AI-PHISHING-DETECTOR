@@ -1,0 +1,2 @@
+6be756c0c6fd795ab7eaccd7fb127f2ab3336e1e1749cf05161274b6d223a533  PR18-incorporation-from-4c59e0e-to-ce58218.patch
+d646baba5e9bc16eede0cc2839dc191d2b3fd235a4af8bac515aeaa46bb1203b  PR18-incorporation-publication-report.md
