@@ -1,8 +1,8 @@
 diff --git a/docs/preview-deployment.md b/docs/preview-deployment.md
-index 06fac11..2cef823 100644
+index 06fac11..1dcc396 100644
 --- a/docs/preview-deployment.md
 +++ b/docs/preview-deployment.md
-@@ -1,1017 +1,10491 @@
+@@ -1,1017 +1,10601 @@
  # SENTINEL AI — Preview (staging) deployment runbook
 
 -Operator runbook for testing the same-origin Vercel → Render proxy against a
@@ -346,12 +346,13 @@ index 06fac11..2cef823 100644
 +> `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight) — 32
 +> **static assertion sites** in the new Part N35 (19 AUD-06 + 5 AUD-07 +
 +> 8 AUD-08; `A08-g` is a loop executed once per installed supported AWK
-+> implementation), giving 32 executions on Windows/MSYS2 (`gawk`
-+> installed, `mawk` absent) and 33 executions in WSL Ubuntu with both
++> implementation), giving 33 Part N35 executions in WSL Ubuntu with both
 +> `gawk` and `mawk`; the complete harness executed **536 passed, 0 failed**
-+> under `dash` and `bash` in Ubuntu 26.04.1 LTS (WSL2) with both AWK
-+> implementations (503 preserved assertions + 33 Part N35 executions; see
-+> Section 4.8).
++> under `dash` and `bash` (default `gawk`, plus `mawk` active under `dash`)
++> in Ubuntu 26.04.1 LTS (WSL2) with both AWK implementations (503 preserved
++> assertions + 33 Part N35 executions; see Section 4.8). The
++> Windows/MSYS2 full-harness N35 matrix was NOT RUN in this correction;
++> corrected RE-02 passed 16/16 under Bash and Dash on Windows/MSYS2.
 +> Live merge-queue and required-check configuration remains
 +> **unverified** from the authoring environment (branch-protection API:
 +> HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
@@ -7440,31 +7441,112 @@ index 06fac11..2cef823 100644
 +  bad "A08-a rc=$A08A_RC err=[$A08A_ERR]"
 +fi
 +mkdir -p "$N35/bin-bad-awk-nl" "$N35/bin-bad-awk-zero" "$N35/empty-tmp"
-+# Simulated unsupported AWK that fails to restore RS="\0" (forces LF splitting)
-+cat > "$N35/bin-bad-awk-nl/awk" <<EOF
++# A08-b: deliberately fail the ACTUAL canon3_awk_preflight capability gate
++# (NUL-delimited records plus dynamic RS switching to LF for the map file and
++# back to NUL for the raw stream). Prefer a real installed unsupported awk
++# binary that fails the probe; only when none is installed, build a documented
++# deterministic compatibility shim that intercepts the capability probe (by
++# its unique OK token) and disables the dynamic RS switch for that probe
++# alone while forwarding every ordinary awk invocation unchanged to the real
++# awk binary. The assertion label reports which one was actually used.
++A08B_NATIVE=""
++A08B_NATIVE_NAME=""
++for _cand in original-awk goawk nawk mawk gawk; do
++  _cp=$(command -v "$_cand" 2>/dev/null || true)
++  [ -n "$_cp" ] || continue
++  _cerr=$(canon3_awk_preflight "$_cp" C 2>&1); _crc=$?
++  if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
++    A08B_NATIVE=$_cp
++    A08B_NATIVE_NAME="$_cand ($_cp)"
++    break
++  fi
++done
++REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
++if [ -z "$A08B_NATIVE" ] && [ -n "$REAL_BUSYBOX" ]; then
++  mkdir -p "$N35/bin-busybox-awk"
++  cat > "$N35/bin-busybox-awk/awk" <<EOF
 +#!$REAL_SH
-+# Drop NUL RS support: rewrite RS="\0" to RS="\n" in stdin script
-+printf 'bad-rs-output\n'
-+exit 0
++exec "$REAL_BUSYBOX" awk "\$@"
 +EOF
-+chmod +x "$N35/bin-bad-awk-nl/awk"
++  chmod +x "$N35/bin-busybox-awk/awk"
++  _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
++  if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
++    A08B_NATIVE="$N35/bin-busybox-awk/awk"
++    A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
++  fi
++fi
++if [ -n "$A08B_NATIVE" ]; then
++  cat > "$N35/bin-bad-awk-nl/awk" <<EOF
++#!$REAL_SH
++# Real installed unsupported awk ($A08B_NATIVE_NAME): pass-through wrapper.
++exec "$A08B_NATIVE" "\$@"
++EOF
++  chmod +x "$N35/bin-bad-awk-nl/awk"
++  A08B_KIND="native unsupported awk: $A08B_NATIVE_NAME"
++else
++  # Deterministic compatibility shim (NOT a native unsupported awk binary).
++  # Intercepts ONLY the canon3_awk_preflight probe and removes its RS="\n"
++  # map-read assignment so dynamic RS switching is broken while NUL RS
++  # record parsing and every ordinary awk invocation remain functional.
++  cat > "$N35/bin-bad-awk-nl/awk" <<EOF
++#!$REAL_SH
++# Deterministic compatibility shim (NOT a native unsupported awk binary):
++# intercept only the canon3_awk_preflight capability probe and disable its
++# dynamic RS switch (RS="\n" map reading), forwarding all other invocations
++# unchanged to the real awk binary.
++if [ "\$#" -eq 1 ]; then
++  case \$1 in
++    *OK:canon3-awk-nul-rs*)
++      _script=\$(printf '%s\n' "\$1" | "$REAL_SED" '/^[[:space:]]*RS="\\\\n"[[:space:]]*\$/d') || exit 70
++      exec "$REAL_AWK" "\$_script"
++      ;;
++  esac
++fi
++exec "$REAL_AWK" "\$@"
++EOF
++  chmod +x "$N35/bin-bad-awk-nl/awk"
++  A08B_KIND="simulated unsupported awk: deterministic compatibility shim intercepting canon3_awk_preflight (dynamic RS switch disabled; no native unsupported awk installed)"
++fi
++# Prove ordinary (non-probe) awk invocations through the fixture still work.
++printf 'a\nb\n' | "$N35/bin-bad-awk-nl/awk" '{print "ord:" $0}' > "$N35/a08b.ord.out" 2> "$N35/a08b.ord.err"
++A08B_ORD_RC=$?
++printf 'ord:a\nord:b\n' > "$N35/a08b.ord.exp"
++mkdir -p "$N35/a08b-tmp"
++A08B_ERR=$(WORK="$N35/a08b-tmp" canon3_awk_preflight "$N35/bin-bad-awk-nl/awk" C 2>&1); A08B_RC=$?
++A08B_LEFT=$(find "$N35/a08b-tmp" -mindepth 1 2>/dev/null | wc -l)
++if [ "$A08B_RC" -ne 0 ] && [ "$A08B_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] \
++   && [ "$A08B_LEFT" -eq 0 ] && [ "$A08B_ORD_RC" -eq 0 ] \
++   && cmp -s "$N35/a08b.ord.out" "$N35/a08b.ord.exp"; then
++  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left)"
++else
++  bad "A08-b kind=[$A08B_KIND] rc=$A08B_RC err=[$A08B_ERR] leftovers=$A08B_LEFT ord_rc=$A08B_ORD_RC ord=[$(cat "$N35/a08b.ord.out" 2>/dev/null)]"
++fi
++# A08-c: deterministic compatibility shim (NOT a native legacy awk binary)
++# intercepting only the capability probe and rewriting RS="\0" to RS="0"
++# (literal ASCII '0'), while forwarding ordinary invocations to real awk.
 +cat > "$N35/bin-bad-awk-zero/awk" <<EOF
 +#!$REAL_SH
-+# Simulate legacy AWK treating RS="\0" as literal '0'
-+exec "$REAL_AWK" 'BEGIN{RS="0"} {print \$0}'
++# Deterministic compatibility shim (NOT a native legacy awk binary):
++# intercept only the canon3_awk_preflight capability probe and rewrite its
++# NUL RS assignment RS="\0" to literal-zero RS="0"; forward all other
++# invocations unchanged to the real awk binary.
++if [ "\$#" -eq 1 ]; then
++  case \$1 in
++    *OK:canon3-awk-nul-rs*)
++      _script=\$(printf '%s\n' "\$1" | "$REAL_SED" 's/RS="\\\\0"/RS="0"/g') || exit 70
++      exec "$REAL_AWK" "\$_script"
++      ;;
++  esac
++fi
++exec "$REAL_AWK" "\$@"
 +EOF
 +chmod +x "$N35/bin-bad-awk-zero/awk"
-+A08B_ERR=$(canon3_awk_preflight "$N35/bin-bad-awk-nl/awk" C 2>&1); A08B_RC=$?
-+if [ "$A08B_RC" -ne 0 ] && [ "$A08B_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
-+  ok "A08-b unsupported awk (broken NUL/dynamic RS) rejected with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported"
-+else
-+  bad "A08-b rc=$A08B_RC err=[$A08B_ERR]"
-+fi
++A08C_ORD=$(printf 'a,b\n' | "$N35/bin-bad-awk-zero/awk" -F, '{print $2}' 2>/dev/null)
 +A08C_ERR=$(canon3_awk_preflight "$N35/bin-bad-awk-zero/awk" C 2>&1); A08C_RC=$?
-+if [ "$A08C_RC" -ne 0 ] && [ "$A08C_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
-+  ok "A08-c unsupported awk (splits on literal '0') rejected with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported"
++if [ "$A08C_RC" -ne 0 ] && [ "$A08C_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] && [ "$A08C_ORD" = "b" ]; then
++  ok "A08-c simulated legacy awk splitting on literal '0' (probe-intercepted compatibility shim; ordinary awk invocation intact) rejected with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported"
 +else
-+  bad "A08-c rc=$A08C_RC err=[$A08C_ERR]"
++  bad "A08-c rc=$A08C_RC err=[$A08C_ERR] ord=[$A08C_ORD]"
 +fi
 +A08D_ERR=$(canon3_awk_preflight "$N35/nonexistent-awk" C 2>&1); A08D_RC=$?
 +if [ "$A08D_RC" -ne 0 ] && [ "$A08D_ERR" = "ERROR_INFRASTRUCTURE:awk-unavailable" ]; then
@@ -7472,13 +7554,15 @@ index 06fac11..2cef823 100644
 +else
 +  bad "A08-d rc=$A08D_RC err=[$A08D_ERR]"
 +fi
-+# End-to-end canon_fp with unsupported awk first on PATH — must fail BEFORE writing temp/serializer/evidence files
++# End-to-end canon_fp with the unsupported-awk fixture first on PATH — must fail
++# at preflight BEFORE creating serializer temp/manifest/evidence files (the
++# preflight's own scratch files are created and removed, leaving 0 leftovers).
 +A08E_ERRFILE="$N35/a08e.stderr"
 +A08E_OUT=$(PATH="$N35/bin-bad-awk-nl:$PATH" WORK="$N35/empty-tmp" canon_fp "$W1" "$FIX" 2>"$A08E_ERRFILE")
 +A08E_ERR=$(cat "$A08E_ERRFILE")
 +A08E_LEFT=$(find "$N35/empty-tmp" -mindepth 1 | wc -l)
 +if [ "$A08E_OUT" = "BLOCKED:awk-nul-rs-unsupported" ] && [ "$A08E_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] && [ "$A08E_LEFT" -eq 0 ]; then
-+  ok "A08-e canon_fp fails closed BEFORE creating temp/manifest/serializer/evidence files when awk fails preflight"
++  ok "A08-e canon_fp fails closed at the capability preflight BEFORE creating serializer temp/manifest/evidence files (preflight scratch cleaned; 0 leftovers)"
 +else
 +  bad "A08-e out=[$A08E_OUT] err=[$A08E_ERR] leftovers=$A08E_LEFT"
 +fi
@@ -7505,17 +7589,20 @@ index 06fac11..2cef823 100644
 +    echo "  SKIPPED: A08-g-$_aw_name ($_aw_name not installed in this environment)"
 +  fi
 +done
-+# Also prove dynamic RS failure via a real awk wrapper that rewrites RS="\0" to RS="\n" using sed
++# Also prove NUL-RS failure via a compatibility shim (NOT a native binary) that
++# rewrites RS="\0" to RS="\n" using sed before invoking the real awk.
 +mkdir -p "$N35/bin-bad-awk-rs"
 +cat > "$N35/bin-bad-awk-rs/awk" <<EOF
 +#!$REAL_SH
++# Deterministic compatibility shim (NOT a native unsupported awk binary):
++# rewrite RS="\0" to RS="\n" before invoking the real awk binary.
 +_script=\$(printf '%s' "\$1" | "$REAL_SED" 's/RS="\\\\0"/RS="\\\\n"/g')
 +exec "$REAL_AWK" "\$_script"
 +EOF
 +chmod +x "$N35/bin-bad-awk-rs/awk"
 +A08H_ERR=$(canon3_awk_preflight "$N35/bin-bad-awk-rs/awk" C 2>&1); A08H_RC=$?
 +if [ "$A08H_RC" -ne 0 ] && [ "$A08H_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
-+  ok "A08-h awk rewriting RS=NUL to RS=LF fails preflight (embedded-newline boundary check caught it)"
++  ok "A08-h compatibility shim rewriting RS=NUL to RS=LF fails preflight (embedded-newline boundary check caught it)"
 +else
 +  bad "A08-h rc=$A08H_RC err=[$A08H_ERR]"
 +fi
@@ -9271,7 +9358,12 @@ index 06fac11..2cef823 100644
 +  `ERROR_INFRASTRUCTURE:awk-unavailable` + `BLOCKED:awk-unavailable`;
 +  a failed probe returns `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported` +
 +  `BLOCKED:awk-nul-rs-unsupported`. Preflight temp files are removed on all
-+  paths.
++  paths. `canon_fp` resolves the `awk` executable path once and passes that
++  same resolved path to `canon3_awk_preflight` and to both serializer
++  invocations. Reusing the same path does **not** eliminate TOCTOU
++  (time-of-check-to-time-of-use) risk: the executable at that path can be
++  replaced between the preflight check and a later invocation. No
++  immutable executable identity or race-free execution guarantee is claimed.
 +- **Regression coverage (Part N35 — 32 static assertion sites: 19 AUD-06
 +  + 5 AUD-07 + 8 AUD-08).** A06-a–A06-i2 (19 sites) cover
 +  GNU-compatible Base64, two faithful BSD-style wrappers (one requiring
@@ -9286,51 +9378,67 @@ index 06fac11..2cef823 100644
 +  empty fields and a non-matching row), verify a valid two-kind collection
 +  with `ledger_verify=OK` (A07-b2), apply a static guard to the extracted
 +  collector, and force a `sed` failure. A08-a–A08-h (8 static sites) cover
-+  the active awk, unsupported NUL/`RS` wrappers, missing awk, fail-before-
-+  temp/evidence end to end through `canon_fp`, same-run canonical-
-+  fingerprint repeatability for the same fixture (A08-f: a second
++  the active awk, an unsupported-AWK test that deliberately fails the
++  actual `canon3_awk_preflight` NUL/dynamic-`RS` capability gate (A08-b:
++  prefers a real installed unsupported awk binary; when none is present, a
++  documented deterministic compatibility shim intercepts only the
++  capability probe and disables its dynamic `RS` switch while ordinary awk
++  invocations pass through to the real awk binary unchanged; the assertion
++  label states which case was used, checks the nonzero rejection
++  diagnostic, verifies preflight scratch cleanup, and proves an ordinary
++  awk invocation still works), a probe-intercepted literal-`'0'` `RS`
++  compatibility shim (A08-c; ordinary awk invocation verified), missing awk
++  (A08-d), fail-before-temp/evidence end to end through `canon_fp` (A08-e,
++  using the A08-b unsupported-awk fixture; preflight scratch removed with
++  zero leftovers and no serializer temp/manifest/evidence files), same-run
++  canonical-fingerprint repeatability for the same fixture (A08-f: a second
 +  `canon_fp` result equals `W1F` produced earlier in the same run; this is
 +  NOT a frozen pre-remediation serializer baseline comparison), explicit
 +  `gawk`/`mawk` probes where installed (A08-g is a loop: one execution per
-+  installed supported AWK implementation), and an `RS` rewrite failure.
-+- **Execution record (UTC 2026-12-28T20:13Z–20:20Z; evidence captured
-+  2026-12-29 local).** The targeted Part N35 driver, using the real
-+  embedded functions extracted verbatim from the fenced source, passed
-+  **32/32 on Windows/MSYS2** under `bash 5.2.37(1)-release`
-+  (`/usr/bin/bash`) and `dash` (`/usr/bin/dash`), both with `gawk 5.0.0`
-+  (`/usr/bin/gawk`; `/usr/bin/awk` resolves to gawk) and `mawk` **absent**
-+  (`SKIPPED: A08-g-mawk`): 19 AUD-06 + 5 AUD-07 + 8 AUD-08 static
-+  assertion sites/executions (A08-g runs once for `gawk`; the `mawk` probe
-+  is skipped and never counted as passed). Observed Windows/MSYS2 tools:
-+  GNU `sed 4.9`, GNU `base64`/`sha256sum` 8.32, OpenSSL 3.2.4,
-+  `git 2.49.0.windows.1`. The complete fenced source was executed in
-+  Ubuntu 26.04.1 LTS (WSL2, Linux 6.18.33.1-microsoft-standard-WSL2
-+  x86_64) with `dash 0.5.12-12ubuntu3`, `bash 5.3.9(1)`, `gawk 5.3.2`,
-+  `mawk 1.3.4 20260129`, `git 2.53.0`, GNU `sed 4.9`, uutils
++  installed supported AWK implementation), and a compatibility shim that
++  rewrites `RS="\0"` to `RS="\n"` (A08-h; not a native binary).
++- **Execution record (UTC 2026-12-29T13:16Z; corrected candidate).** The
++  complete fenced harness source was extracted verbatim from this document
++  and executed in Ubuntu 26.04.1 LTS (WSL2, Linux 6.18.33.1-microsoft-
++  standard-WSL2 x86_64) with `dash 0.5.12-12ubuntu3`, `bash 5.3.9(1)`,
++  `gawk 5.3.2`, `mawk 1.3.4 20260129`, `git 2.53.0`, GNU `sed 4.9`, uutils
 +  `base64 0.10.0`, OpenSSL 3.5.5: **536 passed, 0 failed, exit 0** under
-+  `dash`, under `bash`, and with `mawk` as the active `awk` under `dash`
-+  (active `awk` resolved to `/usr/bin/mawk`; A08-g passed both installed
-+  `gawk` and `mawk` probes). Accounting: 503 preserved assertions + 33
-+  Part N35 executions = 536 total; the 33 executions are 19 AUD-06 + 5
-+  AUD-07 + 9 AUD-08 (8 static AUD-08 sites, with the A08-g loop executed
-+  once for `gawk` and once for `mawk`). Every run has 32 distinct static
-+  N35 assertion sites (19 AUD-06 + 5 AUD-07 + 8 AUD-08); Windows executes
-+  32 and WSL executes 33 because A08-g's loop runs twice there. A08-f is
-+  a same-run repeatability assertion (a second `canon_fp` for the same
-+  fixture equals `W1F` produced earlier in the same run); it is **not** a
-+  frozen pre-remediation serializer baseline comparison. The current
-+  fenced source is byte-identical to the executed file: SHA-256
-+  `7f1994a14b584c4d383c7633000510a1f7f23cf10b54cab52cbb9da50ff3b3fa`,
-+  4,997 lines, 375,351 bytes. RE-02 (existing script, Section 10.6 POSIX
-+  block unchanged) passed **11/11, exit 0** under `dash` and `bash` on
-+  both Windows/MSYS2 and WSL Ubuntu. On Windows/MSYS2 a full run reached
-+  Part L and could not continue the pre-existing hostile-filename fixture:
-+  Windows maps a literal TAB in a filename to a private-use character, so
-+  Git for Windows cannot match the tab path; that limitation is
-+  environmental and unrelated to AUD-06/07/08. WSL execution is not
-+  represented as native Windows execution. `git 2.38.5`, native
-+  BSD/macOS utilities and BusyBox were not available and were **NOT
-+  EXECUTED**; no native BSD/macOS/BusyBox compatibility is claimed.
++  `dash` with default `/usr/bin/awk` -> `gawk`, under `bash` with default
++  `gawk`, and under `dash` with `mawk` active (`/usr/bin/mawk` on PATH;
++  A08-g passed both installed `gawk` and `mawk` probes). Accounting: 503
++  preserved assertions + 33 Part N35 executions = 536 total; the 33
++  executions are 19 AUD-06 + 5 AUD-07 + 9 AUD-08 (8 static AUD-08 sites,
++  with the A08-g loop executed once for `gawk` and once for `mawk`). Every
++  run has 32 distinct static N35 assertion sites (19 AUD-06 + 5 AUD-07 +
++  8 AUD-08); A08-g's loop makes 33 executions in WSL. A08-b reported the
++  **simulated** compatibility-shim case (label included "no native
++  unsupported awk installed"): `original-awk`, `goawk`, and BusyBox were
++  absent, and `nawk`, `mawk`, and `gawk` all passed the capability probe.
++  A native unsupported AWK was therefore **NOT EXECUTED**; no native
++  unsupported-AWK result is claimed. A08-f is a same-run repeatability
++  assertion (a second `canon_fp` for the same fixture equals `W1F` produced
++  earlier in the same run); it is **not** a frozen pre-remediation
++  serializer baseline comparison. The executed file is the exact fenced
++  source: SHA-256
++  `d68c74e742e1abc3cf69e9f2570e9997998429904d310350b73a3d0b2b933715`,
++  5,083 lines, 379,878 bytes. RE-02 (corrected script, Section 10.6 POSIX
++  block unchanged) passed **16/16, exit 0** (11 matrix assertions + 5
++  embedded path-resolution regressions) under `bash 5.3.9(1)` and `dash
++  0.5.12-12ubuntu3` in WSL Ubuntu, and under `bash 5.2.37(1)-release`
++  (`x86_64-pc-msys`) and `dash` on Windows/MSYS2 (Git for Windows,
++  `git 2.49.0.windows.1`, `gawk 5.0.0`, GNU `sed 4.9`; `mawk` absent). On
++  Windows/MSYS2 regression 5 exercised the directory-based inaccessible
++  path because MSYS permission bits did not hide the chmod-000 file; on
++  WSL the unreadable regular file path was exercised. The Windows/MSYS2
++  full-harness N35 matrix was **NOT RUN** in this correction: the earlier
++  Windows/MSYS2 32/32 targeted record belongs to the pre-correction
++  harness and does not validate this revision; a prior Windows full run
++  also hit the pre-existing Part L hostile-filename TAB mapping limitation
++  (environmental, unrelated to AUD-06/07/08). WSL execution is not
++  represented as native Windows execution. `git 2.38.5`, native BSD/macOS
++  utilities, BusyBox, and a native unsupported AWK were not available and
++  were **NOT EXECUTED**; no native BSD/macOS/BusyBox or native
++  unsupported-AWK compatibility is claimed.
 +
 +---
 +
@@ -11247,9 +11355,11 @@ index 06fac11..2cef823 100644
 +re-verified byte-for-byte; the two conventions are the only difference
 +between them). No checksum metadata outside §10.6 in this document
 +records either figure, so nothing outside §10.6 required correction;
-+the §10.6 text was not modified. `pr17-phase1-re02-tests.sh` was not
-+modified either — RE-02 extracts the fenced POSIX block between the
-+`phase1-test-extract` markers, which lie inside the frozen region.
++the §10.6 text was not modified. The PR #18 correction modified
++`pr17-phase1-re02-tests.sh` (path resolution and embedded executable
++regression tests), but the §10.6 frozen fenced POSIX block it extracts is
++unchanged — RE-02 still extracts the block between the
++`phase1-test-extract` markers inside the frozen region.
 +
 +Record both **pre-rollback** and **post-rollback** snapshots in evidence
 +category 6 (Section 2.2):
