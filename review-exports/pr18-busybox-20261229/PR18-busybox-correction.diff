@@ -1,0 +1,848 @@
+diff --git a/audit-artifacts/pr-17/phase-1/pr17-phase1-release-identity-rollback.patch b/audit-artifacts/pr-17/phase-1/pr17-phase1-release-identity-rollback.patch
+index c07363a..7c3a383 100644
+--- a/audit-artifacts/pr-17/phase-1/pr17-phase1-release-identity-rollback.patch
++++ b/audit-artifacts/pr-17/phase-1/pr17-phase1-release-identity-rollback.patch
+@@ -1,10 +1,10 @@
+ diff --git a/docs/preview-deployment.md b/docs/preview-deployment.md
+-index 06fac11..a8b8df3 100644
++index 06fac11..bf316a7 100644
+ --- a/docs/preview-deployment.md
+ +++ b/docs/preview-deployment.md
+-@@ -1,1017 +1,10725 @@
++@@ -1,1017 +1,10956 @@
+  # SENTINEL AI — Preview (staging) deployment runbook
+-
++ 
+ -Operator runbook for testing the same-origin Vercel → Render proxy against a
+ -fully isolated staging environment.
+ -
+@@ -345,17 +345,28 @@ index 06fac11..a8b8df3 100644
+ +> probing and `BB64_TOOL` allowlist; AUD-07 POSIX literal-TAB collector
+ +> `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight; A08-b
+ +> probes the harness-resolved `REAL_AWK` first, then named alternatives,
+-+> BusyBox only if no native unsupported candidate is found, and the
+-+> deterministic compatibility shim last) — 32
+-+> **static assertion sites** in the new Part N35 (19 AUD-06 + 5 AUD-07 +
+-+> 8 AUD-08; `A08-g` is a loop executed once per installed supported AWK
+-+> implementation), giving 33 Part N35 executions in WSL Ubuntu with both
+-+> `gawk` and `mawk`; the complete harness executed **536 passed, 0 failed**
+++> BusyBox only if no native unsupported candidate is found — and only
+++> after a reusable applet-availability check
+++> (`busybox_awk_applet_available()`) verifies the applet exists and runs
+++> with exact smoke output and empty stderr; BusyBox installed without its
+++> AWK applet is rejected and is never classified as native unsupported
+++> AWK (A08-i) — and the
+++> deterministic compatibility shim last) — 33
+++> **static assertion sites** in Part N35 (19 AUD-06 + 5 AUD-07 +
+++> 9 AUD-08; `A08-g` is a loop executed once per installed supported AWK
+++> implementation), giving 34 Part N35 executions in environments with
+++> both `gawk` and `mawk` installed; the complete harness of the prior
+++> (pre-A08-i) revision executed **536 passed, 0 failed**
+ +> under `dash` and `bash` (default `gawk`, plus `mawk` active under `dash`)
+ +> in Ubuntu 26.04.1 LTS (WSL2) with both AWK implementations (503 preserved
+-+> assertions + 33 Part N35 executions; see Section 4.8). The
+-+> Windows/MSYS2 full-harness N35 matrix was NOT RUN in this correction;
+-+> corrected RE-02 passed 16/16 under Bash and Dash on Windows/MSYS2.
+++> assertions + 33 Part N35 executions; see the first dated execution record
+++> in Section 4.8 — historical, not re-executed for the A08-i correction).
+++> The A08-i-corrected harness is recorded in the second dated execution
+++> record in Section 4.8 (this correction). The
+++> Windows/MSYS2 full-harness N35 matrix was NOT RUN in either correction;
+++> corrected RE-02 passed 16/16 under Bash and Dash on Windows/MSYS2 (prior
+++> correction; 16/16 also re-verified under Bash and Dash on Debian 12 for
+++> this correction).
+ +> Live merge-queue and required-check configuration remains
+ +> **unverified** from the authoring environment (branch-protection API:
+ +> HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
+@@ -737,7 +748,7 @@ index 06fac11..a8b8df3 100644
+ +## 3. Architecture, isolation boundaries, and estimated cost
+ +
+ +### 3.1 Target staging architecture
+-
++ 
+  ```text
+  Browser ──/api/*──> Vercel STAGING project (Preview deployment)
+ -                      │  server-side rewrite, injects X-Sentinel-Proxy-Auth
+@@ -746,7 +757,7 @@ index 06fac11..a8b8df3 100644
+                      Render STAGING backend ──> Render STAGING Postgres
+                      (ai-phishing-detector-backend-staging)
+  ```
+-
++ 
+ -Isolation from production rests on all of the following; removing any one of
+ -them breaks the guarantee:
+ +Every isolation guarantee below holds **only when both the repository contract
+@@ -890,8 +901,7 @@ index 06fac11..a8b8df3 100644
+ +  established, inaccessible project, or UI/API conflict => **`BLOCKED`**.
+ +
+ +#### 4.1.3 Render service read-back
+-
+--| Boundary | Mechanism |
+++
+ +- **Role:** Inventory operator.
+ +- **Action (`[API]` + `[Dashboard]`):**
+ +  1. For each enumerated Render workspace, call `GET /v1/services` with
+@@ -924,7 +934,8 @@ index 06fac11..a8b8df3 100644
+ +  effective branch, branch source, live trigger, filters, and preview state.
+ +- **Failure outcome:** UI/API disagreement, unreadable branch/trigger, or
+ +  incomplete pagination => **`BLOCKED`**.
+-+
++ 
++-| Boundary | Mechanism |
+ +#### 4.1.4 Render Blueprint inventory and initial-sync read-back
+ +
+ +Use the exact authoritative Render Blueprint API contracts — do **not** confuse
+@@ -7146,7 +7157,7 @@ index 06fac11..a8b8df3 100644
+ +[ "$N34T" = "OK" ] && [ "$N34T_LINE" = "15 $P15 -" ] && ok "N34-t base_map_validate MERGE missing-bases: single accepted pair emitted verbatim with the '-' sentinel (AUD-04 ordering preserved)" || bad "N34-t=$N34T line=$N34T_LINE"
+ +
+ +# ---- Part N35 — Portability remediation: AUD-06, AUD-07, AUD-08 ----
+-+hdr "Part N35 — AUD-06 Base64 probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed, AUD-08 canon3.awk NUL/dynamic-RS preflight"
+++hdr "Part N35 — AUD-06 Base64 probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed, AUD-08 canon3.awk NUL/dynamic-RS preflight + BusyBox awk applet-availability gate"
+ +N35="$WORK/n35"; mkdir -p "$N35" || exit 2
+ +A06_RAW='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_sentinel'
+ +A06_EXP='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL19zZW50aW5lbA=='
+@@ -7458,6 +7469,54 @@ index 06fac11..a8b8df3 100644
+ +# A candidate is accepted as a native unsupported AWK ONLY when the actual
+ +# preflight exits nonzero with the exact unsupported-capability diagnostic;
+ +# unrelated execution errors are never accepted as unsupported capability.
+++# Reusable BusyBox awk-applet availability check. A BusyBox binary may be
+++# compiled WITHOUT the awk applet; mere existence of the binary (or of a
+++# wrapper around `busybox awk`) is NOT proof that awk works. This check runs
+++# the applet on a harmless program and requires the exact smoke contract:
+++# exit status 0, stdout exactly A08B_BUSYBOX_AWK_PRESENT, empty stderr.
+++# Returns 0 when the applet exists and works; 1 otherwise. No GNU-specific
+++# shell features; scratch under $WORK/bb-awk-applet.XXXXXX (mktemp), always removed.
+++busybox_awk_applet_available(){ # bb_path -> 0 ok, 1 unavailable
+++  _bb=$1
+++  [ -x "$_bb" ] || return 1
+++  _sr=$(mktemp -d "${WORK}/bb-awk-applet.XXXXXX" 2>/dev/null) || return 1
+++  if "$_bb" awk 'BEGIN { print "A08B_BUSYBOX_AWK_PRESENT" }' </dev/null >"$_sr/out" 2>"$_sr/err"; then
+++    _rc=0
+++  else
+++    _rc=$?
+++  fi
+++  _out=$(cat "$_sr/out"); _err=$(cat "$_sr/err")
+++  rm -rf "$_sr"
+++  if [ "$_rc" -eq 0 ] && [ "$_out" = "A08B_BUSYBOX_AWK_PRESENT" ] && [ -z "$_err" ]; then
+++    return 0
+++  fi
+++  return 1
+++}
+++
+++# Consider BusyBox as a native-unsupported-AWK candidate. Only called when no
+++# native candidate was identified. Requires the applet to exist and run before
+++# its capability probe; accepts ONLY nonzero exit with the exact
+++# ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported diagnostic. A missing applet is
+++# NEVER proof of unsupported capability. Returns 0 when accepted, 1 otherwise.
+++a08b_consider_busybox(){
+++  REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
+++  if [ -z "$REAL_BUSYBOX" ]; then return 1; fi
+++  if ! busybox_awk_applet_available "$REAL_BUSYBOX"; then return 1; fi
+++  mkdir -p "$N35/bin-busybox-awk"
+++  cat > "$N35/bin-busybox-awk/awk" <<EOF
+++#!$REAL_SH
+++exec "$REAL_BUSYBOX" awk "\$@"
+++EOF
+++  chmod +x "$N35/bin-busybox-awk/awk"
+++  _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
+++  if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+++    A08B_NATIVE="$N35/bin-busybox-awk/awk"
+++    A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
+++    return 0
+++  fi
+++  return 1
+++}
+++
+ +a08b_find_native_awk(){ # real_awk -> 0 sets A08B_NATIVE + A08B_NATIVE_NAME; 1 none
+ +  A08B_NATIVE=""
+ +  A08B_NATIVE_NAME=""
+@@ -7492,26 +7551,28 @@ index 06fac11..a8b8df3 100644
+ +  done
+ +  return 1
+ +}
+++# Candidate selection, in order: (1) harness-resolved REAL_AWK through the
+++# actual canon3_awk_preflight; (2) other installed named candidates
+++# (original-awk, goawk, nawk, mawk, gawk), skipping resolved paths already
+++# checked; (3) BusyBox ONLY when no native unsupported candidate was found -
+++# and only after its awk applet is verified present and working; (4) the
+++# documented deterministic compatibility shim (labeled simulated). An
+++# unsupported-capability classification requires the ACTUAL preflight to
+++# return nonzero with exactly ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported.
+++a08b_select(){ # real_awk -> 0 native-unsupported identified (A08B_NATIVE[_NAME] set); 1 none (shim selected)
+++  A08B_NATIVE=""
+++  A08B_NATIVE_NAME=""
+++  if a08b_find_native_awk "$1"; then
+++    return 0
+++  fi
+++  if a08b_consider_busybox; then
+++    return 0
+++  fi
+++  return 1
+++}
+ +A08B_NATIVE=""
+ +A08B_NATIVE_NAME=""
+-+if a08b_find_native_awk "$REAL_AWK"; then
+-+  :
+-+else
+-+  REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
+-+  if [ -n "$REAL_BUSYBOX" ]; then
+-+    mkdir -p "$N35/bin-busybox-awk"
+-+    cat > "$N35/bin-busybox-awk/awk" <<EOF
+-+#!$REAL_SH
+-+exec "$REAL_BUSYBOX" awk "\$@"
+-+EOF
+-+    chmod +x "$N35/bin-busybox-awk/awk"
+-+    _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
+-+    if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+-+      A08B_NATIVE="$N35/bin-busybox-awk/awk"
+-+      A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
+-+    fi
+-+  fi
+-+fi
+++a08b_select "$REAL_AWK"
+ +if [ -n "$A08B_NATIVE" ]; then
+ +  cat > "$N35/bin-bad-awk-nl/awk" <<EOF
+ +#!$REAL_SH
+@@ -7600,7 +7661,12 @@ index 06fac11..a8b8df3 100644
+ +  export PATH
+ +  WORK="$A08B_GAP_TMP"
+ +  export WORK
+-+  a08b_find_native_awk "$A08B_GAP_BIN/awk"; _grc=$?
+++  # resolve the fixture awk exactly as the harness resolves REAL_AWK: command -v
+++  # through the controlled fixture PATH, then pass the RESOLVED path into the
+++  # actual discovery function (never a hard-coded fixture path)
+++  _resolved=$(command -v awk 2>/dev/null || true)
+++  printf 'resolved=%s\n' "$_resolved"
+++  a08b_find_native_awk "$_resolved"; _grc=$?
+ +  printf 'rc=%s\n' "$_grc"
+ +  printf 'native=%s\n' "$A08B_NATIVE"
+ +  printf 'name=%s\n' "$A08B_NATIVE_NAME"
+@@ -7608,6 +7674,7 @@ index 06fac11..a8b8df3 100644
+ +    if command -v "$_n" >/dev/null 2>&1; then printf 'unexpected=%s\n' "$_n"; fi
+ +  done
+ +) > "$A08B_GAP/result" 2> "$A08B_GAP/err"
+++A08B_GAP_RESOLVED=$(sed -n 's/^resolved=//p' "$A08B_GAP/result")
+ +A08B_GAP_RC=$(sed -n 's/^rc=//p' "$A08B_GAP/result")
+ +A08B_GAP_NATIVE=$(sed -n 's/^native=//p' "$A08B_GAP/result")
+ +A08B_GAP_NAME=$(sed -n 's/^name=//p' "$A08B_GAP/result")
+@@ -7621,12 +7688,13 @@ index 06fac11..a8b8df3 100644
+ +   && [ "$A08B_LEFT" -eq 0 ] && [ "$A08B_ORD_RC" -eq 0 ] \
+ +   && cmp -s "$N35/a08b.ord.out" "$N35/a08b.ord.exp" \
+ +   && [ "$A08B_GAP_PRE_RC" -ne 0 ] && [ "$A08B_GAP_PRE_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] \
+++   && [ "$A08B_GAP_RESOLVED" = "$A08B_GAP_BIN/awk" ] \
+ +   && [ "$A08B_GAP_RC" -eq 0 ] && [ "$A08B_GAP_NATIVE" = "$A08B_GAP_BIN/awk" ] \
+ +   && [ "$A08B_GAP_NAME" = "$A08B_GAP_EXPECT_NAME" ] \
+ +   && [ -z "$A08B_GAP_UNEXPECTED" ] && [ "$A08B_GAP_LEFT" -eq 0 ] \
+ +   && [ "$A08B_GAP_ORD_RC" -eq 0 ] \
+ +   && cmp -s "$A08B_GAP/ord.out" "$A08B_GAP/ord.exp"; then
+-+  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left); REAL_AWK-first discovery regression selected the resolved awk candidate as native (not simulated) when it was the only exposed unsupported candidate"
+++  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left); REAL_AWK-first discovery regression resolved the fixture awk through command -v inside the controlled fixture PATH (resolved to the fixture awk), confirmed the named candidates and busybox are absent there, and the actual discovery function selected the resolved awk as native (not simulated)"
+ +else
+ +  bad "A08-b kind=[$A08B_KIND] rc=$A08B_RC err=[$A08B_ERR] leftovers=$A08B_LEFT ord_rc=$A08B_ORD_RC gap_pre_rc=$A08B_GAP_PRE_RC gap_pre_err=[$A08B_GAP_PRE_ERR] gap_pre_left=$A08B_GAP_PRE_LEFT gap_rc=$A08B_GAP_RC gap_native=[$A08B_GAP_NATIVE] gap_name=[$A08B_GAP_NAME] expected_name=[$A08B_GAP_EXPECT_NAME] gap_unexpected=[$A08B_GAP_UNEXPECTED] gap_left=$A08B_GAP_LEFT gap_ord_rc=$A08B_GAP_ORD_RC ord=[$(cat "$N35/a08b.ord.out" 2>/dev/null)] gap_ord=[$(cat "$A08B_GAP/ord.out" 2>/dev/null)] gap_err=[$(cat "$A08B_GAP/err" 2>/dev/null)]"
+ +fi
+@@ -7716,6 +7784,77 @@ index 06fac11..a8b8df3 100644
+ +  bad "A08-h rc=$A08H_RC err=[$A08H_ERR]"
+ +fi
+ +
+++# A08-i: BusyBox installed WITHOUT its awk applet (deterministic fake on a
+++# controlled PATH - the host's real busybox, including any awk applet it has,
+++# is NOT used; NOT a native unsupported AWK binary). The named candidates AND
+++# 'awk' must be absent from the fixture PATH (recorded as 'unexpected' if not);
+++# busybox is expected and present as the fixture under test. Test scaffolding,
+++# not a native binary.
+++A08I_DIR="$N35/a08i-busybox-no-applet"
+++A08I_BIN="$A08I_DIR/bin"
+++A08I_TMP="$A08I_DIR/tmp"
+++mkdir -p "$A08I_BIN" "$A08I_TMP"
+++cat > "$A08I_BIN/busybox" <<EOF
+++#!$REAL_SH
+++# Deterministic fake BusyBox v1.36.1-style multi-call binary compiled WITHOUT
+++# the awk applet (test scaffolding, NOT a real BusyBox, NOT an unsupported
+++# AWK): every applet invocation fails exactly like an uncompiled applet -
+++# nonzero exit, diagnostic on stderr, nothing on stdout.
+++echo "fakesys/busybox: applet not found" >&2
+++exit 127
+++EOF
+++chmod +x "$A08I_BIN/busybox"
+++REAL_MKTEMP_A08I=$(command -v mktemp 2>/dev/null || true)
+++REAL_CMP_A08I=$(command -v cmp 2>/dev/null || true)
+++REAL_RM_A08I=$(command -v rm 2>/dev/null || true)
+++for _pair in mktemp cmp rm; do
+++  case $_pair in
+++    mktemp) _tool=$REAL_MKTEMP_A08I ;;
+++    cmp)    _tool=$REAL_CMP_A08I ;;
+++    rm)     _tool=$REAL_RM_A08I ;;
+++  esac
+++  cat > "$A08I_BIN/$_pair" <<EOF
+++#!$REAL_SH
+++exec "$_tool" "\$@"
+++EOF
+++  chmod +x "$A08I_BIN/$_pair"
+++done
+++A08I_BB=$(PATH="$A08I_BIN" command -v busybox 2>/dev/null || true)
+++printf 'a\nb\n' | PATH="$A08I_BIN" "$A08I_BB" awk '{print "ord:" $0}' >"$A08I_DIR/applet.out" 2>"$A08I_DIR/applet.err"; A08I_APP_RC=$?
+++A08I_APP_OUT=$(cat "$A08I_DIR/applet.out"); A08I_APP_ERR=$(cat "$A08I_DIR/applet.err")
+++busybox_awk_applet_available "$A08I_BB"; A08I_CHK_RC=$?
+++(
+++  PATH="$A08I_BIN"
+++  export PATH
+++  WORK="$A08I_TMP"
+++  export WORK
+++  a08b_consider_busybox; printf 'consider_rc=%s\n' "$?"
+++  a08b_select "$REAL_AWK"; printf 'select_rc=%s\n' "$?"
+++  printf 'native=%s\n' "$A08B_NATIVE"
+++  printf 'name=%s\n' "$A08B_NATIVE_NAME"
+++  for _n in original-awk goawk nawk mawk gawk awk; do
+++    if command -v "$_n" >/dev/null 2>&1; then printf 'unexpected=%s\n' "$_n"; fi
+++  done
+++) > "$A08I_DIR/result" 2> "$A08I_DIR/err"
+++A08I_CONSIDER_RC=$(sed -n 's/^consider_rc=//p' "$A08I_DIR/result")
+++A08I_SELECT_RC=$(sed -n 's/^select_rc=//p' "$A08I_DIR/result")
+++A08I_NATIVE=$(sed -n 's/^native=//p' "$A08I_DIR/result")
+++A08I_NAME=$(sed -n 's/^name=//p' "$A08I_DIR/result")
+++A08I_UNEXPECTED=$(sed -n 's/^unexpected=//p' "$A08I_DIR/result" | tr '\n' ' ')
+++A08I_LEFT=$(find "$A08I_TMP" -mindepth 1 2>/dev/null | wc -l)
+++A08I_ORD=$(printf 'a,b\n' | "$N35/bin-bad-awk-nl/awk" -F, '{print $2}' 2>/dev/null); A08I_ORD_RC=$?
+++if [ -n "$A08I_BB" ] && [ -x "$A08I_BB" ] \
+++   && [ "$A08I_APP_RC" -ne 0 ] && [ -z "$A08I_APP_OUT" ] && [ -n "$A08I_APP_ERR" ] \
+++   && [ "$A08I_CHK_RC" -ne 0 ] \
+++   && [ "$A08I_CONSIDER_RC" -ne 0 ] \
+++   && [ "$A08I_SELECT_RC" -eq 1 ] && [ -z "$A08I_NATIVE" ] && [ -z "$A08I_NAME" ] \
+++   && [ -z "$A08I_UNEXPECTED" ] && [ "$A08I_LEFT" -eq 0 ] \
+++   && [ "$A08I_ORD_RC" -eq 0 ] && [ "$A08I_ORD" = "b" ]; then
+++  ok "A08-i fake BusyBox without its awk applet (deterministic fixture; host BusyBox not used): discoverable via command -v in the controlled PATH; applet invocation fails (rc != 0, diagnostic on stderr, stdout empty); busybox_awk_applet_available rejects it (rc != 0); a08b_consider_busybox rejects it (rc != 0) and never classifies it as native unsupported AWK; a08b_select returns 1 (no native unsupported candidate - named candidates and busybox confirmed absent from the fixture PATH) so the documented compatibility shim is selected; ordinary awk invocation through the selected fixture intact; preflight scratch cleaned (0 leftovers)"
+++else
+++  bad "A08-i bb=[$A08I_BB] applet_rc=$A08I_APP_RC applet_out=[$A08I_APP_OUT] applet_err=[$A08I_APP_ERR] chk_rc=$A08I_CHK_RC consider_rc=$A08I_CONSIDER_RC select_rc=$A08I_SELECT_RC native=[$A08I_NATIVE] name=[$A08I_NAME] unexpected=[$A08I_UNEXPECTED] left=$A08I_LEFT ord_rc=$A08I_ORD_RC ord=[$A08I_ORD] err=[$(cat "$A08I_DIR/err" 2>/dev/null)]"
+++fi
+++
+ +cd "$WORK" 2>/dev/null || cd /
+ +cd "$WORK" 2>/dev/null || cd /
+ +cd "$WORK" 2>/dev/null || cd /
+@@ -9486,7 +9625,7 @@ index 06fac11..a8b8df3 100644
+ +  backslash-t argument, compare the emitted TSV byte-for-byte (including
+ +  empty fields and a non-matching row), verify a valid two-kind collection
+ +  with `ledger_verify=OK` (A07-b2), apply a static guard to the extracted
+-+  collector, and force a `sed` failure. A08-a–A08-h (8 static sites) cover
+++  collector, and force a `sed` failure. A08-a–A08-i (9 static sites) cover
+ +  the active awk, an unsupported-AWK test that deliberately fails the
+ +  actual `canon3_awk_preflight` NUL/dynamic-`RS` capability gate (A08-b:
+ +  the harness-resolved `$REAL_AWK` is tested first with the actual
+@@ -9496,9 +9635,14 @@ index 06fac11..a8b8df3 100644
+ +  preflight exits nonzero with the exact
+ +  `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported` diagnostic; the BusyBox awk
+ +  applet is considered only when no native unsupported candidate was
+-+  identified and only if that applet actually fails the probe; the
+-+  documented deterministic probe-intercepting compatibility shim is the
+-+  final fallback. The assertion label states native versus simulated,
+++  identified, only after a reusable applet-availability check
+++  (`busybox_awk_applet_available()`) verifies the applet exists and runs
+++  (exact smoke contract: exit status zero, stdout exactly
+++  `A08B_BUSYBOX_AWK_PRESENT`, empty stderr — a BusyBox binary compiled
+++  WITHOUT the awk applet fails this check and is never classified as
+++  native unsupported AWK), and only if that applet actually fails the
+++  probe; the documented deterministic probe-intercepting compatibility
+++  shim is the final fallback. The assertion label states native versus simulated,
+ +  checks the nonzero rejection diagnostic, verifies preflight scratch
+ +  cleanup, proves an ordinary awk invocation still works, and includes an
+ +  isolated REAL_AWK-only discovery regression: a fixture exposing only an
+@@ -9515,7 +9659,16 @@ index 06fac11..a8b8df3 100644
+ +  NOT a frozen pre-remediation serializer baseline comparison), explicit
+ +  `gawk`/`mawk` probes where installed (A08-g is a loop: one execution per
+ +  installed supported AWK implementation), and a compatibility shim that
+-+  rewrites `RS="\0"` to `RS="\n"` (A08-h; not a native binary).
+++  rewrites `RS="\0"` to `RS="\n"` (A08-h; not a native binary), and a
+++  deterministic fake BusyBox without its awk applet (A08-i; a controlled
+++  fixture PATH exposes only the fake `busybox` plus `mktemp`/`cmp`/`rm`
+++  wrappers — no `awk`, no named candidates; host BusyBox not used): the
+++  fake is discoverable via `command -v`, its applet invocation fails,
+++  `busybox_awk_applet_available()` rejects it, candidate selection
+++  (`a08b_select()`) skips it and returns 1 — i.e. the documented
+++  compatibility shim path is selected — it is never classified as native
+++  unsupported AWK, ordinary awk invocation through the selected fixture
+++  still works, and preflight scratch is cleaned (0 leftovers).
+ +- **Execution record (UTC 2026-12-29T13:41Z; follow-up corrected candidate).**
+ +  The complete fenced harness source was extracted verbatim from this
+ +  document and executed in Ubuntu 26.04.1 LTS (WSL2, Linux
+@@ -9564,6 +9717,84 @@ index 06fac11..a8b8df3 100644
+ +  were **NOT EXECUTED**; no native BSD/macOS/BusyBox or native
+ +  unsupported-AWK compatibility is claimed.
+ +
+++- **Execution record (UTC 2026-12-29T15:35Z; BusyBox applet-detection correction — this revision; rebuild export).**
+++  The complete fenced harness source was extracted verbatim from this
+++  document (fence-block extraction) and executed in Debian GNU/Linux
+++  12 (bookworm), host kernel `6.1.158+ #1 SMP PREEMPT_DYNAMIC x86_64` —
+++  **NOT WSL; no Windows/MSYS2** — with `dash 0.5.12-2` (`posix-sh`),
+++  `bash 5.2.15-2+b13` (`5.2.15(1)-release`), awk = **`mawk 1.3.4
+++  20200120`** (`/usr/bin/awk` → mawk; **gawk is NOT installed**),
+++  `git 2.39.5` (`1:2.39.5-0+deb12u3`), GNU `sed 4.9`, GNU coreutils
+++  9.1 (`base64`, `sha256sum`), `openssl 3.0.20`,
+++  `BusyBox v1.36.1 (2026-04-09 10:34:48 UTC) multi-call binary` **with
+++  the awk applet compiled in** (the host `busybox` is exercised only as
+++  the A08-b capability-rejection example described below; the A08-i
+++  regression uses its own deterministic fake BusyBox fixture on a
+++  controlled `PATH`), locales `C` and `C.utf8`: **536 passed, 0 failed,
+++  exit 0** under all four invocations — `dash re01-harness-v1.3.8.sh`
+++  (`utc=2026-12-29T15:35:02Z`), `bash re01-harness-v1.3.8.sh`
+++  (`utc=2026-12-29T15:35:25Z`), `LC_ALL=C.utf8 dash
+++  re01-harness-v1.3.8.sh` (`utc=2026-12-29T15:35:54Z`), and
+++  `LC_ALL=C.utf8 bash re01-harness-v1.3.8.sh`
+++  (`utc=2026-12-29T15:36:15Z`). Commands: the fenced `sh` block was
+++  saved as `re01-harness-v1.3.8.sh` (the exact hyphenated filename, as
+++  documented) and invoked as shown; every run printed `RESULT: 536
+++  passed, 0 failed` and exited 0.
+++  Accounting: 503 preserved assertions + 33 Part N35 executions =
+++  **536 total**. Part N35 has **33 distinct static assertion sites**
+++  (19 AUD-06 + 5 AUD-07 + 9 AUD-08); `A08-g` is a loop executed once
+++  per installed supported AWK implementation — it executed for `mawk`
+++  only, because **gawk is not installed in this environment**
+++  (`SKIPPED: A08-g-gawk` appears in every run). In an environment with
+++  BOTH `gawk` and `mawk` installed, A08-g executes twice ⇒ 34 Part N35
+++  executions ⇒ **537 total (expected accounting — NOT executed here,
+++  not claimed as a measured result)**.
+++  **A08-i (new):** PASS — the deterministic fake BusyBox without its
+++  awk applet (controlled `PATH` exposing only the fake `busybox` plus
+++  `mktemp`/`cmp`/`rm` wrappers; the host BusyBox binary is not used) is
+++  discoverable via `command -v`; its awk applet invocation fails
+++  (rc ≠ 0, diagnostic on stderr, stdout empty);
+++  `busybox_awk_applet_available()` rejects it (rc ≠ 0);
+++  `a08b_consider_busybox()` rejects it (rc ≠ 0) and never classifies it
+++  as native unsupported AWK; `a08b_select()` skips it (rc = 1) so the
+++  documented compatibility shim is selected; ordinary awk invocation
+++  through the selected fixture still works (`-F, '{print $2}'` → `b`);
+++  preflight scratch cleaned (0 leftovers).
+++  **A08-b on this host:** the harness-resolved `$REAL_AWK`
+++  (`/usr/bin/awk` → mawk) PASSED the actual capability gate; the named
+++  candidates `original-awk`, `goawk`, `nawk` and `gawk` are absent and
+++  `mawk` resolves to the already-checked `/usr/bin/mawk`; **the host
+++  BusyBox v1.36.1 awk applet EXISTS but fails the actual canon3
+++  NUL/dynamic-`RS` capability gate**, so A08-b here selected a native
+++  unsupported candidate — `busybox awk applet (wrapper ->
+++  /usr/bin/busybox awk)` — and the pass-through fixture was exercised
+++  end to end (ordinary invocation intact; preflight scratch cleaned;
+++  label states native, not simulated). This is the real-binary behavior
+++  of this host's BusyBox applet only; no BusyBox result is claimed for
+++  any other environment.
+++  **A08-b's REAL_AWK-only discovery regression (improved):** the
+++  controlled fixture `PATH` exposes only an unsupported `awk` command
+++  plus `mktemp`/`cmp`/`rm` wrappers; the fixture executable is resolved
+++  via `command -v awk` within that `PATH` and the RESOLVED path is
+++  passed into the actual discovery function; the named candidates and
+++  `busybox` are confirmed absent from the fixture `PATH`
+++  (`unexpected=` empty); the resolved candidate is selected as native
+++  (not simulated); ordinary invocation through the fixture intact.
+++  RE-02 (corrected script, Section 10.6 POSIX block unchanged) passed
+++  **16/16, exit 0** under `dash 0.5.12-2` and `bash 5.2.15-2+b13` on
+++  this host. The executed file is the exact fenced source: SHA-256
+++  `694be46b40c5a5a13a0f472fa5052096f08e8d7080e4791614c7f6d4e0e01d4d`,
+++  5,317 lines, 391,670 bytes; the embedded source is verified
+++  byte-identical (`cmp`) to the executed file.
+++  **NOT EXECUTED in this correction:** WSL Ubuntu (no WSL here — the
+++  WSL record above is historical for the pre-A08-i harness and does
+++  not validate this revision); Windows/MSYS2 (no MSYS2 — likewise
+++  historical); `gawk` (not installed; `A08-g-gawk` skipped);
+++  `git 2.38.5` (not available); native BSD/macOS utilities; a native
+++  unsupported AWK other than the host BusyBox applet case documented
+++  above. No new WSL/Windows/MSYS2 claim is made. All runs are
+++  `FIXTURE_ONLY`; live GitHub configuration remains unverified.
+++
+ +---
+ +
+ +## 5. Prerequisites and production-resource topology (post-merge)
+diff --git a/audit-artifacts/pr-17/phase-1/remediated-preview-deployment.md b/audit-artifacts/pr-17/phase-1/remediated-preview-deployment.md
+index a8b8df3..bf316a7 100644
+--- a/audit-artifacts/pr-17/phase-1/remediated-preview-deployment.md
++++ b/audit-artifacts/pr-17/phase-1/remediated-preview-deployment.md
+@@ -317,17 +317,28 @@ back unexpected deployments.
+ > probing and `BB64_TOOL` allowlist; AUD-07 POSIX literal-TAB collector
+ > `sed`; AUD-08 `canon3.awk` NUL/dynamic-`RS` runtime preflight; A08-b
+ > probes the harness-resolved `REAL_AWK` first, then named alternatives,
+-> BusyBox only if no native unsupported candidate is found, and the
+-> deterministic compatibility shim last) — 32
+-> **static assertion sites** in the new Part N35 (19 AUD-06 + 5 AUD-07 +
+-> 8 AUD-08; `A08-g` is a loop executed once per installed supported AWK
+-> implementation), giving 33 Part N35 executions in WSL Ubuntu with both
+-> `gawk` and `mawk`; the complete harness executed **536 passed, 0 failed**
++> BusyBox only if no native unsupported candidate is found — and only
++> after a reusable applet-availability check
++> (`busybox_awk_applet_available()`) verifies the applet exists and runs
++> with exact smoke output and empty stderr; BusyBox installed without its
++> AWK applet is rejected and is never classified as native unsupported
++> AWK (A08-i) — and the
++> deterministic compatibility shim last) — 33
++> **static assertion sites** in Part N35 (19 AUD-06 + 5 AUD-07 +
++> 9 AUD-08; `A08-g` is a loop executed once per installed supported AWK
++> implementation), giving 34 Part N35 executions in environments with
++> both `gawk` and `mawk` installed; the complete harness of the prior
++> (pre-A08-i) revision executed **536 passed, 0 failed**
+ > under `dash` and `bash` (default `gawk`, plus `mawk` active under `dash`)
+ > in Ubuntu 26.04.1 LTS (WSL2) with both AWK implementations (503 preserved
+-> assertions + 33 Part N35 executions; see Section 4.8). The
+-> Windows/MSYS2 full-harness N35 matrix was NOT RUN in this correction;
+-> corrected RE-02 passed 16/16 under Bash and Dash on Windows/MSYS2.
++> assertions + 33 Part N35 executions; see the first dated execution record
++> in Section 4.8 — historical, not re-executed for the A08-i correction).
++> The A08-i-corrected harness is recorded in the second dated execution
++> record in Section 4.8 (this correction). The
++> Windows/MSYS2 full-harness N35 matrix was NOT RUN in either correction;
++> corrected RE-02 passed 16/16 under Bash and Dash on Windows/MSYS2 (prior
++> correction; 16/16 also re-verified under Bash and Dash on Debian 12 for
++> this correction).
+ > Live merge-queue and required-check configuration remains
+ > **unverified** from the authoring environment (branch-protection API:
+ > HTTP 403 "Resource not accessible by integration"; rulesets endpoints:
+@@ -6885,7 +6896,7 @@ N34T_LINE=$(cat "$N34F/t.pairs" 2>/dev/null)
+ [ "$N34T" = "OK" ] && [ "$N34T_LINE" = "15 $P15 -" ] && ok "N34-t base_map_validate MERGE missing-bases: single accepted pair emitted verbatim with the '-' sentinel (AUD-04 ordering preserved)" || bad "N34-t=$N34T line=$N34T_LINE"
+ 
+ # ---- Part N35 — Portability remediation: AUD-06, AUD-07, AUD-08 ----
+-hdr "Part N35 — AUD-06 Base64 probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed, AUD-08 canon3.awk NUL/dynamic-RS preflight"
++hdr "Part N35 — AUD-06 Base64 probing & BB64_TOOL allowlist, AUD-07 POSIX literal-TAB collector sed, AUD-08 canon3.awk NUL/dynamic-RS preflight + BusyBox awk applet-availability gate"
+ N35="$WORK/n35"; mkdir -p "$N35" || exit 2
+ A06_RAW='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_sentinel'
+ A06_EXP='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL19zZW50aW5lbA=='
+@@ -7197,6 +7208,54 @@ mkdir -p "$N35/bin-bad-awk-nl" "$N35/bin-bad-awk-zero" "$N35/empty-tmp"
+ # A candidate is accepted as a native unsupported AWK ONLY when the actual
+ # preflight exits nonzero with the exact unsupported-capability diagnostic;
+ # unrelated execution errors are never accepted as unsupported capability.
++# Reusable BusyBox awk-applet availability check. A BusyBox binary may be
++# compiled WITHOUT the awk applet; mere existence of the binary (or of a
++# wrapper around `busybox awk`) is NOT proof that awk works. This check runs
++# the applet on a harmless program and requires the exact smoke contract:
++# exit status 0, stdout exactly A08B_BUSYBOX_AWK_PRESENT, empty stderr.
++# Returns 0 when the applet exists and works; 1 otherwise. No GNU-specific
++# shell features; scratch under $WORK/bb-awk-applet.XXXXXX (mktemp), always removed.
++busybox_awk_applet_available(){ # bb_path -> 0 ok, 1 unavailable
++  _bb=$1
++  [ -x "$_bb" ] || return 1
++  _sr=$(mktemp -d "${WORK}/bb-awk-applet.XXXXXX" 2>/dev/null) || return 1
++  if "$_bb" awk 'BEGIN { print "A08B_BUSYBOX_AWK_PRESENT" }' </dev/null >"$_sr/out" 2>"$_sr/err"; then
++    _rc=0
++  else
++    _rc=$?
++  fi
++  _out=$(cat "$_sr/out"); _err=$(cat "$_sr/err")
++  rm -rf "$_sr"
++  if [ "$_rc" -eq 0 ] && [ "$_out" = "A08B_BUSYBOX_AWK_PRESENT" ] && [ -z "$_err" ]; then
++    return 0
++  fi
++  return 1
++}
++
++# Consider BusyBox as a native-unsupported-AWK candidate. Only called when no
++# native candidate was identified. Requires the applet to exist and run before
++# its capability probe; accepts ONLY nonzero exit with the exact
++# ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported diagnostic. A missing applet is
++# NEVER proof of unsupported capability. Returns 0 when accepted, 1 otherwise.
++a08b_consider_busybox(){
++  REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
++  if [ -z "$REAL_BUSYBOX" ]; then return 1; fi
++  if ! busybox_awk_applet_available "$REAL_BUSYBOX"; then return 1; fi
++  mkdir -p "$N35/bin-busybox-awk"
++  cat > "$N35/bin-busybox-awk/awk" <<EOF
++#!$REAL_SH
++exec "$REAL_BUSYBOX" awk "\$@"
++EOF
++  chmod +x "$N35/bin-busybox-awk/awk"
++  _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
++  if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
++    A08B_NATIVE="$N35/bin-busybox-awk/awk"
++    A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
++    return 0
++  fi
++  return 1
++}
++
+ a08b_find_native_awk(){ # real_awk -> 0 sets A08B_NATIVE + A08B_NATIVE_NAME; 1 none
+   A08B_NATIVE=""
+   A08B_NATIVE_NAME=""
+@@ -7231,26 +7290,28 @@ a08b_find_native_awk(){ # real_awk -> 0 sets A08B_NATIVE + A08B_NATIVE_NAME; 1 n
+   done
+   return 1
+ }
++# Candidate selection, in order: (1) harness-resolved REAL_AWK through the
++# actual canon3_awk_preflight; (2) other installed named candidates
++# (original-awk, goawk, nawk, mawk, gawk), skipping resolved paths already
++# checked; (3) BusyBox ONLY when no native unsupported candidate was found -
++# and only after its awk applet is verified present and working; (4) the
++# documented deterministic compatibility shim (labeled simulated). An
++# unsupported-capability classification requires the ACTUAL preflight to
++# return nonzero with exactly ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported.
++a08b_select(){ # real_awk -> 0 native-unsupported identified (A08B_NATIVE[_NAME] set); 1 none (shim selected)
++  A08B_NATIVE=""
++  A08B_NATIVE_NAME=""
++  if a08b_find_native_awk "$1"; then
++    return 0
++  fi
++  if a08b_consider_busybox; then
++    return 0
++  fi
++  return 1
++}
+ A08B_NATIVE=""
+ A08B_NATIVE_NAME=""
+-if a08b_find_native_awk "$REAL_AWK"; then
+-  :
+-else
+-  REAL_BUSYBOX=$(command -v busybox 2>/dev/null || true)
+-  if [ -n "$REAL_BUSYBOX" ]; then
+-    mkdir -p "$N35/bin-busybox-awk"
+-    cat > "$N35/bin-busybox-awk/awk" <<EOF
+-#!$REAL_SH
+-exec "$REAL_BUSYBOX" awk "\$@"
+-EOF
+-    chmod +x "$N35/bin-busybox-awk/awk"
+-    _cerr=$(canon3_awk_preflight "$N35/bin-busybox-awk/awk" C 2>&1); _crc=$?
+-    if [ "$_crc" -ne 0 ] && [ "$_cerr" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ]; then
+-      A08B_NATIVE="$N35/bin-busybox-awk/awk"
+-      A08B_NATIVE_NAME="busybox awk applet (wrapper -> $REAL_BUSYBOX awk)"
+-    fi
+-  fi
+-fi
++a08b_select "$REAL_AWK"
+ if [ -n "$A08B_NATIVE" ]; then
+   cat > "$N35/bin-bad-awk-nl/awk" <<EOF
+ #!$REAL_SH
+@@ -7339,7 +7400,12 @@ A08B_GAP_PRE_LEFT=$(find "$A08B_GAP_TMP" -mindepth 1 2>/dev/null | wc -l)
+   export PATH
+   WORK="$A08B_GAP_TMP"
+   export WORK
+-  a08b_find_native_awk "$A08B_GAP_BIN/awk"; _grc=$?
++  # resolve the fixture awk exactly as the harness resolves REAL_AWK: command -v
++  # through the controlled fixture PATH, then pass the RESOLVED path into the
++  # actual discovery function (never a hard-coded fixture path)
++  _resolved=$(command -v awk 2>/dev/null || true)
++  printf 'resolved=%s\n' "$_resolved"
++  a08b_find_native_awk "$_resolved"; _grc=$?
+   printf 'rc=%s\n' "$_grc"
+   printf 'native=%s\n' "$A08B_NATIVE"
+   printf 'name=%s\n' "$A08B_NATIVE_NAME"
+@@ -7347,6 +7413,7 @@ A08B_GAP_PRE_LEFT=$(find "$A08B_GAP_TMP" -mindepth 1 2>/dev/null | wc -l)
+     if command -v "$_n" >/dev/null 2>&1; then printf 'unexpected=%s\n' "$_n"; fi
+   done
+ ) > "$A08B_GAP/result" 2> "$A08B_GAP/err"
++A08B_GAP_RESOLVED=$(sed -n 's/^resolved=//p' "$A08B_GAP/result")
+ A08B_GAP_RC=$(sed -n 's/^rc=//p' "$A08B_GAP/result")
+ A08B_GAP_NATIVE=$(sed -n 's/^native=//p' "$A08B_GAP/result")
+ A08B_GAP_NAME=$(sed -n 's/^name=//p' "$A08B_GAP/result")
+@@ -7360,12 +7427,13 @@ if [ "$A08B_RC" -ne 0 ] && [ "$A08B_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsu
+    && [ "$A08B_LEFT" -eq 0 ] && [ "$A08B_ORD_RC" -eq 0 ] \
+    && cmp -s "$N35/a08b.ord.out" "$N35/a08b.ord.exp" \
+    && [ "$A08B_GAP_PRE_RC" -ne 0 ] && [ "$A08B_GAP_PRE_ERR" = "ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported" ] \
++   && [ "$A08B_GAP_RESOLVED" = "$A08B_GAP_BIN/awk" ] \
+    && [ "$A08B_GAP_RC" -eq 0 ] && [ "$A08B_GAP_NATIVE" = "$A08B_GAP_BIN/awk" ] \
+    && [ "$A08B_GAP_NAME" = "$A08B_GAP_EXPECT_NAME" ] \
+    && [ -z "$A08B_GAP_UNEXPECTED" ] && [ "$A08B_GAP_LEFT" -eq 0 ] \
+    && [ "$A08B_GAP_ORD_RC" -eq 0 ] \
+    && cmp -s "$A08B_GAP/ord.out" "$A08B_GAP/ord.exp"; then
+-  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left); REAL_AWK-first discovery regression selected the resolved awk candidate as native (not simulated) when it was the only exposed unsupported candidate"
++  ok "A08-b $A08B_KIND rejected by the actual canon3_awk_preflight NUL/dynamic-RS capability gate with ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported; ordinary awk invocation intact; preflight temp files cleaned (0 left); REAL_AWK-first discovery regression resolved the fixture awk through command -v inside the controlled fixture PATH (resolved to the fixture awk), confirmed the named candidates and busybox are absent there, and the actual discovery function selected the resolved awk as native (not simulated)"
+ else
+   bad "A08-b kind=[$A08B_KIND] rc=$A08B_RC err=[$A08B_ERR] leftovers=$A08B_LEFT ord_rc=$A08B_ORD_RC gap_pre_rc=$A08B_GAP_PRE_RC gap_pre_err=[$A08B_GAP_PRE_ERR] gap_pre_left=$A08B_GAP_PRE_LEFT gap_rc=$A08B_GAP_RC gap_native=[$A08B_GAP_NATIVE] gap_name=[$A08B_GAP_NAME] expected_name=[$A08B_GAP_EXPECT_NAME] gap_unexpected=[$A08B_GAP_UNEXPECTED] gap_left=$A08B_GAP_LEFT gap_ord_rc=$A08B_GAP_ORD_RC ord=[$(cat "$N35/a08b.ord.out" 2>/dev/null)] gap_ord=[$(cat "$A08B_GAP/ord.out" 2>/dev/null)] gap_err=[$(cat "$A08B_GAP/err" 2>/dev/null)]"
+ fi
+@@ -7455,6 +7523,77 @@ else
+   bad "A08-h rc=$A08H_RC err=[$A08H_ERR]"
+ fi
+ 
++# A08-i: BusyBox installed WITHOUT its awk applet (deterministic fake on a
++# controlled PATH - the host's real busybox, including any awk applet it has,
++# is NOT used; NOT a native unsupported AWK binary). The named candidates AND
++# 'awk' must be absent from the fixture PATH (recorded as 'unexpected' if not);
++# busybox is expected and present as the fixture under test. Test scaffolding,
++# not a native binary.
++A08I_DIR="$N35/a08i-busybox-no-applet"
++A08I_BIN="$A08I_DIR/bin"
++A08I_TMP="$A08I_DIR/tmp"
++mkdir -p "$A08I_BIN" "$A08I_TMP"
++cat > "$A08I_BIN/busybox" <<EOF
++#!$REAL_SH
++# Deterministic fake BusyBox v1.36.1-style multi-call binary compiled WITHOUT
++# the awk applet (test scaffolding, NOT a real BusyBox, NOT an unsupported
++# AWK): every applet invocation fails exactly like an uncompiled applet -
++# nonzero exit, diagnostic on stderr, nothing on stdout.
++echo "fakesys/busybox: applet not found" >&2
++exit 127
++EOF
++chmod +x "$A08I_BIN/busybox"
++REAL_MKTEMP_A08I=$(command -v mktemp 2>/dev/null || true)
++REAL_CMP_A08I=$(command -v cmp 2>/dev/null || true)
++REAL_RM_A08I=$(command -v rm 2>/dev/null || true)
++for _pair in mktemp cmp rm; do
++  case $_pair in
++    mktemp) _tool=$REAL_MKTEMP_A08I ;;
++    cmp)    _tool=$REAL_CMP_A08I ;;
++    rm)     _tool=$REAL_RM_A08I ;;
++  esac
++  cat > "$A08I_BIN/$_pair" <<EOF
++#!$REAL_SH
++exec "$_tool" "\$@"
++EOF
++  chmod +x "$A08I_BIN/$_pair"
++done
++A08I_BB=$(PATH="$A08I_BIN" command -v busybox 2>/dev/null || true)
++printf 'a\nb\n' | PATH="$A08I_BIN" "$A08I_BB" awk '{print "ord:" $0}' >"$A08I_DIR/applet.out" 2>"$A08I_DIR/applet.err"; A08I_APP_RC=$?
++A08I_APP_OUT=$(cat "$A08I_DIR/applet.out"); A08I_APP_ERR=$(cat "$A08I_DIR/applet.err")
++busybox_awk_applet_available "$A08I_BB"; A08I_CHK_RC=$?
++(
++  PATH="$A08I_BIN"
++  export PATH
++  WORK="$A08I_TMP"
++  export WORK
++  a08b_consider_busybox; printf 'consider_rc=%s\n' "$?"
++  a08b_select "$REAL_AWK"; printf 'select_rc=%s\n' "$?"
++  printf 'native=%s\n' "$A08B_NATIVE"
++  printf 'name=%s\n' "$A08B_NATIVE_NAME"
++  for _n in original-awk goawk nawk mawk gawk awk; do
++    if command -v "$_n" >/dev/null 2>&1; then printf 'unexpected=%s\n' "$_n"; fi
++  done
++) > "$A08I_DIR/result" 2> "$A08I_DIR/err"
++A08I_CONSIDER_RC=$(sed -n 's/^consider_rc=//p' "$A08I_DIR/result")
++A08I_SELECT_RC=$(sed -n 's/^select_rc=//p' "$A08I_DIR/result")
++A08I_NATIVE=$(sed -n 's/^native=//p' "$A08I_DIR/result")
++A08I_NAME=$(sed -n 's/^name=//p' "$A08I_DIR/result")
++A08I_UNEXPECTED=$(sed -n 's/^unexpected=//p' "$A08I_DIR/result" | tr '\n' ' ')
++A08I_LEFT=$(find "$A08I_TMP" -mindepth 1 2>/dev/null | wc -l)
++A08I_ORD=$(printf 'a,b\n' | "$N35/bin-bad-awk-nl/awk" -F, '{print $2}' 2>/dev/null); A08I_ORD_RC=$?
++if [ -n "$A08I_BB" ] && [ -x "$A08I_BB" ] \
++   && [ "$A08I_APP_RC" -ne 0 ] && [ -z "$A08I_APP_OUT" ] && [ -n "$A08I_APP_ERR" ] \
++   && [ "$A08I_CHK_RC" -ne 0 ] \
++   && [ "$A08I_CONSIDER_RC" -ne 0 ] \
++   && [ "$A08I_SELECT_RC" -eq 1 ] && [ -z "$A08I_NATIVE" ] && [ -z "$A08I_NAME" ] \
++   && [ -z "$A08I_UNEXPECTED" ] && [ "$A08I_LEFT" -eq 0 ] \
++   && [ "$A08I_ORD_RC" -eq 0 ] && [ "$A08I_ORD" = "b" ]; then
++  ok "A08-i fake BusyBox without its awk applet (deterministic fixture; host BusyBox not used): discoverable via command -v in the controlled PATH; applet invocation fails (rc != 0, diagnostic on stderr, stdout empty); busybox_awk_applet_available rejects it (rc != 0); a08b_consider_busybox rejects it (rc != 0) and never classifies it as native unsupported AWK; a08b_select returns 1 (no native unsupported candidate - named candidates and busybox confirmed absent from the fixture PATH) so the documented compatibility shim is selected; ordinary awk invocation through the selected fixture intact; preflight scratch cleaned (0 leftovers)"
++else
++  bad "A08-i bb=[$A08I_BB] applet_rc=$A08I_APP_RC applet_out=[$A08I_APP_OUT] applet_err=[$A08I_APP_ERR] chk_rc=$A08I_CHK_RC consider_rc=$A08I_CONSIDER_RC select_rc=$A08I_SELECT_RC native=[$A08I_NATIVE] name=[$A08I_NAME] unexpected=[$A08I_UNEXPECTED] left=$A08I_LEFT ord_rc=$A08I_ORD_RC ord=[$A08I_ORD] err=[$(cat "$A08I_DIR/err" 2>/dev/null)]"
++fi
++
+ cd "$WORK" 2>/dev/null || cd /
+ cd "$WORK" 2>/dev/null || cd /
+ cd "$WORK" 2>/dev/null || cd /
+@@ -9225,7 +9364,7 @@ AUD-12–AUD-15 remain outside this remediation.
+   backslash-t argument, compare the emitted TSV byte-for-byte (including
+   empty fields and a non-matching row), verify a valid two-kind collection
+   with `ledger_verify=OK` (A07-b2), apply a static guard to the extracted
+-  collector, and force a `sed` failure. A08-a–A08-h (8 static sites) cover
++  collector, and force a `sed` failure. A08-a–A08-i (9 static sites) cover
+   the active awk, an unsupported-AWK test that deliberately fails the
+   actual `canon3_awk_preflight` NUL/dynamic-`RS` capability gate (A08-b:
+   the harness-resolved `$REAL_AWK` is tested first with the actual
+@@ -9235,9 +9374,14 @@ AUD-12–AUD-15 remain outside this remediation.
+   preflight exits nonzero with the exact
+   `ERROR_INFRASTRUCTURE:awk-nul-rs-unsupported` diagnostic; the BusyBox awk
+   applet is considered only when no native unsupported candidate was
+-  identified and only if that applet actually fails the probe; the
+-  documented deterministic probe-intercepting compatibility shim is the
+-  final fallback. The assertion label states native versus simulated,
++  identified, only after a reusable applet-availability check
++  (`busybox_awk_applet_available()`) verifies the applet exists and runs
++  (exact smoke contract: exit status zero, stdout exactly
++  `A08B_BUSYBOX_AWK_PRESENT`, empty stderr — a BusyBox binary compiled
++  WITHOUT the awk applet fails this check and is never classified as
++  native unsupported AWK), and only if that applet actually fails the
++  probe; the documented deterministic probe-intercepting compatibility
++  shim is the final fallback. The assertion label states native versus simulated,
+   checks the nonzero rejection diagnostic, verifies preflight scratch
+   cleanup, proves an ordinary awk invocation still works, and includes an
+   isolated REAL_AWK-only discovery regression: a fixture exposing only an
+@@ -9254,7 +9398,16 @@ AUD-12–AUD-15 remain outside this remediation.
+   NOT a frozen pre-remediation serializer baseline comparison), explicit
+   `gawk`/`mawk` probes where installed (A08-g is a loop: one execution per
+   installed supported AWK implementation), and a compatibility shim that
+-  rewrites `RS="\0"` to `RS="\n"` (A08-h; not a native binary).
++  rewrites `RS="\0"` to `RS="\n"` (A08-h; not a native binary), and a
++  deterministic fake BusyBox without its awk applet (A08-i; a controlled
++  fixture PATH exposes only the fake `busybox` plus `mktemp`/`cmp`/`rm`
++  wrappers — no `awk`, no named candidates; host BusyBox not used): the
++  fake is discoverable via `command -v`, its applet invocation fails,
++  `busybox_awk_applet_available()` rejects it, candidate selection
++  (`a08b_select()`) skips it and returns 1 — i.e. the documented
++  compatibility shim path is selected — it is never classified as native
++  unsupported AWK, ordinary awk invocation through the selected fixture
++  still works, and preflight scratch is cleaned (0 leftovers).
+ - **Execution record (UTC 2026-12-29T13:41Z; follow-up corrected candidate).**
+   The complete fenced harness source was extracted verbatim from this
+   document and executed in Ubuntu 26.04.1 LTS (WSL2, Linux
+@@ -9303,6 +9456,84 @@ AUD-12–AUD-15 remain outside this remediation.
+   were **NOT EXECUTED**; no native BSD/macOS/BusyBox or native
+   unsupported-AWK compatibility is claimed.
+ 
++- **Execution record (UTC 2026-12-29T15:35Z; BusyBox applet-detection correction — this revision; rebuild export).**
++  The complete fenced harness source was extracted verbatim from this
++  document (fence-block extraction) and executed in Debian GNU/Linux
++  12 (bookworm), host kernel `6.1.158+ #1 SMP PREEMPT_DYNAMIC x86_64` —
++  **NOT WSL; no Windows/MSYS2** — with `dash 0.5.12-2` (`posix-sh`),
++  `bash 5.2.15-2+b13` (`5.2.15(1)-release`), awk = **`mawk 1.3.4
++  20200120`** (`/usr/bin/awk` → mawk; **gawk is NOT installed**),
++  `git 2.39.5` (`1:2.39.5-0+deb12u3`), GNU `sed 4.9`, GNU coreutils
++  9.1 (`base64`, `sha256sum`), `openssl 3.0.20`,
++  `BusyBox v1.36.1 (2026-04-09 10:34:48 UTC) multi-call binary` **with
++  the awk applet compiled in** (the host `busybox` is exercised only as
++  the A08-b capability-rejection example described below; the A08-i
++  regression uses its own deterministic fake BusyBox fixture on a
++  controlled `PATH`), locales `C` and `C.utf8`: **536 passed, 0 failed,
++  exit 0** under all four invocations — `dash re01-harness-v1.3.8.sh`
++  (`utc=2026-12-29T15:35:02Z`), `bash re01-harness-v1.3.8.sh`
++  (`utc=2026-12-29T15:35:25Z`), `LC_ALL=C.utf8 dash
++  re01-harness-v1.3.8.sh` (`utc=2026-12-29T15:35:54Z`), and
++  `LC_ALL=C.utf8 bash re01-harness-v1.3.8.sh`
++  (`utc=2026-12-29T15:36:15Z`). Commands: the fenced `sh` block was
++  saved as `re01-harness-v1.3.8.sh` (the exact hyphenated filename, as
++  documented) and invoked as shown; every run printed `RESULT: 536
++  passed, 0 failed` and exited 0.
++  Accounting: 503 preserved assertions + 33 Part N35 executions =
++  **536 total**. Part N35 has **33 distinct static assertion sites**
++  (19 AUD-06 + 5 AUD-07 + 9 AUD-08); `A08-g` is a loop executed once
++  per installed supported AWK implementation — it executed for `mawk`
++  only, because **gawk is not installed in this environment**
++  (`SKIPPED: A08-g-gawk` appears in every run). In an environment with
++  BOTH `gawk` and `mawk` installed, A08-g executes twice ⇒ 34 Part N35
++  executions ⇒ **537 total (expected accounting — NOT executed here,
++  not claimed as a measured result)**.
++  **A08-i (new):** PASS — the deterministic fake BusyBox without its
++  awk applet (controlled `PATH` exposing only the fake `busybox` plus
++  `mktemp`/`cmp`/`rm` wrappers; the host BusyBox binary is not used) is
++  discoverable via `command -v`; its awk applet invocation fails
++  (rc ≠ 0, diagnostic on stderr, stdout empty);
++  `busybox_awk_applet_available()` rejects it (rc ≠ 0);
++  `a08b_consider_busybox()` rejects it (rc ≠ 0) and never classifies it
++  as native unsupported AWK; `a08b_select()` skips it (rc = 1) so the
++  documented compatibility shim is selected; ordinary awk invocation
++  through the selected fixture still works (`-F, '{print $2}'` → `b`);
++  preflight scratch cleaned (0 leftovers).
++  **A08-b on this host:** the harness-resolved `$REAL_AWK`
++  (`/usr/bin/awk` → mawk) PASSED the actual capability gate; the named
++  candidates `original-awk`, `goawk`, `nawk` and `gawk` are absent and
++  `mawk` resolves to the already-checked `/usr/bin/mawk`; **the host
++  BusyBox v1.36.1 awk applet EXISTS but fails the actual canon3
++  NUL/dynamic-`RS` capability gate**, so A08-b here selected a native
++  unsupported candidate — `busybox awk applet (wrapper ->
++  /usr/bin/busybox awk)` — and the pass-through fixture was exercised
++  end to end (ordinary invocation intact; preflight scratch cleaned;
++  label states native, not simulated). This is the real-binary behavior
++  of this host's BusyBox applet only; no BusyBox result is claimed for
++  any other environment.
++  **A08-b's REAL_AWK-only discovery regression (improved):** the
++  controlled fixture `PATH` exposes only an unsupported `awk` command
++  plus `mktemp`/`cmp`/`rm` wrappers; the fixture executable is resolved
++  via `command -v awk` within that `PATH` and the RESOLVED path is
++  passed into the actual discovery function; the named candidates and
++  `busybox` are confirmed absent from the fixture `PATH`
++  (`unexpected=` empty); the resolved candidate is selected as native
++  (not simulated); ordinary invocation through the fixture intact.
++  RE-02 (corrected script, Section 10.6 POSIX block unchanged) passed
++  **16/16, exit 0** under `dash 0.5.12-2` and `bash 5.2.15-2+b13` on
++  this host. The executed file is the exact fenced source: SHA-256
++  `694be46b40c5a5a13a0f472fa5052096f08e8d7080e4791614c7f6d4e0e01d4d`,
++  5,317 lines, 391,670 bytes; the embedded source is verified
++  byte-identical (`cmp`) to the executed file.
++  **NOT EXECUTED in this correction:** WSL Ubuntu (no WSL here — the
++  WSL record above is historical for the pre-A08-i harness and does
++  not validate this revision); Windows/MSYS2 (no MSYS2 — likewise
++  historical); `gawk` (not installed; `A08-g-gawk` skipped);
++  `git 2.38.5` (not available); native BSD/macOS utilities; a native
++  unsupported AWK other than the host BusyBox applet case documented
++  above. No new WSL/Windows/MSYS2 claim is made. All runs are
++  `FIXTURE_ONLY`; live GitHub configuration remains unverified.
++
+ ---
+ 
+ ## 5. Prerequisites and production-resource topology (post-merge)
