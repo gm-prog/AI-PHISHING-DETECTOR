@@ -134,16 +134,34 @@ def analyze_url(url: str) -> Dict[str, Any]:
             })
             
         # Levenshtein distance check for typos (e.g., paypa1, chasee) - Weight: 40
-        elif len(domain) > 3 and abs(len(domain) - len(brand)) <= 2:
-            distance = calculate_levenshtein(domain, brand)
-            if distance in [1, 2]:
+        # Token-aware fallback: a hyphen-separated label token may itself be the
+        # typo (e.g. paypa1 in secure-paypa1-verification.xyz), which the
+        # whole-label comparison above misses. Same weight and Levenshtein
+        # policy (token length > 3, length delta <= 2, distance 1-2); tokens are
+        # deduplicated and at most one signal fires per brand, so repeated typo
+        # tokens cannot multiply the score. An exact brand token (distance 0)
+        # never fires here - it is already handled by brand-jacking above.
+        elif len(domain) > 3:
+            typosquat_hit = None
+            if abs(len(domain) - len(brand)) <= 2 and calculate_levenshtein(domain, brand) in [1, 2]:
+                typosquat_hit = domain
+            elif "-" in domain:
+                for token in dict.fromkeys(domain.split("-")):
+                    if len(token) > 3 and abs(len(token) - len(brand)) <= 2 and calculate_levenshtein(token, brand) in [1, 2]:
+                        typosquat_hit = token
+                        break
+            if typosquat_hit is not None:
                 has_typosquatting = True
                 base_risk += 40
+                if typosquat_hit == domain:
+                    hit_description = f"The domain '{domain}' is visually almost identical to the legitimate brand '{brand.capitalize()}', using common character substitutions or typos."
+                else:
+                    hit_description = f"The domain token '{typosquat_hit}' in '{domain}' is visually almost identical to the legitimate brand '{brand.capitalize()}', using common character substitutions or typos."
                 signals.append({
                     "id": "typosquatting_detected",
                     "severity": "high",
                     "title": f"Typosquatting Detected (Target: {brand.capitalize()})",
-                    "description": f"The domain '{domain}' is visually almost identical to the legitimate brand '{brand.capitalize()}', using common character substitutions or typos."
+                    "description": hit_description
                 })
 
     # 5. Check for excessive subdomains (e.g. auth.login.secure.pay.paypal.com.badsite.com) - Weight: 20
