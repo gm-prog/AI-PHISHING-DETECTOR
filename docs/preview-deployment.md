@@ -703,9 +703,10 @@ abbreviated SHA, a branch name, or a PR number in place of an identity field.
 - Decision status: `<PASS | BLOCKED>`
 - Repository and PR number: `gm-prog/AI-PHISHING-DETECTOR / PR #17`
 - Source branch and full PR head SHA (H): `<branch> / <40-char SHA>`
-- Target branch and full base SHA (B): `main / <40-char SHA>`
+- Target branch and full base SHA (B): `main / <40-char SHA>` (approved target base — the recorded target-base identity and fork-point input; **not** required to be an ancestor of H and never assumed to be the replay base)
+- Approved replay base SHA (R; rebase method only): `<40-char SHA | N/A>` (separately identified replay identity — the replayed chain is rooted exactly at R; normally the same approved value as B revalidated immediately before merge (Section 4.6.3 control 1), but B is described as the replay base only when the recorded evidence establishes B = R)
 - Base tree SHA (`B^{tree}`): `<40-char SHA>`
-- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered git rev-list --reverse B..H; per commit: SHA + subject + git patch-id (diagnostic only) + SHA-256 of the canonical raw tree-delta serialization from canonical form v3 — pinned: LC_ALL=C and GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM=/dev/null; git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id <sha>^1 <sha> written to a uniquely created temp file, git exit code checked before any hashing; the NUL-delimited raw records are parsed by the embedded deterministic serializer into a length-prefixed serialization of old/new modes, status, exact path bytes, full object ids and SHA-256 digests of old/new blob contents (gitlinks record the object id only; symlinks hash target bytes; any other mode/status ⇒ BLOCKED), hashed via a documented tool (sha256sum | shasum -a 256 | openssl dgst -sha256 on POSIX — OpenSSL parses the hex digest after '=' — Get-FileHash -Algorithm SHA256 on Windows, unverified in Arena) with every digest validated as exactly 64 lowercase hex characters; attributes (.gitattributes, .git/info/attributes, core.attributesFile, diff drivers, textconv) cannot affect form v3 (harness Part E, E19); verified byte-identical across repeated runs and across git 2.38.5 and 2.39.5; git version recorded (documented floor git ≥ 2.38, verified on 2.38.5 and 2.39.5); count N; merge commits flagged>` (commands: git-rev-list(1), gitpatchid(1), git-diff-tree(1))
+- Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered git rev-list --reverse F..H (F = unique fork point, `git merge-base --all B H` — exactly one result required, zero/multiple ⇒ BLOCKED; B need not be an ancestor of H — Section 5.1 step 7); per commit: SHA + subject + git patch-id (diagnostic only) + SHA-256 of the canonical raw tree-delta serialization from canonical form v3 — pinned: LC_ALL=C and GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM=/dev/null; git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id <sha>^1 <sha> written to a uniquely created temp file, git exit code checked before any hashing; the NUL-delimited raw records are parsed by the embedded deterministic serializer into a length-prefixed serialization of old/new modes, status, exact path bytes, full object ids and SHA-256 digests of old/new blob contents (gitlinks record the object id only; symlinks hash target bytes; any other mode/status ⇒ BLOCKED), hashed via a documented tool (sha256sum | shasum -a 256 | openssl dgst -sha256 on POSIX — OpenSSL parses the hex digest after '=' — Get-FileHash -Algorithm SHA256 on Windows, unverified in Arena) with every digest validated as exactly 64 lowercase hex characters; attributes (.gitattributes, .git/info/attributes, core.attributesFile, diff drivers, textconv) cannot affect form v3 (harness Part E, E19); verified byte-identical across repeated runs and across git 2.38.5 and 2.39.5; git version recorded (documented floor git ≥ 2.38, verified on 2.38.5 and 2.39.5); count N; merge commits flagged; plus per-commit `sentinel-change-fp-v1` change fingerprint (the correspondence decider — Section 5.1 step 7; the canonical form-v3 values above remain inventory evidence)>` (commands: git-rev-list(1), gitpatchid(1), git-diff-tree(1))
 - Approved merge method (exactly one): `<merge commit | squash | rebase>`
 - Selected merge mechanism (exactly one): `<direct merge — synchronous | direct merge — asynchronous | merge queue>` (Section 4.6.6)
 - Effective base for the approved mechanism: `<B as approved | fresh base required — preceding merge-queue entries changed the base; earlier T and approval invalidated (Section 4.6.6)>`
@@ -715,7 +716,7 @@ abbreviated SHA, a branch name, or a PR number in place of an identity field.
   - Full integration commit SHA: `<40-char SHA | NOT PREDICTABLE BEFORE MERGE — record tree + parents instead>`
   - Expected integration tree SHA (T): `<40-char SHA>` (command: `git merge-tree --write-tree <B> <H>`; record command output and exit code)
   - Expected effective integration tree (queue-aware): `<40-char SHA — equals T while the effective base is unchanged; recompute and re-record after any effective-base change; a stale pre-queue T must never be reused (Section 4.6.6)>`
-  - Expected parent relationship of the merge result: `<merge commit: parents [B, H] | squash: single parent [B] | rebase: replayed linear chain based at B>`
+  - Expected parent relationship of the merge result: `<merge commit: parents [B, H] | squash: single parent [B] | rebase: replayed linear chain rooted exactly at the approved replay base R (R = B only when recorded evidence establishes B = R)>`
 - Expected merge-result tree SHA: `<40-char SHA>` (equal to T for a conflict-free merge; record the merge-tree output used)
 - Commit-message metadata affecting provider triggers: `<exact merge-commit title or squash title/message that will be used; Render skip-phrase check ([skip render] / [render skip]): <none | present -> recorded consequence>; any other message-dependent trigger rule>`
 - Deployment-sensitive changed-file inventory and reviewed diff: `<file list + diff artifact ref + SHA-256 of the diff artifact>`
@@ -1769,7 +1770,7 @@ unverified pending execution on Windows with `pwsh`.
 | 10 | provider exposes no source-commit field | BLOCKED; no branch-name inference | BLOCKED | Section 5.1, step 14 | PASS |
 | 11 | automatic production action possible; no Model A/B recorded | BLOCKED unless Model A or B is proven and recorded | BLOCKED | Section 4.6.4; Template E; Section 4.3 | PASS |
 | 12 | M agreed; `main` tip advanced by an unrelated commit; M ancestor of `main` | M stays PR-specific; tip recorded separately; no reassignment | M kept; tip recorded as "current `main` tip — not M"; ancestor check PASS | Section 5.1, steps 1–5, 8, 9 | PASS |
-| 13 | 3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence decided by SHA-256 canonical form-v3 fingerprint sequences (range-diff/patch-id diagnostics only) | Accept final rebased commit (immediate parent c2 != B); correspondence proven by topology-verified canonical fingerprint comparator | topology=YES; fingerprint-correspondence=PASS:topology-ok-1:1-ordered-trees-equal | 5.1 step 7 (direct rebase rules + rebase correspondence) | PASS |
+| 13 | 3-commit PR rebased onto advanced base; topology by actual git parent walk (first-parent chain rooted at replay base); correspondence decided by ordered `sentinel-change-fp-v1` change fingerprints rooted at the unique fork point (range-diff/patch-id diagnostics only) | Accept final rebased commit (immediate parent c2 != B); correspondence proven by unique-fork-point topology + ordered change-fingerprint comparator + exact final-tree equality | topology=YES; fingerprint-correspondence=PASS:topology-ok-1:1-ordered-trees-equal | 5.1 step 7 (direct rebase rules + rebase correspondence) | PASS |
 | 14 | async result `enqueued`; later PR object `merged = true` with agreement | `enqueued` is admission only; M only via merged-state read-back | at enqueue: admission-only; after merge: M via PR object (status never becomes `merged`) | Section 4.6.6 queue semantics; Section 5.1, steps 2–4 | PASS |
 | 15 | preceding queue entries landed; effective base ≠ approved B; stale T | Invalidate stale T/approval; fresh identity record before comparison | INVALIDATE → fresh record required | Section 4.6.6 stale-T rule; Section 4.6.3, controls 1, 4, 7; Template E effective-tree field | PASS |
 | 16 | REST `merge_commit_sha` ≠ GraphQL `mergeCommit.oid` | BLOCKED; never pick one; no `main`-tip fallback | BLOCKED (identity-mismatch) | Section 5.1, step 4 | PASS |
@@ -1829,9 +1830,9 @@ diff drivers, `core.attributesFile`, and `.git/info/attributes` all
 active; porcelain `git diff` confirmed to invoke the driver — the
 attribute instrument is live where plumbing output is unchanged);
 first-parent
-topology verification (original base not an ancestor, disconnected
-replay base, chain not rooted at the approved base, skipped chain
-element, merge in the replayed chain → BLOCKED); SHA-256 tools
+topology verification (no unique fork point between approved base and
+original head, disconnected replay base, chain not rooted at the replay
+base, skipped chain element, merge in the replayed chain → BLOCKED); SHA-256 tools
 exercised separately (`sha256sum`, `shasum -a 256`, `openssl dgst
 -sha256` — hex digest parsed after `=` — each exactly 64 hex and equal
 to the reference).
@@ -1899,7 +1900,7 @@ Part L 20 hostile-path
 git+serializer tests; Part M 24 strict global base-map validation tests),
 including the preserved negative controls: whitespace-only change
 (patch-id equal, SHA-256 fingerprints differ ⇒ blocked), duplicate
-fingerprints ⇒ ambiguous blocked, reordered commits ⇒ sequence mismatch
+change fingerprints ⇒ ambiguous blocked, reordered commits ⇒ sequence mismatch
 blocked, additional/missing commits ⇒ count mismatch blocked,
 merge-commit handling (deterministic first-parent fingerprint; merge in
 replayed chain ⇒ blocked), failed `git diff-tree` ⇒ blocked with no
@@ -1979,9 +1980,9 @@ configuration, repository-local configuration, and a non-ASCII filename
 commit; unpinned `core.abbrev`/`core.quotePath` sensitivity
 demonstrated; `diff.context`/`diff.orderFile`/`diff.submodule`
 configurations empirically inert on `diff-tree` while their flags are
-sensitive), topology verification (original base not an ancestor,
-disconnected replay base, chain not rooted at the approved base, skipped
-chain element, merge in replayed chain ⇒ blocked), SHA-256 tools
+sensitive), topology verification (no unique fork point between approved base and
+original head, disconnected replay base, chain not rooted at the replay
+base, skipped chain element, merge in replayed chain ⇒ blocked), SHA-256 tools
 exercised separately (`sha256sum`, `shasum -a 256`, `openssl dgst
 -sha256` — hex digest parsed after `=` — each exactly 64 hex and equal
 to the reference), wrong event SHA, wrong ref, moved ref, missing
@@ -2332,10 +2333,11 @@ no redesign, no evaluator rewrite, no unrelated fixes):**
   AUD-11 (ENVIRON path arguments; stdin hashing) are preserved
   untouched; AUD-06, AUD-07, AUD-08 and OUT-1 were not reopened;
   AUD-12 through AUD-15 remain open; RE-02 (`pr17-phase1-re02-tests.sh`)
-  is untouched and §10.6 is byte-identical to the Phase 1.3.8 candidate
-  and to the Phase 1.3.7 baseline (12,347 bytes, SHA-256
-  `eb2bf3ac4c76406b0d0576f769040a2db12f9a5c9a1c528a227888c3c91bbab0` —
-  see the §10.6 reconciliation note at the top of Section 10.7); inventory/
+  is untouched and the §10.6 fenced POSIX procedure is byte-identical to
+  the Phase 1.3.8 candidate and to the Phase 1.3.7 baseline
+  (extraction-verified — see the §10.6 reconciliation note at the top of
+  Section 10.7, whose region checksum was later superseded for the
+  committed-helper acceptance update); inventory/
   `derive_membership()` validation untouched; fingerprint form v3
   untouched; no synthetic commits are created before global validation
   succeeds.
@@ -11267,8 +11269,9 @@ fix below is the smallest change that closes its finding, and the frozen
 artifacts are unchanged: RE-02 v1
 (`pr17-phase1-re02-tests.sh`, SHA-256
 `f3e84fcee99c32273c4f482afbbd07d99438e4b45064ae66b6d76ad04d63bba3`) and
-the Section 10.6 POSIX procedure (SHA-256
-`eb2bf3ac…` byte-identical; verified by extraction hash). Corrections
+the Section 10.6 POSIX procedure (fenced block byte-identical, verified
+by extraction hash; the §10.6 region checksum was later superseded for
+the committed-helper acceptance update — see Section 10.7 note). Corrections
 live in harness `re01-harness v1.3.9` (Section 4.6.7 fenced source,
 6,061 lines, SHA-256
 `dc69f4ad5bd08b5353f883d0f4b556c5412817acb8aeb1ee71c2c7662030d820`),
@@ -11305,11 +11308,18 @@ text corrected below.
   `rebase_correspond()` is rebuilt: the fork point is the unique
   `git merge-base --all` result (zero or several fork points BLOCK);
   correspondence is decided by per-commit **change fingerprints**
-  (`ccf_fp`, form `sentinel-change-fp-v1`: ordered `(status, old-path,
-  new-path, mode-pair, blob-pair)` tuples from the raw diff against each
-  commit's first parent) being pairwise identical in order, plus exact
-  final-tree equality. The approved base B is now only an ancestry/
-  binding check, never the replay base. Whole-tree canonical
+  (`ccf_fp`, form `sentinel-change-fp-v1`: an ordered serialization of
+  change status, old/new modes, and exact path bytes from the raw diff
+  against each commit's first parent, followed by the normalized
+  zero-context (`-U0`) added/removed change lines with diff header
+  lines removed, SHA-256 digested; blob object IDs and blob-content
+  hashes are excluded from this fingerprint) being pairwise identical
+  in order, plus exact
+  final-tree equality. The approved target base B is now only the
+  recorded target-base identity and fork-point input — never assumed
+  to be the replay base R (the replayed chain is rooted exactly at R;
+  B = R only when the recorded evidence establishes it). Whole-tree
+  canonical
   fingerprints remain as inventory evidence (they legitimately differ
   when upstream edits the same file) but no longer decide correspondence.
   Binary patches, renames/copies, symlinks, and gitlinks BLOCK
@@ -11374,9 +11384,20 @@ configuration remains unverified (fixture-only evidence, as before).
 
 ## 5. Prerequisites and production-resource topology (post-merge)
 
-Execute Sections 5–11 **only after** PR #17 is merged into `main`. Section 5.1
-is the **first** action after the merge completes; no other post-merge step
-(including the rest of this section) may run before it passes.
+Execute Sections 5–11 **only after** PR #17 is merged into `main`. The
+Section 5.1 **steps 1–11 initial-identity gate** (record M as the only
+authorized source revision) is the **first** action after the merge completes;
+no other post-merge step (including the rest of this section) may run before
+steps 1–11 pass. Section 5.1 steps 12–14 are delegations and deferred
+verifications that complete at their designated downstream stages (the
+staging advancement and first-Preview source verification in Section 8.4);
+they impose no additional prerequisite on entering setup, and their deferred
+items remain open obligations until discharged at those stages. Effective
+execution order: Section 5.1 steps 1–11 → setup entry (Section 5.2 and
+Sections 6–8.3, each separately gated) → Section 8.4 push gate → deferred
+checks complete. Passing the steps 1–11 gate satisfies the Section 5.2
+prerequisite; it does not by itself authorize any deployment (Decision 5,
+Section 4.5, still gates Sections 6–11).
 
 ### 5.1 Post-merge release-identity reconciliation (RE-01 — first action after merge)
 
@@ -11435,10 +11456,13 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      asynchronous):** parent rules by approved method: merge commit → M's
      parents are exactly `[B, H]` (in that order); squash → M's single
      parent is exactly B; rebase → M is the final commit of a linear
-     replay chain based at B with no merge commits — when the PR contained
-     multiple commits, the final rebased commit's immediate parent is the
-     previous rebased commit, **not** the original base; do not require
-     that.
+     replay chain rooted exactly at the approved replay base R with no
+     merge commits (R is a separate identity from B — normally the same
+     approved value revalidated immediately before merge, Section 4.6.3
+     control 1; B is the replay base only when recorded evidence
+     establishes B = R) — when the PR contained multiple commits, the
+     final rebased commit's immediate parent is the previous rebased
+     commit, **not** the original base; do not require that.
    - **Queue path (mechanism = merge queue): do not apply the `[B, H]`
      rule.** B and H are the original pre-queue values; the queue
      integrates against the *effective* queue base and candidate. Use the
@@ -11487,25 +11511,50 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      be asserted that GitHub does not document and the observations do
      not show.
    - **Rebase correspondence (required whenever the approved method is
-     rebase):** a linear chain based at B is **not** sufficient evidence,
+     rebase):** a linear chain based at the approved replay base R is **not** sufficient evidence,
      and `git range-diff` is **diagnostic evidence only — never proof by
      itself**. `git patch-id` (gitpatchid(1)) is a supporting diagnostic:
      under its standard behavior it ignores whitespace and it is not a
      cryptographic content digest, so it can never be the sole proof.
      The correspondence procedure verifies the **actual topology with
-     real git** before any fingerprint comparison: the approved original
-     base must be an ancestor of the original head; the replay base
-     must be an ancestor of the replayed head; the replayed range must
+     real git** before any fingerprint comparison. The approved target base B is the recorded
+     target-base identity and fork-point input, **not** necessarily an
+     ancestor of the original
+     head H (in the pinned candidate B is not an ancestor of H); the
+     original inventory is rooted at the **unique fork point**
+     `F = git merge-base --all <B> <H>` (exit status checked): exactly one
+     merge-base result is required — zero results or multiple results
+     (criss-cross histories) ⇒ **`BLOCKED`** — and the single result F is
+     the original inventory base (range `F..H`). The **approved replay
+     base R** is a separate identity from B: B is the approved
+     target-base identity and fork-point input, F roots the original
+     PR inventory, and R is the base the replayed chain is rooted
+     exactly at (B is described as the replay base only when the
+     recorded evidence establishes B = R — normally the same approved
+     value revalidated immediately before merge, Section 4.6.3
+     control 1; neither B nor R is required to be an ancestor of H).
+     The replay base R must be an ancestor of the replayed head; the replayed range must
      contain no merge commits (`git rev-list --merges` empty); and the
      replayed chain's first-parent walk
      (`git rev-list --first-parent --reverse <replay-base>..M`) must
      equal the full replay range with the chain root's first parent
      exactly the replay base — a broken or non-linear chain, a chain
-     not rooted at the approved base, a disconnected replay base, an
-     original base that is not an ancestor of the original head, a
+     not rooted at the approved replay base, a disconnected replay base,
+     no unique fork point between B and H, a
      merge commit in the replayed chain, or an empty chain ⇒
-     **`BLOCKED`**. The proof is an **exact SHA-256 fingerprint per commit over the
-     canonical raw tree delta**, computed with **canonical form v3** —
+     **`BLOCKED`**. Correspondence is proven with **per-commit logical-change
+     fingerprints** (`sentinel-change-fp-v1`: an ordered serialization of
+     change status, old/new modes, and exact path bytes from the raw diff
+     against each commit's first parent, followed by the normalized
+     zero-context (`-U0`) added/removed change lines with diff header
+     lines removed, SHA-256 digested; blob object IDs and blob-content
+     hashes are excluded from this fingerprint) — **not** with whole-tree
+     canonical fingerprints, which legitimately differ when upstream edits an
+     unrelated part of the same file even though the intended change is
+     reproduced exactly (harness case E20). Canonical **form v3**
+     fingerprints of the original commits remain Template E inventory
+     evidence (the full raw tree-delta/blob-content record below) and are not
+     the correspondence decider. The form-v3 computation —
      an attribute-independent representation: environment `LC_ALL=C` and
      `GIT_CONFIG_GLOBAL=/dev/null` `GIT_CONFIG_SYSTEM=/dev/null`;
      `git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id
@@ -11551,16 +11600,26 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      commit in the **original inventory** is fingerprinted with the same
      canonical form against its first parent and recorded with its SHA
      and a merge flag; a merge commit in the **replayed chain**, a root
-     commit (no parent), or any other unsupported history ⇒
+     commit (no parent), a binary patch, a rename/copy, a symlink or
+     gitlink change (all unsupported by the change-fingerprint
+     serializer), or any other unsupported history ⇒
      **`BLOCKED`**. The recorded Template E
-     inventory (ordered SHAs, subjects, patch-ids, SHA-256
-     fingerprints) must correspond to `<effective-base>..M` with **all**
-     of: exact per-commit fingerprint equality (1:1), no omitted or
-     additional commits, correct ordering (identical sequence, not
-     merely the same set), and **exact final tree equality** of M
+     inventory (ordered SHAs, subjects, patch-ids, canonical form-v3
+     SHA-256 fingerprints kept as inventory evidence, and per-commit
+     `sentinel-change-fp-v1` change fingerprints) is rooted at the fork
+     point F (`F..H`); the replayed range `<replay-base>..M` must
+     correspond to it one-to-one with **all**
+     of: exact per-commit `sentinel-change-fp-v1` equality in order
+     (1:1 — identical sequence and count: no omitted, added, skipped, or
+     reordered commits), and **exact final tree equality** of M
      against the approved integration tree T. Ambiguous duplicate
-     fingerprints (two commits whose canonical patches are identical)
-     ⇒ **`BLOCKED`**. Any unprovable correspondence ⇒ **`BLOCKED`**.
+     change fingerprints (two commits whose logical changes are
+     identical) ⇒ **`BLOCKED`**: correspondence is never guessed from an
+     ambiguous mapping. An upstream change that overlaps the intended
+     change alters its change fingerprint and therefore still fails
+     closed; only unrelated same-file edits (outside the original diff
+     records) leave correspondence intact. Any
+     unprovable correspondence ⇒ **`BLOCKED`**.
      Keep the `git range-diff` output as diagnostic evidence alongside
      the fingerprint proof.
    - Tree rules: `git rev-parse M^{tree}` must equal T from Template E and
@@ -11633,8 +11692,11 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
    the chain does not loop back into Section 5.1.
 14. **Verify the provider-reported deployment source commit.**
    - For any deployment that fires as an automatic merge consequence (Model A)
-     — verify it now; for the first staging Preview — verify it in Section 8.4
-     immediately after it becomes Ready.
+     — verify it now, inside Section 5.1; for the first staging Preview — this
+     verification is **deferred** and is executed in Section 8.4 immediately
+     after it becomes Ready (the Action/Expected/Failure rules below apply at
+     that downstream stage; nothing here authorizes skipping or pre-claiming
+     it).
    - **Action:** read the deployment record from the provider and locate its
      source-commit field; require the provider-reported source commit SHA to
      equal M exactly (or an explicitly approved, technically equivalent
@@ -11653,13 +11715,19 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
 
 **Failure outcome at any step:** **`BLOCKED`** (or **`FAIL`** where an
 unexpected consequence already occurred — then invoke Section 10 containment).
-Passing Section 5.1 does not authorize Sections 6–11; those remain separately
-gated by Decision 5 (Section 4.5) and each stage's own record.
+Passing the steps 1–11 identity gate satisfies the Section 5.2 entry
+prerequisite (M recorded) but does not by itself authorize Sections 6–11;
+those remain separately gated by Decision 5 (Section 4.5) and each stage's
+own record. The step 12–14 obligations (staging advancement binding,
+anomaly-stop, and the Section 8.4-deferred first-Preview source verification)
+remain open until discharged at their designated downstream stages; only
+then is Section 5.1 fully complete.
 
 ### 5.2 Execution prerequisites
 
-- [ ] PR #17 is merged to `main`; Section 5.1 reconciliation passed and M is
-  recorded; confirm `render.preview.yaml` and `frontend/vercel.mjs` exist on
+- [ ] PR #17 is merged to `main`; Section 5.1 **steps 1–11** (initial
+  identity) passed and M is recorded (steps 12–14 discharge downstream per
+  Section 5); confirm `render.preview.yaml` and `frontend/vercel.mjs` exist on
   `main` at M (`[Git]`). **`BLOCKED`** if `render.preview.yaml` is not on
   `main` at M.
 - [ ] All required roles (Section 1.1) are assigned and recorded.
@@ -11922,6 +11990,17 @@ sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
      - `DATABASE_URL` uses `fromDatabase` referencing the new staging DB (never
        a literal connection string).
      - Service branch displays `main`.
+     - **Identity precondition:** read the current `main` tip fresh from the
+       remote now. The initial sync (steps 5–6) always reflects the linked
+       branch head when it runs, so it can only satisfy the
+       `sync.commit.id` == M rule if the tip still equals M at sync time.
+       If `main` has advanced beyond M, do **not** approve the initial sync
+       expecting a latest-commit deploy: record **`BLOCKED`** and escalate
+       to the Merge/release authority (never substitute the tip for M).
+       This read is only an early check: Template D approval (step 3) and
+       the `autoSync` configuration/read-back (step 4) intervene between it
+       and the sync, so the step-5 identity hold re-reads `main` immediately
+       before the sync under a temporary merge/push hold.
    - Supply only the three `sync: false` staging values:
      - `SENTINEL_PROXY_SHARED_SECRET`: the staging-only value from step 1.
      - `ALLOWED_ORIGINS`: temporary `https://staging-bootstrap.invalid`
@@ -11954,13 +12033,72 @@ sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
    - **Failure outcome:** cannot find, set, or read back `autoSync: false` =>
      **`BLOCKED`** (do not push to the Blueprint's linked branch).
 
-5. **`[API]` / `[Dashboard]` Confirm initial sync and manual deploy completion.**
+5. **`[Role gate]` Initial-sync identity hold (time-bounded; closes the
+   sync-time race).** The initial sync always reflects the linked branch
+   head **at sync time**, and Template D approval (step 3) plus the
+   `autoSync` configuration/read-back (step 4) sit between the step-2
+   fresh `main` read and the sync itself — `main` could advance in that
+   window, and the step-6 `sync.commit.id` == M check would detect it
+   only *after* the undesired sync had already run. Close the window
+   with an explicit, time-bounded operational hold, in this exact order:
+   1. Complete the resource review and **all** required authorization
+      first (including Template D, step 3).
+   2. Configure and read back Blueprint `Auto Sync = false` (step 4).
+   3. Immediately before approving the initial sync, coordinate a
+      temporary hold with the authorized Merge/release authority; the
+      hold prevents merges and pushes to `main` during the brief
+      initial-sync identity-critical window only.
+   4. Freshly read the remote `main` tip **immediately** before
+      approving the sync and require the observed tip to equal **M
+      exactly**.
+   5. If the tip ≠ M, or the hold cannot be established, record
+      **`BLOCKED`** and do not approve or trigger the initial sync;
+      escalate to the Merge/release authority — if no hold can be
+      established, the initial sync stays BLOCKED until a safe,
+      authorized alternative exists.
+   6. Perform **only** the separately authorized initial sync.
+   7. Immediately read back the Blueprint sync record and require
+      `sync.commit.id` == **M exactly**; record the raw commit ID, sync
+      ID, timestamps, and evidence reference.
+   8. Release the temporary `main` hold **only after** the sync identity
+      has been reconciled and the evidence recorded; do not extend the
+      hold into unrelated later steps.
+   The hold is an operational coordination device, **not** a deployment
+   authorization: Template D approval (step 3) and every other role gate
+   remain mandatory, and no automatic branch-protection feature is
+   assumed — the responsible Merge/release authority must explicitly
+   agree to the hold. The hold governs sync identity only; the
+   specific-commit deployment of exactly M required in step 6 is
+   unchanged.
+
+6. **`[API]` / `[Dashboard]` Confirm initial sync and manual deploy completion
+   — Render deployment identity bound to M.**
    - Read back `GET /v1/blueprints/{blueprintId}` (record `status`, `autoSync`,
      `lastSync`, `resources`) and `GET /v1/blueprints/{blueprintId}/syncs`
      (record `sync.id`, `sync.commit.id`, `sync.state`, timestamps). Remember
      `/syncs` omits unapproved `created` syncs.
-   - With `autoDeployTrigger: 'off'`, trigger a **manual deploy** in the
-     dashboard if the initial sync did not start one. Confirm in deploy logs:
+   - **Sync identity (distinct from deployment identity):** require
+     `sync.commit.id` to equal **M exactly** (record the field name, raw
+     value, and UTC timestamp). A sync always reflects the linked branch head
+     at sync time; if `sync.commit.id` is absent or ≠ M (e.g. `main` advanced
+     beyond M), record **`BLOCKED`** — do not treat the sync as the approved
+     release, and never substitute the latest `main` tip for M.
+   - **Service deployment identity:** with `autoDeployTrigger: 'off'`, if the
+     initial sync did not start a service deployment of M, deploy **exactly
+     M** via a documented specific-commit mechanism — Dashboard **Manual
+     Deploy → Deploy a specific commit** (enter M's full SHA), or
+     `POST /v1/services/{serviceId}/deploys` with `{ "commitId": "<M>" }`
+     (Render API Trigger Deploy). An unqualified "Deploy latest commit" is
+     **prohibited**. After an API/CLI specific-commit deploy, confirm
+     auto-deploys remain off (`autoDeployTrigger: 'off'` read back; those
+     methods do not disable auto-deploys themselves). Read back the resulting
+     deploy (`GET /v1/services/{serviceId}/deploys`) and require its recorded
+     commit SHA to equal **M exactly** (record deploy ID, commit field/value,
+     UTC timestamp, evidence reference). Missing deployed-commit identity ⇒
+     **`BLOCKED`**; a different commit deployed ⇒ **`FAIL`** (halt; invoke
+     Section 10 containment as applicable). Never infer identity from a
+     branch name, deployment timestamp, or a successful health check. Confirm
+     in deploy logs:
      - `preDeployCommand` ran `alembic upgrade head` against the **staging**
        database before app start.
      - Service booted cleanly without config/DB/secret/origin errors (never
@@ -12185,11 +12323,16 @@ unknown, or an unintended deployment/sync, **DO NOT push `staging`**.
    hand — Vercel truncates labels to 63 chars and applies anti-phishing
    shortening). Store bare origin (scheme + host only, no trailing slash) as
    `STAGING_FRONTEND_ORIGIN`. Missing branch URL => **`BLOCKED`**.
-2. **`[Dashboard]`** On the Render staging service, replace
+2. **`[Dashboard]` / `[API]`** On the Render staging service, replace
    `https://staging-bootstrap.invalid` in **both** `ALLOWED_ORIGINS` and
    `SENTINEL_FRONTEND_ORIGIN` with exact `STAGING_FRONTEND_ORIGIN` (identical
-   single entry), save, read both back, and **manually redeploy** the Render
-   service. Confirm clean startup.
+   single entry), save, read both back, and **redeploy exactly M** (Manual
+   Deploy → Deploy a specific commit with M's full SHA, or Trigger Deploy API
+   with `commitId` = M; never "Deploy latest commit" — `main` may have
+   advanced beyond M). Read back the new deploy's recorded commit SHA and
+   require equality with **M exactly** (record deploy ID, commit field/value,
+   UTC timestamp, evidence reference): missing identity ⇒ **`BLOCKED`**,
+   different commit ⇒ **`FAIL`**. Confirm clean startup.
 3. **`[Dashboard]` + `[API]`** Re-confirm all staging invariants, Path A
    production Vercel guard (unchanged `commandForIgnoringBuildStep` and
    `autoExposeSystemEnvs`, zero Ready `staging`/placeholder deployments), or
@@ -12235,7 +12378,7 @@ credentials, bypass secret values, or authenticated browser cookies.
 | **6** | **Real-browser smoke test** (`[Dashboard]` / browser logged in via Vercel Auth) | Open `<STAGING_FRONTEND_ORIGIN>`: load app, health indicator connected, register/login, reload page, run authenticated flow (e.g., scan/history), logout. | Session sticks across reload; `SameSite=lax; Secure` cookies work through external rewrite. Record pass/fail only — **no cookie values**. | **`FAIL`** (stop; investigate cookie attributes). |
 | **7** | **CSRF / origin enforcement** | Unsafe request (e.g., scan submit) from real UI; repeat cross-origin or missing CSRF pair. | Real UI request succeeds; cross-origin / missing CSRF rejected with HTTP `403`. | **`FAIL`** (verify `SENTINEL_FRONTEND_ORIGIN` exact match). |
 | **8** | **Built bundle hygiene** | Inspect deployed JS assets fetched via authorized session. | Zero references to `onrender.com` (staging or prod), zero proxy secret, zero `VITE_API_BASE_URL` value. | **`FAIL`** (secret/origin leak). |
-| **9** | **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`) | Re-read Render staging (`ENVIRONMENT=staging`, `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID), Vercel staging (deploy #1 retained, zero Ready Prod, placeholder branch, “Only build pre-production”, `Preview` `Ready`, `All Deployments` + Vercel Auth, approved access/bypass policy), Path A prod Vercel guard (or Path B `N/A`), confirm staging vs prod secret distinctness by **password-manager fingerprint/length only**, and re-verify (RE-01) that the staging Preview's provider-reported source commit SHA still equals recorded M (Section 8.4 step 4). | Every invariant matches Sections 3, 6, 7, 8 with fresh UTC timestamp, and provider-reported source commit equals M. | **`FAIL`** or **`BLOCKED`** (do not mark staging usable). |
+| **9** | **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`) | Re-read Render staging (`ENVIRONMENT=staging`, `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID), Vercel staging (deploy #1 retained, zero Ready Prod, placeholder branch, “Only build pre-production”, `Preview` `Ready`, `All Deployments` + Vercel Auth, approved access/bypass policy), Path A prod Vercel guard (or Path B `N/A`), confirm staging vs prod secret distinctness by **password-manager fingerprint/length only**, and re-verify (RE-01) that the staging Preview's provider-reported source commit SHA still equals recorded M (Section 8.4 step 4). Also verify **Render deployed-source identity** independently: every recorded relevant Render deployment (the Section 7.2 initial deployment, the Section 8.5 redeployment, and any later manual staging deployment) must have provider-reported commit SHA == M exactly (deploy commit field via `GET /v1/services/{serviceId}/deploys` or the Dashboard Deploys page; record field, SHA, UTC timestamp per deployment). | Every invariant matches Sections 3, 6, 7, 8 with fresh UTC timestamp, and provider-reported source commits (Vercel Preview and every recorded Render deployment) equal M. | **`FAIL`** (mismatched deployed commit) or **`BLOCKED`** (commit identity missing/unverifiable) (do not mark staging usable). |
 
 *(Note: staging is **not** declared usable until Checks 1–9 are all **`PASS`**,
 or verified `N/A` where explicitly allowed under Path B.)*
@@ -12516,12 +12659,37 @@ substitutes a freshly observed value for A, and fails closed on every error.
 
 **RE-02 acceptance tests — disposable bare local remote (no real GitHub remote,
 no real branch):** run the matrix below against the **exact** POSIX and
-PowerShell text above (the test harness extracts the marked POSIX block from
-this file — it must not test a substitute implementation) before first use on
-any real remote, and record every row's outcome in evidence category 6. The
-Phase 1 remediation session executed the POSIX matrix in a disposable fixture;
-the PowerShell matrix must be executed on a Windows host (`pwsh`) — this
-runbook does not claim unexecuted tests passed.
+PowerShell text above before first use on any real remote, and record every
+row's outcome in evidence category 6.
+
+- **Committed POSIX harness:** `scripts/acceptance/pr17-phase1-re02-tests-v2.sh`
+  (601 lines; SHA-256
+  `0faf0a1e868ca4da73ae7eefa8a3d3579282345aabacd1697b9f050d6754f599` —
+  verify with `sha256sum scripts/acceptance/pr17-phase1-re02-tests-v2.sh`
+  before use; if the digest differs, stop and re-approve the harness).
+  Invocation from the repository root:
+  `sh scripts/acceptance/pr17-phase1-re02-tests-v2.sh docs/preview-deployment.md`
+  (the runbook path argument is explicit; the harness also supports its
+  documented no-argument adjacent-file resolution). Required local tools:
+  POSIX `sh`, `git`, and standard POSIX utilities (`awk`, `sed`, `grep`,
+  `mktemp`, `cmp`, `tr`, `tail`); **no network access** is used.
+- **What it tests:** the harness extracts the POSIX procedure **only** from
+  the marked block in this section (between the `phase1-test-extract`
+  markers) of the exact file passed — it must not test a substitute
+  implementation — and executes it against a disposable bare repository in a
+  `mktemp` directory that is removed on exit. It never contacts GitHub,
+  `main`, or any real staging remote. Beyond the nine matrix rows below, the
+  committed harness also proves inherited-Git-environment isolation (a child
+  run under a polluted `GIT_DIR`/`GIT_WORK_TREE` sentinel environment leaves
+  every sentinel ref unchanged), the Section 5.1/8.4 prerequisite structure,
+  and forged post-push read-back rejection (Cases 10–11) — 20 checks total.
+- **Expected POSIX output:** `RESULT: 20 passed, 0 failed` followed by
+  `ALL RE-02 POSIX CASES PRODUCED THE REQUIRED RESULTS` (exit code 0). Any
+  other result **fails this acceptance gate** — do not use the procedure on a
+  real remote.
+- The Phase 1 remediation session executed the POSIX matrix in a disposable
+  fixture; the PowerShell matrix must be executed on a Windows host (`pwsh`)
+  — this runbook does not claim unexecuted tests passed.
 
 | # | Setup | Required result |
 | --- | --- | --- |
@@ -12538,32 +12706,41 @@ runbook does not claim unexecuted tests passed.
 ### 10.7 Post-rollback verification, hold release, and before/after evidence
 
 **§10.6 reconciliation note (recorded by the Phase 1.3.8 acceptance-blocker
-remediation; §10.6 itself is byte-frozen).** The §10.6 region — from the
-line starting `### 10.6 Staging branch rollback` up to (but excluding) the
-line starting `### 10.7 Post-rollback verification` — is byte-identical
-across the Phase 1.3.7 baseline (commit
+remediation; superseded in part by the Phase 2.1 PR #19 CodeRabbit
+remediation).** The marked fenced POSIX procedure block inside §10.6
+(between the `phase1-test-extract` markers) is byte-identical across the
+Phase 1.3.7 baseline (commit
 `510210101bc25ce05ec4b334e4d7f0a5c843736c`), the Phase 1.3.8 candidate
-(commit `709f54250fc602dc01aebdfcd3a0c48d0cbe765a`) and this revision:
-**12,347 bytes**, SHA-256
-`eb2bf3ac4c76406b0d0576f769040a2db12f9a5c9a1c528a227888c3c91bbab0`.
-Reproduce with: locate both marker lines, extract every byte from the
-start of the `### 10.6` line to the byte before the start of the
-`### 10.7` line (both files end with LF; no trailing-newline stripping,
-no encoding conversion), and hash the extracted bytes — the procedure
-yields identical bytes, the same 12,347-byte length and the same SHA-256
-on all three revisions. A previously circulated figure,
+(commit `709f54250fc602dc01aebdfcd3a0c48d0cbe765a`) and this revision —
+verified by identical RE-02 extraction SHA-256
+`27f959e000b6052c900934aa919946faa0e1f519308d842de36fbf6177a7ff9e`
+before and after the acceptance-paragraph revision (extraction:
+marker-bounded lines, fence lines removed, five leading spaces
+stripped). The §10.6 region — from the line starting
+`### 10.6 Staging branch rollback` up to (but excluding) the line
+starting `### 10.7 Post-rollback verification` — measured **12,347
+bytes**, SHA-256
+`eb2bf3ac4c76406b0d0576f769040a2db12f9a5c9a1c528a227888c3c91bbab0`
+on those earlier revisions (reproduce with: locate both marker
+lines, extract every byte from the start of the `### 10.6` line to the
+byte before the start of the `### 10.7` line; no trailing-newline
+stripping, no encoding conversion). The PR #19 remediation revised
+**only** the §10.6 acceptance paragraph (committed helper path
+`scripts/acceptance/pr17-phase1-re02-tests-v2.sh`, invocation, and
+checksum) and this note; the region now measures **13,961 bytes**,
+SHA-256
+`24a20d81e7d133d7a1e387c53550158b73f5f3d896c2192d22d5af81501064af`
+(same extraction rule). A previously circulated figure,
 `08857a14fdbfe5a83d0fa4860e2f3fb2e0f4084aca8d7aacdb08078e53b69529`,
-measures the same region with the single trailing blank separator line
-(one byte, LF) excluded — a boundary-definition difference, not a
+measured the earlier region with the single trailing blank separator
+line (one byte, LF) excluded — a boundary-definition difference, not a
 content difference and not a source-code defect (both extractions were
 re-verified byte-for-byte; the two conventions are the only difference
-between them). No checksum metadata outside §10.6 in this document
-records either figure, so nothing outside §10.6 required correction;
-the §10.6 text was not modified. The PR #18 correction modified
+between them). The PR #18 correction modified
 `pr17-phase1-re02-tests.sh` (path resolution and embedded executable
-regression tests), but the §10.6 frozen fenced POSIX block it extracts is
+regression tests), but the §10.6 fenced POSIX block it extracts is
 unchanged — RE-02 still extracts the block between the
-`phase1-test-extract` markers inside the frozen region.
+`phase1-test-extract` markers inside §10.6.
 
 Record both **pre-rollback** and **post-rollback** snapshots in evidence
 category 6 (Section 2.2):

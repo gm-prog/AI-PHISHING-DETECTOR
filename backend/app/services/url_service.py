@@ -17,6 +17,23 @@ SUSPICIOUS_TLDS = {
     "fit", "live", "info", "club", "buzz", "country", "gdn"
 }
 
+# Bounded digit-to-letter visual confusables used only by the token-level
+# typosquatting check. Digit-bearing tokens are rare in legitimate registered
+# labels, so a token that becomes an exact brand only after this normalization
+# (paypa1 -> paypal, g00gle -> google) is strong impersonation evidence -
+# unlike ordinary English words that merely sit within edit distance 1-2 of a
+# brand (team, maple, share). Digits without a standard visual letter
+# counterpart (2, 6, 9) are left unchanged. Alpha-only confusables (i/l,
+# rn/m) and alpha-only typos are intentionally unsupported at token level;
+# single-label domains remain covered by the whole-domain Levenshtein policy.
+_CONFUSABLE_DIGITS = str.maketrans({
+    "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b",
+})
+
+def _confusable_normalize(token: str) -> str:
+    """Maps known digit-to-letter visual confusables; all other chars unchanged."""
+    return token.translate(_CONFUSABLE_DIGITS)
+
 def calculate_levenshtein(s1: str, s2: str) -> int:
     """Calculates the Levenshtein distance between two strings to detect typosquatting."""
     if len(s1) < len(s2):
@@ -136,18 +153,23 @@ def analyze_url(url: str) -> Dict[str, Any]:
         # Levenshtein distance check for typos (e.g., paypa1, chasee) - Weight: 40
         # Token-aware fallback: a hyphen-separated label token may itself be the
         # typo (e.g. paypa1 in secure-paypa1-verification.xyz), which the
-        # whole-label comparison above misses. Same weight and Levenshtein
-        # policy (token length > 3, length delta <= 2, distance 1-2); tokens are
-        # deduplicated and at most one signal fires per brand, so repeated typo
-        # tokens cannot multiply the score. An exact brand token (distance 0)
-        # never fires here - it is already handled by brand-jacking above.
+        # whole-label comparison above misses. Token-level matching deliberately
+        # does NOT reuse raw Levenshtein distance: ordinary vocabulary sits
+        # within distance 1-2 of brands (team~steam, maple~apple, share~chase),
+        # so token hits require visual-substitution evidence - the token must
+        # become the exact brand only after digit-to-letter confusable
+        # normalization (see _confusable_normalize). Tokens are deduplicated
+        # and at most one signal fires per brand, so repeated typo tokens
+        # cannot multiply the score. An exact brand token never fires here -
+        # it is already handled by brand-jacking above.
         elif len(domain) > 3:
             typosquat_hit = None
             if abs(len(domain) - len(brand)) <= 2 and calculate_levenshtein(domain, brand) in [1, 2]:
                 typosquat_hit = domain
             elif "-" in domain:
                 for token in dict.fromkeys(domain.split("-")):
-                    if len(token) > 3 and abs(len(token) - len(brand)) <= 2 and calculate_levenshtein(token, brand) in [1, 2]:
+                    normalized = _confusable_normalize(token)
+                    if len(token) > 3 and normalized == brand and normalized != token:
                         typosquat_hit = token
                         break
             if typosquat_hit is not None:
