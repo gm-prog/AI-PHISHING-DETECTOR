@@ -703,7 +703,8 @@ abbreviated SHA, a branch name, or a PR number in place of an identity field.
 - Decision status: `<PASS | BLOCKED>`
 - Repository and PR number: `gm-prog/AI-PHISHING-DETECTOR / PR #17`
 - Source branch and full PR head SHA (H): `<branch> / <40-char SHA>`
-- Target branch and full base SHA (B): `main / <40-char SHA>`
+- Target branch and full base SHA (B): `main / <40-char SHA>` (approved target base — the recorded target-base identity and fork-point input; **not** required to be an ancestor of H and never assumed to be the replay base)
+- Approved replay base SHA (R; rebase method only): `<40-char SHA | N/A>` (separately identified replay identity — the replayed chain is rooted exactly at R; normally the same approved value as B revalidated immediately before merge (Section 4.6.3 control 1), but B is described as the replay base only when the recorded evidence establishes B = R)
 - Base tree SHA (`B^{tree}`): `<40-char SHA>`
 - Original PR commit inventory captured at H **before** merge (required for rebase correspondence, Section 5.1 step 7): `<ordered git rev-list --reverse F..H (F = unique fork point, `git merge-base --all B H` — exactly one result required, zero/multiple ⇒ BLOCKED; B need not be an ancestor of H — Section 5.1 step 7); per commit: SHA + subject + git patch-id (diagnostic only) + SHA-256 of the canonical raw tree-delta serialization from canonical form v3 — pinned: LC_ALL=C and GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM=/dev/null; git diff-tree -r --raw -z --no-abbrev --no-renames --no-commit-id <sha>^1 <sha> written to a uniquely created temp file, git exit code checked before any hashing; the NUL-delimited raw records are parsed by the embedded deterministic serializer into a length-prefixed serialization of old/new modes, status, exact path bytes, full object ids and SHA-256 digests of old/new blob contents (gitlinks record the object id only; symlinks hash target bytes; any other mode/status ⇒ BLOCKED), hashed via a documented tool (sha256sum | shasum -a 256 | openssl dgst -sha256 on POSIX — OpenSSL parses the hex digest after '=' — Get-FileHash -Algorithm SHA256 on Windows, unverified in Arena) with every digest validated as exactly 64 lowercase hex characters; attributes (.gitattributes, .git/info/attributes, core.attributesFile, diff drivers, textconv) cannot affect form v3 (harness Part E, E19); verified byte-identical across repeated runs and across git 2.38.5 and 2.39.5; git version recorded (documented floor git ≥ 2.38, verified on 2.38.5 and 2.39.5); count N; merge commits flagged; plus per-commit `sentinel-change-fp-v1` change fingerprint (the correspondence decider — Section 5.1 step 7; the canonical form-v3 values above remain inventory evidence)>` (commands: git-rev-list(1), gitpatchid(1), git-diff-tree(1))
 - Approved merge method (exactly one): `<merge commit | squash | rebase>`
@@ -715,7 +716,7 @@ abbreviated SHA, a branch name, or a PR number in place of an identity field.
   - Full integration commit SHA: `<40-char SHA | NOT PREDICTABLE BEFORE MERGE — record tree + parents instead>`
   - Expected integration tree SHA (T): `<40-char SHA>` (command: `git merge-tree --write-tree <B> <H>`; record command output and exit code)
   - Expected effective integration tree (queue-aware): `<40-char SHA — equals T while the effective base is unchanged; recompute and re-record after any effective-base change; a stale pre-queue T must never be reused (Section 4.6.6)>`
-  - Expected parent relationship of the merge result: `<merge commit: parents [B, H] | squash: single parent [B] | rebase: replayed linear chain based at B>`
+  - Expected parent relationship of the merge result: `<merge commit: parents [B, H] | squash: single parent [B] | rebase: replayed linear chain rooted exactly at the approved replay base R (R = B only when recorded evidence establishes B = R)>`
 - Expected merge-result tree SHA: `<40-char SHA>` (equal to T for a conflict-free merge; record the merge-tree output used)
 - Commit-message metadata affecting provider triggers: `<exact merge-commit title or squash title/message that will be used; Render skip-phrase check ([skip render] / [render skip]): <none | present -> recorded consequence>; any other message-dependent trigger rule>`
 - Deployment-sensitive changed-file inventory and reviewed diff: `<file list + diff artifact ref + SHA-256 of the diff artifact>`
@@ -11307,11 +11308,18 @@ text corrected below.
   `rebase_correspond()` is rebuilt: the fork point is the unique
   `git merge-base --all` result (zero or several fork points BLOCK);
   correspondence is decided by per-commit **change fingerprints**
-  (`ccf_fp`, form `sentinel-change-fp-v1`: ordered `(status, old-path,
-  new-path, mode-pair, blob-pair)` tuples from the raw diff against each
-  commit's first parent) being pairwise identical in order, plus exact
-  final-tree equality. The approved base B is now only an ancestry/
-  binding check, never the replay base. Whole-tree canonical
+  (`ccf_fp`, form `sentinel-change-fp-v1`: an ordered serialization of
+  change status, old/new modes, and exact path bytes from the raw diff
+  against each commit's first parent, followed by the normalized
+  zero-context (`-U0`) added/removed change lines with diff header
+  lines removed, SHA-256 digested; blob object IDs and blob-content
+  hashes are excluded from this fingerprint) being pairwise identical
+  in order, plus exact
+  final-tree equality. The approved target base B is now only the
+  recorded target-base identity and fork-point input — never assumed
+  to be the replay base R (the replayed chain is rooted exactly at R;
+  B = R only when the recorded evidence establishes it). Whole-tree
+  canonical
   fingerprints remain as inventory evidence (they legitimately differ
   when upstream edits the same file) but no longer decide correspondence.
   Binary patches, renames/copies, symlinks, and gitlinks BLOCK
@@ -11448,10 +11456,13 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      asynchronous):** parent rules by approved method: merge commit → M's
      parents are exactly `[B, H]` (in that order); squash → M's single
      parent is exactly B; rebase → M is the final commit of a linear
-     replay chain based at B with no merge commits — when the PR contained
-     multiple commits, the final rebased commit's immediate parent is the
-     previous rebased commit, **not** the original base; do not require
-     that.
+     replay chain rooted exactly at the approved replay base R with no
+     merge commits (R is a separate identity from B — normally the same
+     approved value revalidated immediately before merge, Section 4.6.3
+     control 1; B is the replay base only when recorded evidence
+     establishes B = R) — when the PR contained multiple commits, the
+     final rebased commit's immediate parent is the previous rebased
+     commit, **not** the original base; do not require that.
    - **Queue path (mechanism = merge queue): do not apply the `[B, H]`
      rule.** B and H are the original pre-queue values; the queue
      integrates against the *effective* queue base and candidate. Use the
@@ -11500,21 +11511,29 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      be asserted that GitHub does not document and the observations do
      not show.
    - **Rebase correspondence (required whenever the approved method is
-     rebase):** a linear chain based at B is **not** sufficient evidence,
+     rebase):** a linear chain based at the approved replay base R is **not** sufficient evidence,
      and `git range-diff` is **diagnostic evidence only — never proof by
      itself**. `git patch-id` (gitpatchid(1)) is a supporting diagnostic:
      under its standard behavior it ignores whitespace and it is not a
      cryptographic content digest, so it can never be the sole proof.
      The correspondence procedure verifies the **actual topology with
-     real git** before any fingerprint comparison. The approved base B is
-     an identity binding, **not** necessarily an ancestor of the original
+     real git** before any fingerprint comparison. The approved target base B is the recorded
+     target-base identity and fork-point input, **not** necessarily an
+     ancestor of the original
      head H (in the pinned candidate B is not an ancestor of H); the
      original inventory is rooted at the **unique fork point**
      `F = git merge-base --all <B> <H>` (exit status checked): exactly one
      merge-base result is required — zero results or multiple results
      (criss-cross histories) ⇒ **`BLOCKED`** — and the single result F is
-     the original inventory base (range `F..H`). The replay base must be
-     an ancestor of the replayed head; the replayed range must
+     the original inventory base (range `F..H`). The **approved replay
+     base R** is a separate identity from B: B is the approved
+     target-base identity and fork-point input, F roots the original
+     PR inventory, and R is the base the replayed chain is rooted
+     exactly at (B is described as the replay base only when the
+     recorded evidence establishes B = R — normally the same approved
+     value revalidated immediately before merge, Section 4.6.3
+     control 1; neither B nor R is required to be an ancestor of H).
+     The replay base R must be an ancestor of the replayed head; the replayed range must
      contain no merge commits (`git rev-list --merges` empty); and the
      replayed chain's first-parent walk
      (`git rev-list --first-parent --reverse <replay-base>..M`) must
@@ -11524,9 +11543,12 @@ test-merge ref, a git ref under `refs/pull/`, or a local branch name.
      no unique fork point between B and H, a
      merge commit in the replayed chain, or an empty chain ⇒
      **`BLOCKED`**. Correspondence is proven with **per-commit logical-change
-     fingerprints** (`sentinel-change-fp-v1`: an ordered `(status, old-path,
-     new-path, mode-pair, blob-pair)` serialization of the raw diff against
-     each commit's first parent, SHA-256 digested) — **not** with whole-tree
+     fingerprints** (`sentinel-change-fp-v1`: an ordered serialization of
+     change status, old/new modes, and exact path bytes from the raw diff
+     against each commit's first parent, followed by the normalized
+     zero-context (`-U0`) added/removed change lines with diff header
+     lines removed, SHA-256 digested; blob object IDs and blob-content
+     hashes are excluded from this fingerprint) — **not** with whole-tree
      canonical fingerprints, which legitimately differ when upstream edits an
      unrelated part of the same file even though the intended change is
      reproduced exactly (harness case E20). Canonical **form v3**
@@ -11969,12 +11991,16 @@ sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
        a literal connection string).
      - Service branch displays `main`.
      - **Identity precondition:** read the current `main` tip fresh from the
-       remote now. The initial sync (step 5) always reflects the linked branch
-       head when it runs, so it can only satisfy the `sync.commit.id` == M
-       rule if the tip still equals M at sync time. If `main` has advanced
-       beyond M, do **not** approve the initial sync expecting a latest-commit
-       deploy: record **`BLOCKED`** and escalate to the Merge/release
-       authority (never substitute the tip for M).
+       remote now. The initial sync (steps 5–6) always reflects the linked
+       branch head when it runs, so it can only satisfy the
+       `sync.commit.id` == M rule if the tip still equals M at sync time.
+       If `main` has advanced beyond M, do **not** approve the initial sync
+       expecting a latest-commit deploy: record **`BLOCKED`** and escalate
+       to the Merge/release authority (never substitute the tip for M).
+       This read is only an early check: Template D approval (step 3) and
+       the `autoSync` configuration/read-back (step 4) intervene between it
+       and the sync, so the step-5 identity hold re-reads `main` immediately
+       before the sync under a temporary merge/push hold.
    - Supply only the three `sync: false` staging values:
      - `SENTINEL_PROXY_SHARED_SECRET`: the staging-only value from step 1.
      - `ALLOWED_ORIGINS`: temporary `https://staging-bootstrap.invalid`
@@ -12007,7 +12033,45 @@ sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
    - **Failure outcome:** cannot find, set, or read back `autoSync: false` =>
      **`BLOCKED`** (do not push to the Blueprint's linked branch).
 
-5. **`[API]` / `[Dashboard]` Confirm initial sync and manual deploy completion
+5. **`[Role gate]` Initial-sync identity hold (time-bounded; closes the
+   sync-time race).** The initial sync always reflects the linked branch
+   head **at sync time**, and Template D approval (step 3) plus the
+   `autoSync` configuration/read-back (step 4) sit between the step-2
+   fresh `main` read and the sync itself — `main` could advance in that
+   window, and the step-6 `sync.commit.id` == M check would detect it
+   only *after* the undesired sync had already run. Close the window
+   with an explicit, time-bounded operational hold, in this exact order:
+   1. Complete the resource review and **all** required authorization
+      first (including Template D, step 3).
+   2. Configure and read back Blueprint `Auto Sync = false` (step 4).
+   3. Immediately before approving the initial sync, coordinate a
+      temporary hold with the authorized Merge/release authority; the
+      hold prevents merges and pushes to `main` during the brief
+      initial-sync identity-critical window only.
+   4. Freshly read the remote `main` tip **immediately** before
+      approving the sync and require the observed tip to equal **M
+      exactly**.
+   5. If the tip ≠ M, or the hold cannot be established, record
+      **`BLOCKED`** and do not approve or trigger the initial sync;
+      escalate to the Merge/release authority — if no hold can be
+      established, the initial sync stays BLOCKED until a safe,
+      authorized alternative exists.
+   6. Perform **only** the separately authorized initial sync.
+   7. Immediately read back the Blueprint sync record and require
+      `sync.commit.id` == **M exactly**; record the raw commit ID, sync
+      ID, timestamps, and evidence reference.
+   8. Release the temporary `main` hold **only after** the sync identity
+      has been reconciled and the evidence recorded; do not extend the
+      hold into unrelated later steps.
+   The hold is an operational coordination device, **not** a deployment
+   authorization: Template D approval (step 3) and every other role gate
+   remain mandatory, and no automatic branch-protection feature is
+   assumed — the responsible Merge/release authority must explicitly
+   agree to the hold. The hold governs sync identity only; the
+   specific-commit deployment of exactly M required in step 6 is
+   unchanged.
+
+6. **`[API]` / `[Dashboard]` Confirm initial sync and manual deploy completion
    — Render deployment identity bound to M.**
    - Read back `GET /v1/blueprints/{blueprintId}` (record `status`, `autoSync`,
      `lastSync`, `resources`) and `GET /v1/blueprints/{blueprintId}/syncs`
