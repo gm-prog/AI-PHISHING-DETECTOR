@@ -12009,11 +12009,7 @@ been read back.**
    - Use the documented Render CLI creation path with the auto-sync default
      explicitly overridden:
      ```sh
-     render blueprints create \\
-       --repo https://github.com/gm-prog/AI-PHISHING-DETECTOR \\
-       --branch main \\
-       --path render.preview.yaml \\
-       --auto-sync=false
+     render blueprints create --repo https://github.com/gm-prog/AI-PHISHING-DETECTOR --branch main --path render.preview.yaml --auto-sync=false
      ```
    - This creates the Blueprint and plans its first sync; it does **not**
      approve/apply that sync. Do not use the Dashboard creation path whose
