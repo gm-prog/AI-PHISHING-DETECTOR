@@ -12135,6 +12135,8 @@ been read back.**
 
 ---
 
+## 8. Configure the Vercel staging Preview
+
 ### 8.1 Stage A — Wire Vercel staging Preview environment variables
 
 - **Preconditions:** Section 6 complete (staging project unlinked -> protected
@@ -12412,11 +12414,34 @@ credentials, bypass secret values, or authenticated browser cookies.
 | **6** | **Real-browser smoke test** (`[Dashboard]` / browser logged in via Vercel Auth) | Open `<STAGING_FRONTEND_ORIGIN>`: load app, health indicator connected, register/login, reload page, run authenticated flow (e.g., scan/history), logout. | Session sticks across reload; `SameSite=lax; Secure` cookies work through external rewrite. Record pass/fail only — **no cookie values**. | **`FAIL`** (stop; investigate cookie attributes). |
 | **7** | **CSRF / origin enforcement** | Unsafe request (e.g., scan submit) from real UI; repeat cross-origin or missing CSRF pair. | Real UI request succeeds; cross-origin / missing CSRF rejected with HTTP `403`. | **`FAIL`** (verify `SENTINEL_FRONTEND_ORIGIN` exact match). |
 | **8** | **Built bundle hygiene** | Inspect deployed JS assets fetched via authorized session. | Zero references to `onrender.com` (staging or prod), zero proxy secret, zero `VITE_API_BASE_URL` value. | **`FAIL`** (secret/origin leak). |
-| **9** | **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`) | Re-read Render staging (`ENVIRONMENT=staging`, `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID), Vercel staging (deploy #1 retained, zero Ready Prod, placeholder branch,
-   “Only build pre-production”, `autoExposeSystemEnvs=true`,
+9. **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`).
+
+   **Instructions:** Re-read Render staging (`ENVIRONMENT=staging`,
+   `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint
+   `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID).
+   Re-read Vercel staging (deployment #1 retained, zero Ready Prod, placeholder
+   branch, “Only build pre-production”, `autoExposeSystemEnvs=true`,
    `gitForkProtection=true`, `SENTINEL_*` variables bound to Preview
-   `gitBranch=staging` with no unscoped duplicate, `Preview` `Ready`,
-   `All Deployments` + Vercel Auth, approved access/bypass policy), Path A prod Vercel guard (or Path B `N/A`), confirm staging vs prod secret distinctness by **password-manager fingerprint/length only**, and re-verify (RE-01) that the staging Preview's provider-reported source commit SHA still equals recorded M (Section 8.4 step 4). Also verify **Render deployed-source identity** independently: every recorded relevant Render deployment (the Section 7.2 initial deployment, the Section 8.5 redeployment, and any later manual staging deployment) must have provider-reported commit SHA == M exactly (deploy commit field via `GET /v1/services/{serviceId}/deploys` or the Dashboard Deploys page; record field, SHA, UTC timestamp per deployment). | Every invariant matches Sections 3, 6, 7, 8 with fresh UTC timestamp, and provider-reported source commits (Vercel Preview and every recorded Render deployment) equal M. | **`FAIL`** (mismatched deployed commit) or **`BLOCKED`** (commit identity missing/unverifiable) (do not mark staging usable). |
+   `gitBranch=staging` with no unscoped duplicate, Preview `Ready`,
+   `All Deployments` + Vercel Auth, approved access/bypass policy). Verify the
+   Path A production Vercel guard (or Path B `N/A`), and confirm staging vs
+   production secret distinctness by **password-manager fingerprint/length
+   only**. Re-verify (RE-01) that the staging Preview's provider-reported source
+   commit SHA still equals recorded M (Section 8.4 step 4). Independently verify
+   **Render deployed-source identity**: every relevant recorded Render
+   deployment (the Section 7.2 initial deployment, Section 8.5 redeployment,
+   and any later manual staging deployment) must have provider-reported commit
+   SHA == M exactly. Use the deploy commit field from
+   `GET /v1/services/{serviceId}/deploys` or the Dashboard Deploys page; record
+   the field name, SHA, and UTC timestamp for each deployment.
+
+   **Expected result:** Every invariant matches Sections 3, 6, 7, and 8 with a
+   fresh UTC timestamp, and provider-reported source commits (Vercel Preview
+   and every recorded Render deployment) equal M.
+
+   **Failure outcome:** **`FAIL`** for a mismatched deployed commit;
+   **`BLOCKED`** when commit identity is missing or unverifiable. Do not mark
+   staging usable.
 
 *(Note: staging is **not** declared usable until Checks 1–9 are all **`PASS`**,
 or verified `N/A` where explicitly allowed under Path B.)*
@@ -12486,6 +12511,15 @@ or verified `N/A` where explicitly allowed under Path B.)*
      `autoDeploy` when exposed; accept suppression only when the effective
      trigger is `autoDeployTrigger: 'off'` (and legacy `autoDeploy: "no"`
      where applicable). Do not infer suppression from an HTTP success alone.
+   - **Render Deploy Hook:** auto-deploy suppression does **not** revoke a
+     secret Deploy Hook URL. Inventory the service's hook and every consuming
+     CI/CD or external integration. Under incident authority, regenerate the
+     hook in Dashboard **Settings → Deploy → Deploy Hook**; Render documents
+     that the old URL's key becomes invalid (old-key requests return `404`).
+     Remove the old URL from every consumer and do not copy, log, or record
+     either the old or new hook URL. If hook inventory, regeneration, or
+     consumer cleanup cannot be verified, keep the service
+     **HOLD-FROM-NORMAL-USE**.
    - **Render Blueprint:** verify/set `autoSync: false` via Dashboard or
      `PATCH /v1/blueprints/{blueprintId}`; inspect workspace lock state.
    - **Vercel project:** note that **Instant Rollback** automatically disables
@@ -13038,6 +13072,7 @@ evidence-complete review supersedes that gate.
 | <https://render.com/docs/rollbacks> | Reuses artifact, env vars, start cmd, health check, instance count; does **not** overwrite current service config or revert disks/plan/domains/static rules/env-group values; Dashboard disables auto-deploys, API does not. | `2026-12-16` |
 | <https://api-docs.render.com/reference/list-blueprints> | REST example includes `status: created`, but the reference does not guarantee complete enumeration of every unapproved first-sync Blueprint; cross-check Dashboard and known IDs. | `2026-12-31` |
 | <https://render.com/docs/cli-reference> | `render blueprints create` plans the first sync without approving it; explicitly set `--auto-sync=false`. `sync: false` values use the CLI-generated `~/.render/state/manual-env-vars/<blueprintID>.json` file (JSON array: `serviceType`, `serviceName`, `key`, `value`); approve reads and deletes the default file, while custom files are not deleted and `--manual-env-vars-file -` supports stdin. The CLI list view excludes Blueprints until first sync approval. | `2026-12-31` |
+| <https://render.com/docs/deploy-hooks> | Deploy Hook URLs are secrets independent of automatic deploy settings. Regenerate the hook to invalidate the old URL; an old key returns `404`. Never log or expose hook URLs. | `2026-12-31` |
 | <https://api-docs.render.com/reference/retrieve-blueprint> | `GET /v1/blueprints/{blueprintId}`: `id`, `ownerId`, `name`, `status`, `autoSync`, `repo`, `branch`, `path`, `lastSync`, `resources`. | `2026-12-16` |
 | <https://api-docs.render.com/reference/update-blueprint> | `PATCH /v1/blueprints/{blueprintId}`: `autoSync` inactive while `status: created` or workspace locked; `branch` early access, does not plan sync. | `2026-12-16` |
 | <https://api-docs.render.com/reference/list-blueprint-syncs> | `GET /v1/blueprints/{blueprintId}/syncs`: **excludes unapproved `created` syncs**. | `2026-12-16` |
