@@ -169,6 +169,13 @@ def analyze_email_headers(raw_headers: str, evidence_provenance: str = "untruste
         raw_subject = parsed.get("Subject", "")
         if raw_subject:
             subject_lower = raw_subject.lower()
+            # Calibration note (P3, 2026-12-30): generic words such as "alert" or
+            # "notice" also appear in legitimate security notifications (e.g. the
+            # built-in "[GitHub] Security Alert" sample scores 15/SAFE from this
+            # rule alone). Recommendation: do not recalibrate (e.g. lower weight
+            # or severity for "alert"/"notice" alone) without targeted FP/FN
+            # tests; the 15 points stay below the WARNING threshold and trusted
+            # SPF/DKIM pass results add no further penalty.
             urgent_words = ["urgent", "action required", "suspended", "notice", "alert", "security update"]
             for word in urgent_words:
                 if word in subject_lower:
