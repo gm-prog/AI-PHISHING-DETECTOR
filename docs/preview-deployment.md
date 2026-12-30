@@ -24,14 +24,13 @@ back unexpected deployments.
 > **Sections 5–11** only **after** PR #17 is merged and each stage's separate
 > authorization record is in place.
 >
-> **Document provenance and Phase 1 scope:** this file is a **candidate
-> replacement** for `docs/preview-deployment.md` in PR #17 — it has **not**
-> been delivered through PR #17. PR #17's head
-> `36430a3de39f7782e51af525ffa83ac811b9f500` still carries the original
-> file (git blob `06fac1144eaf587a6ad2487e9742514e3f513a22`, 67,567 bytes);
-> this candidate reaches PR #17 only by applying the published Phase 1
-> patch to that exact PR head. Its content
-> baseline is the reviewed remediated candidate retrieved from commit
+> **Document provenance and Phase 1 scope:** this file is the actual
+> `docs/preview-deployment.md` path in PR #17's cumulative five-file diff at
+> reviewed head `d4c2b1aabbf88958419881afd0cfc68eb9764c9a`. The earlier
+> `36430a3de39f7782e51af525ffa83ac811b9f500` value was a previous PR head
+> and is not the current implementation identity. This runbook's content
+> baseline derives from the separately published remediated candidate
+> retrieved from commit
 > `edda0d9febdd3e7bf9024a731f0e21189ec1927e` (path
 > `audit-artifacts/pr-17/remediated-preview-deployment.md`, git blob
 > `f8907a90f3a9e1cec4674735ac56307cd55989fd`, SHA-256
@@ -568,9 +567,10 @@ read-back evidence immediately upon occurrence:
   created, deleted, renamed, transferred, or suspended/resumed.
 - Branch change (Vercel Production Branch, Custom Environment matcher, Render
   service `branch`, Render Blueprint `branch`, or repository default branch).
-- Deployment Protection, access list, access request approval, Shareable Link,
-  Automation Bypass secret, Trusted Source, Trusted IP, Exception, or OPTIONS
-  Allowlist change.
+- Deployment Protection, Git Fork Protection (`gitForkProtection`),
+  access list, access request approval, Shareable Link, Automation Bypass
+  secret, Trusted Source, Trusted IP, Exception, OPTIONS Allowlist, or the
+  `gitBranch` binding of a Preview environment variable change.
 - Trigger change (Vercel Ignored Build Step, `autoExposeSystemEnvs`, Deploy
   Hook, `deploymentPolicy`, Render `autoDeployTrigger`, `buildFilter`,
   `rootDir`, `previews.generation`, Blueprint `autoSync`, or workspace lock).
@@ -899,6 +899,13 @@ decision in this table authorizes a deployment by itself.
      - **Ignored Build Step** (`commandForIgnoringBuildStep` or dashboard
        preset) and **`autoExposeSystemEnvs`** (`Settings → Environment Variables →
        Enable access to System Environment Variables`).
+     - **Git Fork Protection** (`gitForkProtection`) from the project API and
+       Dashboard Security settings. Record the effective boolean and read-back
+       time. For any project containing sensitive Preview variables, require
+       `true`; `false` or unreadable => **`BLOCKED`** unless a separate,
+       signed risk exception explicitly accepts fork-build exposure. This
+       control covers fork PR authorization only; it does not restrict
+       same-repository branch pushes.
      - **`deploymentPolicy`** and `previewDeploymentsDisabled`, if present.
      - **Deployment Protection** (`ssoProtection.deploymentType`,
        `passwordProtection` enabled state only, `trustedIps` enabled/mode,
@@ -953,7 +960,7 @@ the Blueprint listing endpoint with the sync-list endpoint:
 
 | Endpoint | Purpose | Critical contract nuance |
 | --- | --- | --- |
-| `GET /v1/blueprints` (`ownerId`, `cursor`, `limit`) | List Blueprints across workspaces (or all accessible if `ownerId` omitted). | Returns `status` enum including **`created`**. **Does NOT exclude unapproved `created` Blueprints** (still cross-check dashboard for token-scope or visibility gaps). |
+| `GET /v1/blueprints` (`ownerId`, `cursor`, `limit`) | List Blueprints across accessible workspaces. | The REST example includes a `status` value of `created`, but the endpoint reference does not establish that every unapproved first-sync Blueprint is enumerated. Render CLI/MCP list surfaces explicitly exclude Blueprints awaiting first approval. Never treat an empty/partial list as proof that no unapproved Blueprint exists; cross-check every workspace in Dashboard and retrieve known IDs directly with `GET /v1/blueprints/{blueprintId}`. Unknown coverage => **`BLOCKED`**. |
 | `GET /v1/blueprints/{blueprintId}` | Retrieve one Blueprint (`exs-...`). | Returns `id`, `ownerId`, `name`, `status`, `autoSync`, `repo`, `branch`, `path`, `lastSync`, `resources`. Does **not** return workspace lock state. |
 | `GET /v1/blueprints/{blueprintId}/syncs` (`cursor`, `limit`) | List sync history for one Blueprint. | **This endpoint excludes planned syncs not yet approved (in the `created` state).** Returns `sync.id`, `sync.commit.id`, `sync.startedAt`, `sync.completedAt`, `sync.state` (`created`, `pending`, `running`, `error`, `success`). |
 | `PATCH /v1/blueprints/{blueprintId}` | **Mutation only — DO NOT call during audit.** | Updates `name`, `autoSync`, `path`, or `branch` (early access; updating `branch` does not plan a sync). |
@@ -986,9 +993,11 @@ For **every** Render Blueprint linked to `gm-prog/AI-PHISHING-DETECTOR`, record:
 | Workspace lock state (`unlocked` / `locked` / `unknown`) | Dashboard (API does not expose this field) |
 
 - **Failure outcome:** Unreadable Blueprint, unknown `autoSync`, unknown
-  `status`, or unknown workspace lock state where a push could sync =>
-  **`BLOCKED`**. If `status: created`, record `unapproved` and do **not** treat
-  its `syncs` list returning empty as proof of no planned sync.
+  `status`, incomplete workspace inventory, or unknown workspace lock state
+  where a push could sync => **`BLOCKED`**. If `status: created`, record
+  `unapproved` and do **not** treat its `syncs` list returning empty as proof
+  of no planned sync. An empty list is never a zero-resource attestation
+  without the required Dashboard/known-ID cross-check.
 
 #### 4.1.5 Repository-level override check
 
@@ -1029,9 +1038,12 @@ Environment, Render service, and Render Blueprint into **one** release view. Do
 fields; capture only inputs affecting whether an event deploys):
 
 - **Vercel rows:** Production Branch; Custom Environment branch matcher;
-  Ignored Build Step; `autoExposeSystemEnvs`; repo-level `ignoreCommand` and
-  `git.deploymentEnabled`; Deploy Hooks (presence/branch); `deploymentPolicy`;
-  `previewDeploymentsDisabled`.
+  Ignored Build Step; `autoExposeSystemEnvs`; `gitForkProtection`;
+  Preview environment-variable `gitBranch` bindings (especially the staging
+  proxy secret); repo-level `ignoreCommand` and `git.deploymentEnabled`;
+  Deploy Hooks (presence/branch); `deploymentPolicy`;
+  `previewDeploymentsDisabled`. Treat fork PRs and non-staging same-repository
+  branches as separate trigger cases.
 - **Render service rows:** repo match (same vs different from Blueprint);
   effective `branch` + branch source; `autoDeploy` / `autoDeployTrigger`;
   `rootDir`; `buildFilter` (plus note that Blueprint YAML changes bypass
@@ -11842,6 +11854,7 @@ sequence:
    | Access / bypass mechanism | Where to inspect | Required non-secret record |
    | --- | --- | --- |
    | Team & project members / access groups | Team & Project Settings → Members / Access Groups | Approved roles (note: Viewer+ can access Vercel Auth deployments). |
+   | Git Fork Protection | Project Settings → Security; API `gitForkProtection` | Effective boolean + read-back time; require enabled for any project holding a sensitive Preview variable. Disabled/unreadable => **`BLOCKED`** unless signed risk acceptance. This does not restrict same-repository branch pushes. |
    | Granted access & pending access requests | Settings → Deployment Protection → **Access** and **Requests** | Existing granted accounts (Hobby allows 1 external user), pending requests, approval ref. |
    | Shareable Links | Settings → Deployment Protection / deployment share modal | Presence, target branches, revocation owner, approval ref. |
    | Protection Bypass for Automation | Settings → Deployment Protection; API `protectionBypass` | **Presence/enabled boolean only**, scope, intended test harness, rotation owner, approval ref (**never** the secret value). Note: bypass secret also skips Firewall system mitigations & Bot protection; rotation requires redeploy. |
@@ -11890,7 +11903,12 @@ sequence:
      variables were unexpectedly present — invoke Section 10 containment and
      investigate before proceeding.
 
-8. **`[Dashboard]` Configure Preview-only behavior (after deployment #1 is consumed and retained).**
+8. **`[Dashboard]` Configure Preview behavior (after deployment #1 is consumed and retained).**
+   - Read back `autoExposeSystemEnvs` through `GET /v9/projects/{idOrName}`
+     and Dashboard. Require **`true` before selecting the preset** because
+     “Only build pre-production” evaluates the system variable `VERCEL_ENV`.
+     `false` or unavailable => **`BLOCKED`**; do not weaken the guard or
+     guess at the environment.
    - **Ignored Build Step:** Settings → Build and Deployment → Ignored Build
      Step → select **“Only build pre-production”** (builds only when
      `VERCEL_ENV` is `preview`). Never copy this preset to an existing
@@ -11899,8 +11917,16 @@ sequence:
      Tracking → set to **`sentinel-staging-production-placeholder`** and Save.
      **Never create that branch.** If the dashboard refuses to save a
      non-existent branch name, stop with **`BLOCKED`**.
-   - Re-read **both** settings plus `All Deployments` + `Vercel Authentication`
-     and confirm deployment #1's record is still retained.
+   - **Important branch consequence:** with that never-created branch as the
+     Production Branch, pushes to every other branch (including `main`,
+     feature branches, and eligible fork PRs) are classified as Preview.
+     “Only build pre-production” is not a branch allowlist. Therefore
+     `gitForkProtection=true` and the branch-scoped Preview variables in
+     Section 8.1 are mandatory; arbitrary same-repository branches remain
+     capable of building but must not receive the staging proxy secret.
+   - Re-read `autoExposeSystemEnvs=true`, the preset, Production Branch,
+     `gitForkProtection=true`, and `All Deployments` + `Vercel Authentication`;
+     confirm deployment #1's record remains retained.
    - **Do not record `STAGING_FRONTEND_ORIGIN` yet** — obtain it only from the
      first Ready Preview (Section 8.5).
 
@@ -11953,11 +11979,13 @@ Keep these three Render mechanisms completely separate:
 
 ### 7.2 Initial-sync authorization and provisioning steps
 
-Treat Blueprint lifecycle states separately: (1) Blueprint exists -> (2)
-`status: created` (initial sync unapproved; `autoSync` inactive) -> (3)
-`autoSync` configuration saved/read back -> (4) separately authorized initial
-sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
-**Never approve an initial sync merely to test behavior.**
+Use this lifecycle only: (1) create and plan the Blueprint without approving
+its first sync; (2) read back `status: created` and `autoSync: false`; (3)
+review the exact resource plan and obtain Template D; (4) hold `main` at M,
+freshly re-read M, and separately approve only that plan; (5) verify the sync
+commit is M; (6) release the temporary hold. **Never click the initial
+Dashboard “Deploy Blueprint” action before the auto-sync setting and plan have
+been read back.**
 
 1. **Generate the staging proxy secret locally (do not print to logs/history).**
    - `[POSIX sh]`:
@@ -11975,157 +12003,146 @@ sync approval -> (5) subsequent syncs (manual only when `autoSync: false`).
      `backend/app/config.py` and `frontend/scripts/api-upstream-origin.mjs`).
      Clear clipboard/terminal after entering.
 
-2. **`[Dashboard]` Create the separate staging Blueprint pointing at `render.preview.yaml`.**
-   - Preconditions: PR #17 merged to `main`; Blueprint initial-sync approver
-     assigned.
-   - Select **New → Blueprint**, repository `gm-prog/AI-PHISHING-DETECTOR`,
-     **Blueprint source branch** `main`, **Blueprint path** `render.preview.yaml`
-     (never `render.yaml`).
-   - On the review screen, verify **before** clicking deploy/approve:
-     - Only **new** staging resources (`ai-phishing-detector-backend-staging`,
-       `ai-phishing-detector-db-staging`) are listed — zero existing production
-       resources adopted or modified.
-     - Plans are paid (`0.5c-512mb` / `0.1c-256mb`; **`BLOCKED`** if `free`
-       Postgres appears) and price matches budget confirmation (Section 3.3).
-     - `DATABASE_URL` uses `fromDatabase` referencing the new staging DB (never
-       a literal connection string).
-     - Service branch displays `main`.
-     - **Identity precondition:** read the current `main` tip fresh from the
-       remote now. The initial sync (steps 5–6) always reflects the linked
-       branch head when it runs, so it can only satisfy the
-       `sync.commit.id` == M rule if the tip still equals M at sync time.
-       If `main` has advanced beyond M, do **not** approve the initial sync
-       expecting a latest-commit deploy: record **`BLOCKED`** and escalate
-       to the Merge/release authority (never substitute the tip for M).
-       This read is only an early check: Template D approval (step 3) and
-       the `autoSync` configuration/read-back (step 4) intervene between it
-       and the sync, so the step-5 identity hold re-reads `main` immediately
-       before the sync under a temporary merge/push hold.
-   - Supply only the three `sync: false` staging values:
+2. **`[CLI]` Create the staging Blueprint and plan the first sync without approval.**
+   - Preconditions: PR #17 merged to `main`; authorized Render workspace and
+     Blueprint initial-sync approver identified; cost/budget policy available.
+   - Use the documented Render CLI creation path with the auto-sync default
+     explicitly overridden:
+     ```sh
+     render blueprints create \\
+       --repo https://github.com/gm-prog/AI-PHISHING-DETECTOR \\
+       --branch main \\
+       --path render.preview.yaml \\
+       --auto-sync=false
+     ```
+   - This creates the Blueprint and plans its first sync; it does **not**
+     approve/apply that sync. Do not use the Dashboard creation path whose
+     “Deploy Blueprint” action may approve the first sync before settings can
+     be read back. If the CLI cannot create a plan without approving it, stop
+     with **`BLOCKED`**; do not fall back to the Dashboard path.
+   - Record the returned Blueprint ID, plan/sync ID, repository, source branch,
+     YAML path, full reviewed commit SHA, and UTC timestamp. Review the
+     proposed resource list: only new staging resources
+     (`ai-phishing-detector-backend-staging`,
+     `ai-phishing-detector-db-staging`); no production resources adopted or
+     modified; paid plans (`0.5c-512mb` / `0.1c-256mb`, **`BLOCKED`** if
+     `free` Postgres appears); cost within separately confirmed budget;
+     `DATABASE_URL` uses `fromDatabase` referencing the new staging DB;
+     service branch is `main`.
+   - Supply only the three `sync: false` staging values through the approved
+     secure input mechanism when the plan requires them:
      - `SENTINEL_PROXY_SHARED_SECRET`: the staging-only value from step 1.
      - `ALLOWED_ORIGINS`: temporary `https://staging-bootstrap.invalid`
        (verified accepted by `parse_allowed_origins(..., production=False)` in
-       `backend/app/config.py`; rejected by frontend `api-upstream-origin.mjs`,
-       so never enter `.invalid` in Vercel).
-     - `SENTINEL_FRONTEND_ORIGIN`: identical `https://staging-bootstrap.invalid`
-       (verified accepted by `normalize_frontend_origin` in
-       `backend/app/config.py`).
-     - Leave all Blueprint-defined values unchanged (`ENVIRONMENT=staging`,
-       `RATE_LIMIT_STORAGE_URI=memory://`, `SENTINEL_REQUIRE_PROXY_AUTH=true`,
-       `SENTINEL_TRUST_PROXY_CLIENT_IP=false`, `AUTH_COOKIE_SECURE=true`,
-       `AUTH_COOKIE_SAMESITE=lax`).
+       `backend/app/config.py`; rejected by frontend
+       `api-upstream-origin.mjs`, so never enter `.invalid` in Vercel).
+     - `SENTINEL_FRONTEND_ORIGIN`: identical
+       `https://staging-bootstrap.invalid` (verified accepted by
+       `normalize_frontend_origin` in `backend/app/config.py`).
+     - Leave all Blueprint-defined values unchanged
+       (`ENVIRONMENT=staging`, `RATE_LIMIT_STORAGE_URI=memory://`,
+       `SENTINEL_REQUIRE_PROXY_AUTH=true`,
+       `SENTINEL_TRUST_PROXY_CLIENT_IP=false`,
+       `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAMESITE=lax`).
+     - Never put secret values in shell history, command arguments, build logs,
+       chat, or committed files; use the CLI's secure prompt/approved secret
+       channel. If a secure input path is unavailable, stop **`BLOCKED`**.
+   - **Identity precondition:** the planned sync must identify commit **M**
+     (the post-merge identity from Section 5.1). If the plan cannot establish
+     that full SHA, or it is not M, record **`BLOCKED`**; never substitute the
+     current branch tip or a branch name for M.
 
-3. **`[Role gate]` Obtain Template D initial-sync authorization (Section 2.5).**
-   - Before approving the initial sync (or clicking **Deploy Blueprint** if that
-     action approves initial sync), complete **Template D** signed by the
-     **Blueprint initial-sync approver** with exact Blueprint ID (if already
-     created in `created` state), reviewed commit SHA, workspace lock state,
-     new resource list, and cost confirmation.
-   - **Failure outcome:** missing Template D approval => **`BLOCKED`**.
+3. **`[API]` / `[Dashboard]` Verify the unapproved Blueprint and Auto Sync state.**
+   - Use the Blueprint ID returned by step 2 with
+     `GET /v1/blueprints/{blueprintId}` and Dashboard Settings. Require:
+     `status: created`; `autoSync: false`; repo
+     `gm-prog/AI-PHISHING-DETECTOR`; source branch `main`; path
+     `render.preview.yaml`; only the reviewed staging resource plan.
+   - `GET /v1/blueprints/{blueprintId}/syncs` may omit unapproved `created`
+     syncs; do not infer that no plan exists from an empty sync-history list.
+     Use the plan returned by the create operation and dashboard review screen
+     as the source of planned resources. The list endpoint may also omit
+     unapproved Blueprints; retrieve this exact known ID directly.
+   - Do not proceed if `autoSync` is `true`, unknown, or not read back as
+     `false`. No source-branch push is permitted while this state is
+     unresolved. If the created Blueprint cannot be inspected before approval,
+     mark **`BLOCKED`**; do not approve it to make it visible.
+   - Also read back workspace lock state in Dashboard; unknown lock state =>
+     **`BLOCKED`**.
 
-4. **`[Dashboard]` / `[API]` Set and verify `Auto Sync = No` (`autoSync: false`).**
-   - Immediately after the Blueprint exists — and **before any subsequent push**
-     to its linked source branch — open Blueprint **Settings**, set **Auto Sync
-     = No** (or, only if authorized, `PATCH /v1/blueprints/{blueprintId}` with
-     `{ "autoSync": false }`).
-   - Read back with `GET /v1/blueprints/{blueprintId}` **and** Dashboard
-     Settings; also check Dashboard workspace lock state.
-   - **Failure outcome:** cannot find, set, or read back `autoSync: false` =>
-     **`BLOCKED`** (do not push to the Blueprint's linked branch).
+4. **`[Role gate]` Obtain Template D initial-sync authorization (Section 2.5).**
+   - Complete Template D only after the step-2 plan is fully reviewed and
+     step-3 read-backs pass. It must name the exact Blueprint ID, reviewed
+     commit M, workspace lock state, new resource list, plan/sync ID, and
+     cost confirmation. Template D authorizes only this one first sync.
+   - **Failure outcome:** missing/ambiguous Template D approval, changed plan,
+     changed M, or unverified `autoSync: false` => **`BLOCKED`**.
 
-5. **`[Role gate]` Initial-sync identity hold (time-bounded; closes the
-   sync-time race).** The initial sync always reflects the linked branch
-   head **at sync time**, and Template D approval (step 3) plus the
-   `autoSync` configuration/read-back (step 4) sit between the step-2
-   fresh `main` read and the sync itself — `main` could advance in that
-   window, and the step-6 `sync.commit.id` == M check would detect it
-   only *after* the undesired sync had already run. Close the window
-   with an explicit, time-bounded operational hold, in this exact order:
-   1. Complete the resource review and **all** required authorization
-      first (including Template D, step 3).
-   2. Configure and read back Blueprint `Auto Sync = false` (step 4).
-   3. Immediately before approving the initial sync, coordinate a
-      temporary hold with the authorized Merge/release authority; the
-      hold prevents merges and pushes to `main` during the brief
-      initial-sync identity-critical window only.
-   4. Freshly read the remote `main` tip **immediately** before
-      approving the sync and require the observed tip to equal **M
-      exactly**.
-   5. If the tip ≠ M, or the hold cannot be established, record
-      **`BLOCKED`** and do not approve or trigger the initial sync;
-      escalate to the Merge/release authority — if no hold can be
-      established, the initial sync stays BLOCKED until a safe,
-      authorized alternative exists.
-   6. Perform **only** the separately authorized initial sync.
-   7. Immediately read back the Blueprint sync record and require
-      `sync.commit.id` == **M exactly**; record the raw commit ID, sync
-      ID, timestamps, and evidence reference.
-   8. Release the temporary `main` hold **only after** the sync identity
-      has been reconciled and the evidence recorded; do not extend the
-      hold into unrelated later steps.
-   The hold is an operational coordination device, **not** a deployment
-   authorization: Template D approval (step 3) and every other role gate
-   remain mandatory, and no automatic branch-protection feature is
-   assumed — the responsible Merge/release authority must explicitly
-   agree to the hold. The hold governs sync identity only; the
-   specific-commit deployment of exactly M required in step 6 is
-   unchanged.
+5. **`[Role gate]` Initial-sync identity hold (time-bounded; closes the sync-time race).**
+   - Complete resource review, the `autoSync: false` read-back (step 3), and
+     Template D approval (step 4) before opening the short hold window.
+   - Immediately before approving the already-reviewed initial sync,
+     coordinate an explicit temporary hold with the authorized Merge/release
+     authority. It must prevent merges and pushes to `main` during this
+     identity-critical window only.
+   - Freshly read remote `main` immediately before approval; require its tip
+     to equal **M exactly**. If it differs, the hold cannot be established, or
+     evidence is stale, record **`BLOCKED`** and do not approve.
+   - Approve **only** the separately authorized plan for this Blueprint ID and
+     M. Do not create a new plan or approve a different/latest commit under the
+     same Template D.
+   - Immediately read back the sync and require `sync.commit.id` == **M**
+     exactly; record the raw commit ID, sync ID, timestamps, and evidence ref.
+   - Release the temporary `main` hold only after the sync identity is
+     reconciled and evidence recorded. The hold is not deployment
+     authorization; Template D and all other role gates remain mandatory.
 
-6. **`[API]` / `[Dashboard]` Confirm initial sync and manual deploy completion
-   — Render deployment identity bound to M.**
-   - Read back `GET /v1/blueprints/{blueprintId}` (record `status`, `autoSync`,
-     `lastSync`, `resources`) and `GET /v1/blueprints/{blueprintId}/syncs`
-     (record `sync.id`, `sync.commit.id`, `sync.state`, timestamps). Remember
-     `/syncs` omits unapproved `created` syncs.
-   - **Sync identity (distinct from deployment identity):** require
-     `sync.commit.id` to equal **M exactly** (record the field name, raw
-     value, and UTC timestamp). A sync always reflects the linked branch head
-     at sync time; if `sync.commit.id` is absent or ≠ M (e.g. `main` advanced
-     beyond M), record **`BLOCKED`** — do not treat the sync as the approved
-     release, and never substitute the latest `main` tip for M.
-   - **Service deployment identity:** with `autoDeployTrigger: 'off'`, if the
-     initial sync did not start a service deployment of M, deploy **exactly
-     M** via a documented specific-commit mechanism — Dashboard **Manual
-     Deploy → Deploy a specific commit** (enter M's full SHA), or
-     `POST /v1/services/{serviceId}/deploys` with `{ "commitId": "<M>" }`
-     (Render API Trigger Deploy). An unqualified "Deploy latest commit" is
-     **prohibited**. After an API/CLI specific-commit deploy, confirm
-     auto-deploys remain off (`autoDeployTrigger: 'off'` read back; those
-     methods do not disable auto-deploys themselves). Read back the resulting
-     deploy (`GET /v1/services/{serviceId}/deploys`) and require its recorded
-     commit SHA to equal **M exactly** (record deploy ID, commit field/value,
-     UTC timestamp, evidence reference). Missing deployed-commit identity ⇒
-     **`BLOCKED`**; a different commit deployed ⇒ **`FAIL`** (halt; invoke
-     Section 10 containment as applicable). Never infer identity from a
-     branch name, deployment timestamp, or a successful health check. Confirm
-     in deploy logs:
-     - `preDeployCommand` ran `alembic upgrade head` against the **staging**
-       database before app start.
-     - Service booted cleanly without config/DB/secret/origin errors (never
-       change `ENVIRONMENT` to `development` to bypass fail-closed checks).
-   - Record the verified public HTTPS origin (scheme + host only) from the
-     dashboard as `STAGING_API_ORIGIN` (verify verbatim — do not assume).
+6. **`[API]` / `[Dashboard]` Confirm the service deployment identity is M.**
+   - Read back Blueprint (`status`, `autoSync`, `lastSync`, `resources`) and
+     sync record (`sync.id`, `sync.commit.id`, `sync.state`, timestamps).
+     A missing or mismatched `sync.commit.id` => **`BLOCKED`** or **`FAIL`**
+     respectively; never substitute the latest `main` tip for M.
+   - With `autoDeployTrigger: 'off'`, if initial sync did not start a service
+     deployment of M, deploy **exactly M** via Dashboard **Manual Deploy →
+     Deploy a specific commit** or `POST /v1/services/{serviceId}/deploys`
+     with `{ "commitId": "<M>" }`. An unqualified “Deploy latest commit” is
+     **prohibited**. After API/CLI specific-commit deploy, read back
+     `autoDeployTrigger: 'off'`; record it. Read back the resulting deploy and
+     require its commit SHA == M exactly.
+   - Missing deployed-commit identity => **`BLOCKED`**; different commit =>
+     **`FAIL`** and Section 10 containment. Never infer identity from branch,
+     timestamp, or health check. Confirm in deploy logs that
+     `preDeployCommand` ran `alembic upgrade head` against the staging
+     database and that the service booted without configuration/DB/secret/origin
+     errors. Never change `ENVIRONMENT` to `development` to bypass checks.
+   - Record the verified public HTTPS origin (scheme + host only) from
+     Dashboard as `STAGING_API_ORIGIN`.
 
 ---
-
-## 8. Staging-branch push controls, production guard change control, and first Preview
 
 ### 8.1 Stage A — Wire Vercel staging Preview environment variables
 
 - **Preconditions:** Section 6 complete (staging project unlinked -> protected
   -> read back -> Git linked -> deploy #1 consumed & retained -> Preview-only
   settings read back); Section 7.2 healthy with `STAGING_API_ORIGIN` recorded.
-- **Action (`[Dashboard]`):** in the **staging** Vercel project → **Settings →
-  Environment Variables**, add **Preview scope only** (mark Sensitive where
-  offered):
+- **Action (`[Dashboard]` / `[API]`):** in the **staging** Vercel project,
+  create both variables in **Preview** scope with the Preview
+  `gitBranch` binding set to exactly `staging` (Dashboard branch selector or
+  the environment-variable API's `gitBranch` field). The equivalent supported
+  CLI form is `vercel env add <key> --environment preview --git-branch staging`
+  (use a CLI version that supports `--git-branch`). Mark the secret Sensitive.
   - `SENTINEL_API_ORIGIN` = exact `STAGING_API_ORIGIN` (bare `https://` origin,
     no trailing slash/path/query/fragment/credentials).
   - `SENTINEL_PROXY_SHARED_SECRET` = exact staging secret from Section 7.2.
-- Confirm **zero** variables in Production scope and **zero** `VITE_*` API
-  origin variables in any scope. Read back variable names and scopes only (no
-  values).
-- **Failure outcome:** wrong scope, missing Sensitive option without approval,
-  or `.invalid` entered in `SENTINEL_API_ORIGIN` => **`BLOCKED`**.
+- Do **not** create an unscoped Preview copy of either variable. Read back each
+  variable's name, target `preview`, and `gitBranch=staging`; read no values.
+  Confirm zero Production variables and zero `VITE_*` API-origin variables in
+  any scope. Git Fork Protection must also read back `true` before this
+  project can build fork PRs.
+- **Failure outcome:** missing/wrong branch binding, unscoped duplicate,
+  wrong environment, missing Sensitive option without approval, fork
+  protection `false`/unknown, or `.invalid` entered in
+  `SENTINEL_API_ORIGIN` => **`BLOCKED`**.
 
 ### 8.2 Stage B — Production Vercel Ignored Build Step change control (Path A only)
 
@@ -12238,7 +12255,9 @@ Section 8.4 push gate) is acyclic by construction.
      unknown `autoSync` or workspace lock state is **`BLOCKED`**.
 3. Re-verify staging Vercel project invariants: Production Branch =
    `sentinel-staging-production-placeholder`; Ignored Build Step = “Only build
-   pre-production”; Deployment Protection = `All Deployments` + `Vercel
+   pre-production”; `autoExposeSystemEnvs=true`; `gitForkProtection=true`;
+   both `SENTINEL_*` Preview variables have `gitBranch=staging` with no
+   unscoped duplicate; Deployment Protection = `All Deployments` + `Vercel
    Authentication` with approved access/bypass policy; deploy #1 record intact.
 
 **Go/no-go:** if **any** cell in the `Push to staging` column is `BLOCKED`,
@@ -12378,7 +12397,11 @@ credentials, bypass secret values, or authenticated browser cookies.
 | **6** | **Real-browser smoke test** (`[Dashboard]` / browser logged in via Vercel Auth) | Open `<STAGING_FRONTEND_ORIGIN>`: load app, health indicator connected, register/login, reload page, run authenticated flow (e.g., scan/history), logout. | Session sticks across reload; `SameSite=lax; Secure` cookies work through external rewrite. Record pass/fail only — **no cookie values**. | **`FAIL`** (stop; investigate cookie attributes). |
 | **7** | **CSRF / origin enforcement** | Unsafe request (e.g., scan submit) from real UI; repeat cross-origin or missing CSRF pair. | Real UI request succeeds; cross-origin / missing CSRF rejected with HTTP `403`. | **`FAIL`** (verify `SENTINEL_FRONTEND_ORIGIN` exact match). |
 | **8** | **Built bundle hygiene** | Inspect deployed JS assets fetched via authorized session. | Zero references to `onrender.com` (staging or prod), zero proxy secret, zero `VITE_API_BASE_URL` value. | **`FAIL`** (secret/origin leak). |
-| **9** | **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`) | Re-read Render staging (`ENVIRONMENT=staging`, `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID), Vercel staging (deploy #1 retained, zero Ready Prod, placeholder branch, “Only build pre-production”, `Preview` `Ready`, `All Deployments` + Vercel Auth, approved access/bypass policy), Path A prod Vercel guard (or Path B `N/A`), confirm staging vs prod secret distinctness by **password-manager fingerprint/length only**, and re-verify (RE-01) that the staging Preview's provider-reported source commit SHA still equals recorded M (Section 8.4 step 4). Also verify **Render deployed-source identity** independently: every recorded relevant Render deployment (the Section 7.2 initial deployment, the Section 8.5 redeployment, and any later manual staging deployment) must have provider-reported commit SHA == M exactly (deploy commit field via `GET /v1/services/{serviceId}/deploys` or the Dashboard Deploys page; record field, SHA, UTC timestamp per deployment). | Every invariant matches Sections 3, 6, 7, 8 with fresh UTC timestamp, and provider-reported source commits (Vercel Preview and every recorded Render deployment) equal M. | **`FAIL`** (mismatched deployed commit) or **`BLOCKED`** (commit identity missing/unverifiable) (do not mark staging usable). |
+| **9** | **Final isolation & freshness spot-checks** (`[API]` + `[Dashboard]`) | Re-read Render staging (`ENVIRONMENT=staging`, `numInstances: 1`, `autoDeployTrigger: 'off'`, `branch: main`, Blueprint `autoSync: false`, lock state, zero `.invalid` origin, separate DB ID), Vercel staging (deploy #1 retained, zero Ready Prod, placeholder branch,
+   “Only build pre-production”, `autoExposeSystemEnvs=true`,
+   `gitForkProtection=true`, `SENTINEL_*` variables bound to Preview
+   `gitBranch=staging` with no unscoped duplicate, `Preview` `Ready`,
+   `All Deployments` + Vercel Auth, approved access/bypass policy), Path A prod Vercel guard (or Path B `N/A`), confirm staging vs prod secret distinctness by **password-manager fingerprint/length only**, and re-verify (RE-01) that the staging Preview's provider-reported source commit SHA still equals recorded M (Section 8.4 step 4). Also verify **Render deployed-source identity** independently: every recorded relevant Render deployment (the Section 7.2 initial deployment, the Section 8.5 redeployment, and any later manual staging deployment) must have provider-reported commit SHA == M exactly (deploy commit field via `GET /v1/services/{serviceId}/deploys` or the Dashboard Deploys page; record field, SHA, UTC timestamp per deployment). | Every invariant matches Sections 3, 6, 7, 8 with fresh UTC timestamp, and provider-reported source commits (Vercel Preview and every recorded Render deployment) equal M. | **`FAIL`** (mismatched deployed commit) or **`BLOCKED`** (commit identity missing/unverifiable) (do not mark staging usable). |
 
 *(Note: staging is **not** declared usable until Checks 1–9 are all **`PASS`**,
 or verified `N/A` where explicitly allowed under Path B.)*
@@ -12414,12 +12437,40 @@ or verified `N/A` where explicitly allowed under Path B.)*
    - `[API]` `POST /v1/services/{serviceId}/deploys/{deployId}/cancel`.
    - **Documented limitations:** **not supported for cron jobs.** Confirm final
      status (`canceled`, `live`, `update_failed`, etc.).
-3. **Suppress further triggering events (authorized containment only):**
+
+3. **Contain an exposed or already-READY Vercel deployment (incident authority).**
+   - Remove any unauthorized **Deployment Protection Exception** affecting
+     the domain. Re-read the exception list; removal restores protection for
+     existing and future deployments on that domain.
+   - Revoke affected **Shareable Links** and remove unauthorized granted-access
+     accounts/requests. Record only non-secret identifiers and UTC evidence.
+   - Revoke/rotate any exposed **Protection Bypass for Automation** credential.
+     Never record its value. Vercel documents that bypass-secret rotation
+     requires redeployment; re-check affected deployments after rotation.
+   - A `READY` deployment cannot be canceled by the cancel endpoint (it
+     returns HTTP 400 for `READY`). If the deployment remains anonymously
+     accessible after protection/bypass revocation, preserve incident evidence
+     and, under explicit incident authority, remove the affected deployment
+     through Dashboard **Delete** or `DELETE /v13/deployments/{id}`. Before
+     deletion, record deployment ID, source SHA, domains/aliases, and rollback
+     implications; deletion can remove Instant Rollback eligibility and break
+     Git-provider links. Never delete a production deployment blindly: use the
+     production incident authority and confirm domain/alias impact first.
+   - Re-run Section 9.2 Check 1 from a clean client with no cookies, tokens,
+     bypass headers, or query parameters. Require an auth challenge/redirect
+     or other documented denial and **zero application content**. Keep
+     HOLD-FROM-NORMAL-USE until this passes and Hold-release authority signs
+     the evidence. Cancellation, a protection toggle, or a procedural hold
+     alone is not proof that the URL is inaccessible.
+
+4. **Suppress further triggering events (authorized containment only):**
    - **GitHub:** freeze merges/pushes on the affected branch immediately. Never
      force-push `main`.
-   - **Render service:** disable auto-deploys via Dashboard Settings or
-     `PATCH /v1/services/{serviceId}` (`autoDeploy: "no"`); audit/disable
-     relevant deploy hooks under incident authority.
+   - **Render service:** disable automatic deployment using the provider's
+     supported current setting. Read back both `autoDeployTrigger` and legacy
+     `autoDeploy` when exposed; accept suppression only when the effective
+     trigger is `autoDeployTrigger: 'off'` (and legacy `autoDeploy: "no"`
+     where applicable). Do not infer suppression from an HTTP success alone.
    - **Render Blueprint:** verify/set `autoSync: false` via Dashboard or
      `PATCH /v1/blueprints/{blueprintId}`; inspect workspace lock state.
    - **Vercel project:** note that **Instant Rollback** automatically disables
@@ -12443,12 +12494,17 @@ inspected and recorded as safe:**
 
 - [ ] **Target commit SHA & diff:** confirm exact commit SHA, branch, and
   security fixes present (do not re-introduce a patched vulnerability).
-- [ ] **Environment variables, secrets, and origins:** compare target vs
-  current env/secret fingerprints (never print values!). **Check specifically
-  for obsolete/rotated secrets or `https://staging-bootstrap.invalid`.**
+- [ ] **Environment variables, secrets, and origins:** compare the target
+  deploy's recorded environment/secret fingerprints against the current
+  approved values (never print values!). At each deploy, archive a non-secret
+  per-variable fingerprint/length plus an opaque secret-store version
+  reference, bound to deploy ID and commit SHA. **Check specifically for
+  obsolete/rotated secrets or `https://staging-bootstrap.invalid`.**
   **NEVER reactivate an obsolete secret or bootstrap origin merely to restore
-  an earlier deployment.** If the target carries one, mark that target
-  **`BLOCKED`** and choose a safe forward fix / fresh-env redeploy instead.
+  an earlier deployment.** If the target deploy's historical env snapshot
+  cannot be established from this evidence or an authoritative provider
+  read-back, mark the target **`BLOCKED`**; current settings alone are not a
+  substitute.
 - [ ] **Artifact availability:** confirm target build artifact is still
   retained (Render build retention window; Vercel deployment retention and
   eligibility).
@@ -12906,9 +12962,24 @@ of them is outstanding:
 | P2-01, P2-02; P3-01, P3-02, P3-03, P3-04 | Seat 3 findings (excluding the release-identity overlap corrected as RE-01) | **Deferred — not addressed in Phase 1** |
 | QA-01, QA-02, QA-03, QA-04, QA-05, QA-06, QA-07, QA-08, QA-09, QA-10; QA-12, QA-13, QA-14 | Seat 5 QA findings (QA-11 corrected in Phase 1) | **Deferred — not addressed in Phase 1** |
 
-Detailed descriptions of these identifiers live in the adjudication record,
-not in this runbook. Their presence in this table is not a status change: all
-remain blocking until remediated and independently reviewed.
+The table records the **historical Phase 1 disposition**; it is not a
+claim that every listed issue remains untouched by later candidate edits.
+This Phase 2 candidate proposes textual corrections for Seat 2 F-01, F-02,
+F-03, F-05 and F-06 and Seat 3 P2-01, P2-02 and P3-01/P3-03, including the
+associated Vercel and Render procedure changes above. **No finding is marked
+closed by this candidate.** Closure requires exact-head regression evidence
+and the relevant independent reviewer to re-adjudicate the complete finding
+against the final committed text.
+
+Other findings in the table remain open. In particular, Seat 2 F-04 and the
+Release Engineer RE-03–RE-09, Seat 1, and Seat 5 findings have not been
+adjudicated closed here. The complete five-seat report package is currently
+incomplete in the repository: only the Seat 2 and Seat 3 reports are published
+at their designated immutable paths; the Seat 1, Seat 4, and Seat 5 reports
+are not present at their designated paths. Therefore the original five-seat
+adjudication Gate 1 remains **BLOCKED**, and PR #17 must remain **Draft / HOLD**
+until the missing full reports are recovered or a separately scoped,
+evidence-complete review supersedes that gate.
 
 ---
 
@@ -12920,7 +12991,9 @@ remain blocking until remediated and independently reviewed.
 | --- | --- | --- |
 | <https://vercel.com/docs/rest-api/projects/create-a-new-project> | `POST /v11/projects`: only `name` required; `gitRepository` optional; accepts `ssoProtection: { deploymentType: "all" }`, `commandForIgnoringBuildStep` (`maxLength: 256`). | `2026-12-16` (doc/search) |
 | <https://vercel.com/docs/rest-api/projects/find-a-project-by-id-or-name> | `GET /v9/projects/{idOrName}`: exposes `ssoProtection`, `protectionBypass`, `trustedSources`, `trustedIps`, `autoExposeSystemEnvs`, `autoAssignCustomDomains`, `customEnvironments`, `deploymentPolicy`, `link`. | `2026-12-16` (doc/search) |
-| <https://vercel.com/docs/rest-api/projects/update-an-existing-project> | `PATCH /v9/projects/{idOrName}`: updates `ssoProtection`, `commandForIgnoringBuildStep` (`maxLength: 256`), `autoExposeSystemEnvs`, etc.; no documented `productionBranch` field. | `2026-12-16` (doc/search) |
+| <https://vercel.com/docs/rest-api/projects/update-an-existing-project> | `PATCH /v9/projects/{idOrName}`: updates `ssoProtection`, `commandForIgnoringBuildStep` (`maxLength: 256`), `autoExposeSystemEnvs`, `gitForkProtection`, etc.; no documented `productionBranch` field. | `2026-12-31` |
+| <https://vercel.com/docs/project-configuration/security-settings> | Git Fork Protection requires owner/team authorization for fork PR deployments and protects project environment variables; it does not restrict ordinary same-repository branch pushes. | `2026-12-31` |
+| <https://vercel.com/docs/cli/env> | Preview environment variables can be bound to a Git branch with `--environment preview --git-branch <branch>`; API/Dashboard read-back must confirm the saved branch binding. | `2026-12-31` |
 | <https://vercel.com/docs/rest-api/projects/retrieve-a-list-of-projects> | `GET /v10/projects`: paginated project inventory across account/team. | `2026-12-16` (search) |
 | <https://vercel.com/docs/rest-api/deployments/cancel-a-deployment> | `PATCH /v12/deployments/{id}/cancel`: `400` if `READY`/`ERROR`/`CANCELED`; returns `readyState: 'CANCELED'`; `url` field populated on `CANCELED`. | `2026-12-16` |
 | <https://vercel.com/docs/deployment-protection> | All Deployments + Vercel Authentication available on **all plans** (last updated `2026-09-15`); Standard Protection excludes prod domains; Password Protection Pro $20/mo/project; Trusted IPs Enterprise-only. | `2026-12-16` |
@@ -12948,7 +13021,8 @@ remain blocking until remediated and independently reviewed.
 | <https://render.com/docs/deploys> | Specific-commit deploy disables auto-deploys in Dashboard/hook only (not CLI/API); `[skip render]`/`[render skip]`; timeouts (120m/30m/15m); `preDeployCommand` paid only, separate instance, no disk. | `2026-12-16` |
 | <https://render.com/docs/monorepo-support> | Blueprint YAML changes and syncs ignore `buildFilter`. | `2026-12-16` |
 | <https://render.com/docs/rollbacks> | Reuses artifact, env vars, start cmd, health check, instance count; does **not** overwrite current service config or revert disks/plan/domains/static rules/env-group values; Dashboard disables auto-deploys, API does not. | `2026-12-16` |
-| <https://api-docs.render.com/reference/list-blueprints> | `GET /v1/blueprints`: returns `status` enum including `created` (does **not** exclude unapproved Blueprints). | `2026-12-16` |
+| <https://api-docs.render.com/reference/list-blueprints> | REST example includes `status: created`, but the reference does not guarantee complete enumeration of every unapproved first-sync Blueprint; cross-check Dashboard and known IDs. | `2026-12-31` |
+| <https://render.com/docs/cli-reference> | `render blueprints create` plans the first sync without approving it; explicitly set `--auto-sync=false`. The CLI list view excludes Blueprints until their first sync is approved. | `2026-12-31` |
 | <https://api-docs.render.com/reference/retrieve-blueprint> | `GET /v1/blueprints/{blueprintId}`: `id`, `ownerId`, `name`, `status`, `autoSync`, `repo`, `branch`, `path`, `lastSync`, `resources`. | `2026-12-16` |
 | <https://api-docs.render.com/reference/update-blueprint> | `PATCH /v1/blueprints/{blueprintId}`: `autoSync` inactive while `status: created` or workspace locked; `branch` early access, does not plan sync. | `2026-12-16` |
 | <https://api-docs.render.com/reference/list-blueprint-syncs> | `GET /v1/blueprints/{blueprintId}/syncs`: **excludes unapproved `created` syncs**. | `2026-12-16` |
