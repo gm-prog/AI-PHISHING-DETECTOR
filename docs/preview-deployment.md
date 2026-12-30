@@ -12025,8 +12025,17 @@ been read back.**
      `free` Postgres appears); cost within separately confirmed budget;
      `DATABASE_URL` uses `fromDatabase` referencing the new staging DB;
      service branch is `main`.
-   - Supply only the three `sync: false` staging values through the approved
-     secure input mechanism when the plan requires them:
+   - If the plan requires manual values for Blueprint `sync: false` variables,
+     Render CLI writes an empty-value JSON array to
+     `~/.render/state/manual-env-vars/<blueprintID>.json`. The objects contain
+     `serviceType`, `serviceName`, `key`, and `value`. Populate only the
+     required values in that exact generated file using a secret-safe editor;
+     restrict it to the operator account with the host OS file permissions
+     before writing any secret. Do not print the file, paste its contents into
+     chat, place values in command arguments or shell history, or commit/copy
+     the file into the repository. An unfilled `value: ""` is sent as an empty
+     string; do not approve while any required value is blank.
+   - Required values (only if requested by the generated file):
      - `SENTINEL_PROXY_SHARED_SECRET`: the staging-only value from step 1.
      - `ALLOWED_ORIGINS`: temporary `https://staging-bootstrap.invalid`
        (verified accepted by `parse_allowed_origins(..., production=False)` in
@@ -12035,14 +12044,24 @@ been read back.**
      - `SENTINEL_FRONTEND_ORIGIN`: identical
        `https://staging-bootstrap.invalid` (verified accepted by
        `normalize_frontend_origin` in `backend/app/config.py`).
-     - Leave all Blueprint-defined values unchanged
-       (`ENVIRONMENT=staging`, `RATE_LIMIT_STORAGE_URI=memory://`,
-       `SENTINEL_REQUIRE_PROXY_AUTH=true`,
-       `SENTINEL_TRUST_PROXY_CLIENT_IP=false`,
-       `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAMESITE=lax`).
-     - Never put secret values in shell history, command arguments, build logs,
-       chat, or committed files; use the CLI's secure prompt/approved secret
-       channel. If a secure input path is unavailable, stop **`BLOCKED`**.
+   - Leave all Blueprint-defined values unchanged
+     (`ENVIRONMENT=staging`, `RATE_LIMIT_STORAGE_URI=memory://`,
+     `SENTINEL_REQUIRE_PROXY_AUTH=true`,
+     `SENTINEL_TRUST_PROXY_CLIENT_IP=false`,
+     `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAMESITE=lax`).
+   - After Template D has been approved and the exact planned sync is ready
+     for approval, run `render blueprints approve <blueprintID>` without an
+     alternate `--manual-env-vars-file` path. The CLI reads the default file
+     and deletes it after the sync is approved. Confirm the default file no
+     longer exists, without printing its contents. Alternatively,
+     `--manual-env-vars-file -` reads from stdin without writing a file; use
+     only a protected input pipeline that does not echo or log the values.
+     A file passed via a custom `--manual-env-vars-file <path>` is **not**
+     automatically deleted and is prohibited unless an explicit secure
+     disposal procedure is recorded.
+   - If the generated file is not created when required, its permissions
+     cannot be restricted, required fields do not match the reviewed plan, or
+     safe local handling/stdin is unavailable, stop with **`BLOCKED`**.
    - **Identity precondition:** the planned sync must identify commit **M**
      (the post-merge identity from Section 5.1). If the plan cannot establish
      that full SHA, or it is not M, record **`BLOCKED`**; never substitute the
@@ -13018,7 +13037,7 @@ evidence-complete review supersedes that gate.
 | <https://render.com/docs/monorepo-support> | Blueprint YAML changes and syncs ignore `buildFilter`. | `2026-12-16` |
 | <https://render.com/docs/rollbacks> | Reuses artifact, env vars, start cmd, health check, instance count; does **not** overwrite current service config or revert disks/plan/domains/static rules/env-group values; Dashboard disables auto-deploys, API does not. | `2026-12-16` |
 | <https://api-docs.render.com/reference/list-blueprints> | REST example includes `status: created`, but the reference does not guarantee complete enumeration of every unapproved first-sync Blueprint; cross-check Dashboard and known IDs. | `2026-12-31` |
-| <https://render.com/docs/cli-reference> | `render blueprints create` plans the first sync without approving it; explicitly set `--auto-sync=false`. The CLI list view excludes Blueprints until their first sync is approved. | `2026-12-31` |
+| <https://render.com/docs/cli-reference> | `render blueprints create` plans the first sync without approving it; explicitly set `--auto-sync=false`. `sync: false` values use the CLI-generated `~/.render/state/manual-env-vars/<blueprintID>.json` file (JSON array: `serviceType`, `serviceName`, `key`, `value`); approve reads and deletes the default file, while custom files are not deleted and `--manual-env-vars-file -` supports stdin. The CLI list view excludes Blueprints until first sync approval. | `2026-12-31` |
 | <https://api-docs.render.com/reference/retrieve-blueprint> | `GET /v1/blueprints/{blueprintId}`: `id`, `ownerId`, `name`, `status`, `autoSync`, `repo`, `branch`, `path`, `lastSync`, `resources`. | `2026-12-16` |
 | <https://api-docs.render.com/reference/update-blueprint> | `PATCH /v1/blueprints/{blueprintId}`: `autoSync` inactive while `status: created` or workspace locked; `branch` early access, does not plan sync. | `2026-12-16` |
 | <https://api-docs.render.com/reference/list-blueprint-syncs> | `GET /v1/blueprints/{blueprintId}/syncs`: **excludes unapproved `created` syncs**. | `2026-12-16` |
