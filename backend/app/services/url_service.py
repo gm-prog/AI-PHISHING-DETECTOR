@@ -17,6 +17,23 @@ SUSPICIOUS_TLDS = {
     "fit", "live", "info", "club", "buzz", "country", "gdn"
 }
 
+# Bounded digit-to-letter visual confusables used only by the token-level
+# typosquatting check. Digit-bearing tokens are rare in legitimate registered
+# labels, so a token that becomes an exact brand only after this normalization
+# (paypa1 -> paypal, g00gle -> google) is strong impersonation evidence -
+# unlike ordinary English words that merely sit within edit distance 1-2 of a
+# brand (team, maple, share). Digits without a standard visual letter
+# counterpart (2, 6, 9) are left unchanged. Alpha-only confusables (i/l,
+# rn/m) and alpha-only typos are intentionally unsupported at token level;
+# single-label domains remain covered by the whole-domain Levenshtein policy.
+_CONFUSABLE_DIGITS = str.maketrans({
+    "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b",
+})
+
+def _confusable_normalize(token: str) -> str:
+    """Maps known digit-to-letter visual confusables; all other chars unchanged."""
+    return token.translate(_CONFUSABLE_DIGITS)
+
 def calculate_levenshtein(s1: str, s2: str) -> int:
     """Calculates the Levenshtein distance between two strings to detect typosquatting."""
     if len(s1) < len(s2):
@@ -134,16 +151,39 @@ def analyze_url(url: str) -> Dict[str, Any]:
             })
             
         # Levenshtein distance check for typos (e.g., paypa1, chasee) - Weight: 40
-        elif len(domain) > 3 and abs(len(domain) - len(brand)) <= 2:
-            distance = calculate_levenshtein(domain, brand)
-            if distance in [1, 2]:
+        # Token-aware fallback: a hyphen-separated label token may itself be the
+        # typo (e.g. paypa1 in secure-paypa1-verification.xyz), which the
+        # whole-label comparison above misses. Token-level matching deliberately
+        # does NOT reuse raw Levenshtein distance: ordinary vocabulary sits
+        # within distance 1-2 of brands (team~steam, maple~apple, share~chase),
+        # so token hits require visual-substitution evidence - the token must
+        # become the exact brand only after digit-to-letter confusable
+        # normalization (see _confusable_normalize). Tokens are deduplicated
+        # and at most one signal fires per brand, so repeated typo tokens
+        # cannot multiply the score. An exact brand token never fires here -
+        # it is already handled by brand-jacking above.
+        elif len(domain) > 3:
+            typosquat_hit = None
+            if abs(len(domain) - len(brand)) <= 2 and calculate_levenshtein(domain, brand) in [1, 2]:
+                typosquat_hit = domain
+            elif "-" in domain:
+                for token in dict.fromkeys(domain.split("-")):
+                    normalized = _confusable_normalize(token)
+                    if len(token) > 3 and normalized == brand and normalized != token:
+                        typosquat_hit = token
+                        break
+            if typosquat_hit is not None:
                 has_typosquatting = True
                 base_risk += 40
+                if typosquat_hit == domain:
+                    hit_description = f"The domain '{domain}' is visually almost identical to the legitimate brand '{brand.capitalize()}', using common character substitutions or typos."
+                else:
+                    hit_description = f"The domain token '{typosquat_hit}' in '{domain}' is visually almost identical to the legitimate brand '{brand.capitalize()}', using common character substitutions or typos."
                 signals.append({
                     "id": "typosquatting_detected",
                     "severity": "high",
                     "title": f"Typosquatting Detected (Target: {brand.capitalize()})",
-                    "description": f"The domain '{domain}' is visually almost identical to the legitimate brand '{brand.capitalize()}', using common character substitutions or typos."
+                    "description": hit_description
                 })
 
     # 5. Check for excessive subdomains (e.g. auth.login.secure.pay.paypal.com.badsite.com) - Weight: 20
